@@ -1,2 +1,6 @@
 .DS_Store
 *.idx
+.venv/
+__pycache__/
+uv.lock
+.python-version
