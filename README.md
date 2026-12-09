@@ -101,3 +101,8 @@ workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 **Article on optimization in Matlab:**
 https://www.linkedin.com/pulse/sailboat-route-optimisation-algorithm-pedro-mendes-costa/
+
+## License
+
+The code is under the MIT license, see [LICENSE](LICENSE). The data it uses
+comes from the sources above, each under its own terms.
