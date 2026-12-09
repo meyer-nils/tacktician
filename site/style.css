@@ -38,17 +38,7 @@ html, body {
   box-shadow: var(--shadow);
 }
 
-header h1 { display: flex; gap: 9px; align-items: center; margin: 0; font-size: 19px; letter-spacing: -0.01em; }
-header p { margin: 2px 0 14px; color: var(--muted); }
-header h1 + p.disclaimer { margin-top: 10px; }
-header p.disclaimer {
-  padding: 5px 9px;
-  margin-top: -6px;
-  font-size: 12px;
-  color: #8a4b08;
-  background: #fdf3e1;
-  border-radius: 8px;
-}
+header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font-size: 19px; letter-spacing: -0.01em; }
 
 /* The passage reads as a summary, not as fields to type in: the names of the
    two ends, and their positions small and muted beside them */
@@ -442,7 +432,7 @@ details[open] > summary { margin-bottom: 8px; }
      panel, so that what opens under them (the depth legend) leaves them in
      place; the open panel covers them */
   .leaflet-top.leaflet-right { top: var(--panel-folded, 0px); }
-  header h1 + p.disclaimer { margin: 8px 0 10px; }
+  header h1 { margin-bottom: 10px; }
   #timeline { right: 8px; bottom: 20px; left: 8px; }
   #now { display: none; }
 }
