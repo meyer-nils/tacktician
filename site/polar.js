@@ -107,6 +107,8 @@ export class Boats {
     this.angles = index.angles;
     this.speeds = index.speeds;
     this.list = index.boats.map(([type, name, sailnumber], id) => ({ id, type, name, sailnumber }));
+    // Typical production cruisers, to start a first visit with
+    this.suggested = index.suggested ?? [];
     this.haystack = this.list.map((b) => `${b.type} ${b.name} ${b.sailnumber}`.toLowerCase());
     this.polars = new DataView(polars);
     this.built = new Map();

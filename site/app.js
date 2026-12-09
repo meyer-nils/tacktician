@@ -871,6 +871,16 @@ $("time").oninput = () => {
   } catch {
     return status("Could not load the boats. Reload the page to try again.", true);
   }
-  chooseBoat(state.boats.list[saved.boat]?.id ?? state.boats.find("Dufour 470").id);
+  // A first visit starts with a typical production cruiser picked at random;
+  // it is remembered after
+  // it is remembered after. A model is picked first, then one of its boats,
+  // so that the most raced models do not crowd out the rest.
+  const { list, suggested } = state.boats, any = (items) => items[Math.floor(Math.random() * items.length)];
+  const models = new Map();
+  for (const id of suggested.length ? suggested : list.map((boat) => boat.id)) {
+    const model = list[id].type.toUpperCase().replace(/\W+/g, " ").trim();
+    models.set(model, [...(models.get(model) ?? []), id]);
+  }
+  chooseBoat(list[saved.boat]?.id ?? any(any([...models.values()])));
   plan();
 })();
