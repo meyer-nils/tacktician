@@ -128,7 +128,7 @@ class Queue {
 }
 
 // The cell nearest a point, or the closest one afloat if that lies ashore
-function nearestSea(grid, land, [lat, lon], what) {
+function nearestSea(grid, land, [lat, lon], what, ashore) {
   const { nx, ny, cell } = grid;
   const clamp = (value, top) => Math.min(Math.max(Math.round(value), 0), top);
   const ix = clamp((lon - grid.lons[0]) / (grid.lons[1] - grid.lons[0]), nx - 1);
@@ -142,7 +142,7 @@ function nearestSea(grid, land, [lat, lon], what) {
   }
   if (best < 0) throw new RouteError("There is no water in this region.");
   if (gap * cell > Math.max(MAX_SNAP, 2 * cell)) {
-    throw new RouteError(`The ${what} is on land. Move it onto the water.`);
+    throw new RouteError(`The ${what} is ${ashore}. Move it.`);
   }
   return best;
 }
@@ -154,17 +154,18 @@ function nearestSea(grid, land, [lat, lon], what) {
 // time in milliseconds. With a `motorSpeed` in knots the boat motors whenever
 // that is quicker than sailing, into the wind included. Each tack or gybe costs
 // `tackPenalty` seconds, which keeps the route from zigzagging for no gain.
+// `ashore` words what the cells marked in `land` are, for error messages.
 //
 // Per-point arrays in the result describe the leg leaving that point.
-export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed = 0, tackPenalty = 30 }) {
+export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land" }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && hour0 <= wind.hours.at(-1))) {
     throw new RouteError("The departure lies outside the time span of the forecast.");
   }
   const { nx, ny, cell, shrink, lats, lons } = grid;
   const n = nx * ny;
-  const origin = nearestSea(grid, land, start, "start");
-  const goal = nearestSea(grid, land, end, "destination");
+  const origin = nearestSea(grid, land, start, "start", ashore);
+  const goal = nearestSea(grid, land, end, "destination", ashore);
   if (origin === goal) throw new RouteError("Start and destination are too close together.");
 
   // The length and compass course of every leg. The courses bend a little

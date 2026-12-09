@@ -135,21 +135,21 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #days { position: relative; height: 14px; margin: 0 8px; font-size: 10px; color: var(--muted); }
 #days span { position: absolute; padding-left: 3px; border-left: 1px solid var(--line); }
 
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.pair small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
+.options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.options small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
 
 /* A number with its unit shown inside the box */
 .unit { position: relative; }
 .unit::after {
   position: absolute;
   top: 50%;
-  right: 11px;
+  right: 9px;
   color: var(--muted);
   pointer-events: none;
   content: attr(data-unit);
   transform: translateY(-50%);
 }
-.unit input { padding-right: 36px; appearance: textfield; }
+.unit input { padding-right: 30px; appearance: textfield; }
 .unit input::-webkit-inner-spin-button { appearance: none; }
 
 .combo { position: relative; }
@@ -269,7 +269,9 @@ details[open] > summary { margin-bottom: 8px; }
 /* Map furniture */
 
 .leaflet-container { font: inherit; }
-.basemap { filter: saturate(0.55) brightness(1.04); }
+/* Muted on each tile, not on the layer as a whole: a filter on the layer
+   leaves thin gaps between the tiles when the screen is scaled by a fraction */
+.basemap img { filter: saturate(0.55) brightness(1.04); }
 .leaflet-control-layers {
   padding: 7px 10px;
   border: 0 !important;
@@ -277,7 +279,21 @@ details[open] > summary { margin-bottom: 8px; }
   box-shadow: var(--shadow);
 }
 .leaflet-control-layers label { font-size: 13px; cursor: pointer; }
+
 .leaflet-control-layers input { width: auto; height: auto; accent-color: var(--accent); }
+
+.depth-legend {
+  width: 200px;
+  padding: 9px 12px 7px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.depth-legend i { display: block; height: 7px; border-radius: 4px; opacity: 0.75; }
+.depth-legend div { display: flex; justify-content: space-between; margin-top: 3px; }
+.depth-legend small { display: block; margin-top: 2px; color: var(--muted); text-align: center; }
 .marker-pin {
   display: grid;
   place-items: center;

@@ -1,6 +1,7 @@
 // Routing over open water in a steady breeze, where the answer is known.
 // Open this folder's page in a browser to run them.
 
+import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
 import { distance, makeGrid, plan, RouteError } from "../router.js";
 
@@ -105,6 +106,17 @@ const tests = {
   "a landlocked destination is refused"() {
     const isLand = (lon, lat) => Math.hypot(lon - 0.5, lat) < 0.1;
     refuses(() => route([0, 0.5], steady(0), { isLand }), "on land");
+  },
+
+  "a shoal anywhere in a cell makes it too shallow"() {
+    // A picture of a 2 x 2 grid at two pixels to a cell: all deep (blue) but
+    // for one shallow (red) pixel in the top row, and one pixel without data
+    const pixels = new Uint8ClampedArray(64);
+    for (let at = 0; at < 64; at += 4) pixels.set([0, 0, 255, 255], at);
+    pixels.set([255, 0, 0, 255], 4);
+    pixels.set([0, 0, 0, 0], 60);
+    check(readMask(pixels, 2, 2, 2).join() === "0,0,1,0", "the shoal is not in the north-west cell");
+    check(readMask(new Uint8ClampedArray(64), 2, 2, 2) === null, "an empty picture counts as data");
   },
 
   "a departure outside the forecast is refused"() {

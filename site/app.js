@@ -1,3 +1,4 @@
+import { COVERAGE, DepthError, shallowMask } from "./depth.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { makeGrid, plan as planRoute, RouteError } from "./router.js";
@@ -13,9 +14,16 @@ const PLAYBACK_SECONDS = 12;
 const ARROW_SPACING = 96; // pixels between wind arrows
 
 const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
+
+// The tool keeps to the seas the depth data covers
+function covered(point) {
+  const [west, south, east, north] = COVERAGE;
+  return Boolean(point) && point[0] >= south && point[0] <= north && point[1] >= west && point[1] <= east;
+}
+
 const state = {
-  start: saved.start || [44.8263, 13.8321], // Pula
-  end: saved.end || [44.6545, 14.2999], // Unije
+  start: covered(saved.start) ? saved.start : [44.8263, 13.8321], // Pula
+  end: covered(saved.end) ? saved.end : [44.6545, 14.2999], // Unije
   boats: null,
   boat: null,
   route: null,
@@ -77,12 +85,18 @@ function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
     start: state.start, end: state.end, boat: state.boat && state.boat.id,
     seamarks: map.hasLayer(seamarks),
+    depth: map.hasLayer(depthLayer),
   }));
 }
 
 // -------------------------------------------------------------------- map
 
-const map = L.map("map", { zoomControl: false }).setView(state.start, 10);
+const map = L.map("map", {
+  zoomControl: false,
+  minZoom: 4,
+  maxBounds: [[COVERAGE[1], COVERAGE[0]], [Math.min(COVERAGE[3], 85), COVERAGE[2]]],
+  maxBoundsViscosity: 1,
+}).setView(state.start, 10);
 L.control.zoom({ position: "topright" }).addTo(map);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18,
@@ -93,14 +107,29 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     '<a href="https://open-meteo.com">Open-Meteo</a>',
 }).addTo(map);
 
-// Buoys, lights and harbours from OpenSeaMap, over the base map
+// Above the base map: our depth shading, then OpenSeaMap's buoys and lights
+for (const [name, level] of [["depth", 250], ["seamarks", 260]]) {
+  const pane = map.createPane(name);
+  pane.style.zIndex = level;
+  pane.style.pointerEvents = "none";
+}
 const seamarks = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
   maxZoom: 18,
+  pane: "seamarks",
   attribution: 'sea marks: <a href="https://www.openseamap.org">OpenSeaMap</a>',
 });
+// EMODnet's own depth chart, from tiles it has drawn in advance
+const depthLayer = L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_multicolour/web_mercator/{z}/{x}/{y}.png", {
+  maxZoom: 18,
+  maxNativeZoom: 12, // its grid is no finer than that
+  pane: "depth",
+  opacity: 0.55,
+  attribution: 'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>',
+});
+
 if (saved.seamarks ?? true) seamarks.addTo(map);
-L.control.layers(null, { "Sea marks": seamarks }, { position: "topright", collapsed: false }).addTo(map);
-map.on("overlayadd overlayremove", remember);
+if (saved.depth) depthLayer.addTo(map);
+L.control.layers(null, { "Sea marks": seamarks, "Depth": depthLayer }, { position: "topright", collapsed: false }).addTo(map);
 
 const windLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
@@ -119,18 +148,24 @@ const markers = {
   end: L.marker(state.end, { icon: pin("end", "B"), draggable: true, zIndexOffset: 500 }),
 };
 
+// Moves a pin, unless that would take it out of the covered seas
 function place(which, latlng) {
+  if (!covered([latlng.lat, latlng.lng])) {
+    markers[which].setLatLng(state[which]);
+    status("Tacktician covers the European seas only.", true);
+    return false;
+  }
   state[which] = [latlng.lat, latlng.lng];
   markers[which].setLatLng(latlng);
   $(`${which}-label`).textContent = coordinates(state[which]);
   remember();
+  return true;
 }
 
 for (const which of ["start", "end"]) {
   markers[which].addTo(map);
   markers[which].on("dragend", () => {
-    place(which, markers[which].getLatLng());
-    plan();
+    if (place(which, markers[which].getLatLng())) plan();
   });
   $(`${which}-label`).textContent = coordinates(state[which]);
 }
@@ -143,8 +178,7 @@ map.on("click", (event) => {
     button.textContent = label;
     button.onclick = () => {
       map.closePopup();
-      place(which, event.latlng);
-      plan();
+      if (place(which, event.latlng)) plan();
     };
     choice.append(button);
   }
@@ -312,7 +346,7 @@ $("earlier").onclick = () => step(-1);
 $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
 
-for (const id of ["depart", "motor", "penalty"]) $(id).onchange = () => plan();
+for (const id of ["depart", "motor", "penalty", "draft"]) $(id).onchange = () => plan();
 
 // ------------------------------------------------------------------- wind
 
@@ -417,6 +451,31 @@ function drawWind() {
   }
 }
 
+// ------------------------------------------------------------------ depth
+
+// The colours of EMODnet's chart and the depths in metres they stand for
+const DEPTH_COLORS = ["#ff666a", "#f90018", "#ffff0d", "#d8fb00", "#6afb00", "#0000f6", "#0b17fa"];
+const DEPTH_STEPS = [0, 10, 50, 150, 450, 1000, 2000];
+
+const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
+
+const depthLegend = L.control({ position: "topright" });
+depthLegend.onAdd = () => {
+  const box = L.DomUtil.create("div", "depth-legend");
+  L.DomUtil.create("i", "", box).style.background = `linear-gradient(90deg, ${DEPTH_COLORS.join(",")})`;
+  const ticks = L.DomUtil.create("div", "", box);
+  for (const step of DEPTH_STEPS) L.DomUtil.create("span", "", ticks).textContent = step;
+  L.DomUtil.create("small", "", box).textContent = "depth, m";
+  return box;
+};
+const showLegend = () => (map.hasLayer(depthLayer) ? depthLegend.addTo(map) : depthLegend.remove());
+
+map.on("overlayadd overlayremove", () => {
+  showLegend();
+  remember();
+});
+showLegend();
+
 // ------------------------------------------------------------------ route
 
 function status(text, isError = false) {
@@ -435,12 +494,17 @@ async function plan() {
     // A little more forecast than the region, so that nudging a pin reuses it
     const [west, south, east, north] = grid.bbox;
     const slack = 0.15 * Math.max(east - west, north - south);
+    // The depth service can take seconds, so it is asked first but not waited
+    // for: without depth data the route is still planned, and says so below
+    const draft = minDepth();
+    const depth = draft && shallowMask(grid.lons, grid.lats, draft)
+      .catch((error) => (error instanceof DepthError ? null : Promise.reject(error)));
     const [wind, land] = await Promise.all([
       fetchWind([west - slack, south - slack, east + slack, north + slack]),
       landMask(grid.lons, grid.lats),
     ]);
     if (request !== state.request) return; // a newer request is on its way
-    const route = planRoute({
+    const route = (ashore) => planRoute({
       start: state.start,
       end: state.end,
       depart: departTime(),
@@ -450,9 +514,21 @@ async function plan() {
       polar: state.boat.polar,
       motorSpeed: Number($("motor").value) || 0,
       tackPenalty: Number($("penalty").value) || 0,
+      ashore,
     });
-    show(route);
+    show(route("on land"));
     refreshWind();
+    status(draft ? "Checking the depth along the way…" : "");
+    if (!draft) return;
+
+    // Route again once the depth is known, keeping the place on the timeline
+    const shallow = await depth;
+    if (request !== state.request) return;
+    if (!shallow) return status("The depth service did not answer: the minimum depth was ignored.", true);
+    shallow.forEach((marked, cell) => marked && (land[cell] = 1));
+    const moment = state.hours;
+    show(route(`on land or in less than ${draft} m of water`));
+    seek(moment);
     status("");
   } catch (error) {
     if (request !== state.request) return;

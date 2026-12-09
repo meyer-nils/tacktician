@@ -19,13 +19,18 @@ and all.
 - **Set the passage** by clicking the map or dragging the pins A and B.
 - **Pick a boat** from about 7,400 ORC certificates by type, name or sail number.
 - **Pick a departure** within the next seven days; the wind comes from the
-  live [Open-Meteo](https://open-meteo.com) forecast, anywhere in the world.
+  live [Open-Meteo](https://open-meteo.com) forecast.
 - **Play the passage back** on the timeline, with the wind as it shifts and the
   boat's point of sail on its polar diagram.
 
-An engine speed lets the boat motor whenever that is quicker
-than sailing, and the time lost per tack or gybe keeps the route from
-zigzagging for no gain.
+An engine speed lets the boat motor whenever that is quicker than sailing, and
+the time lost per tack or gybe keeps the route from zigzagging for no gain. A
+minimum depth keeps the route out of shallow water.
+
+The map is limited to the European seas, where depth data is available.
+
+The switches at the top right of the map add sea marks from OpenSeaMap and a
+depth chart of the European seas.
 
 ## How it works
 
@@ -37,6 +42,7 @@ and JavaScript modules with no build step.
 | [site/polar.js](site/polar.js) | Boat speed for any wind speed and angle, from the ORC velocity prediction |
 | [site/wind.js](site/wind.js) | Wind forecast from Open-Meteo |
 | [site/land.js](site/land.js) | Land mask from the water polygons of [OpenFreeMap](https://openfreemap.org) vector tiles |
+| [site/depth.js](site/depth.js) | Water depth of the European seas from the [EMODnet](https://emodnet.ec.europa.eu/en/bathymetry) grid |
 | [site/router.js](site/router.js) | The search for the quickest route |
 | [site/app.js](site/app.js) | The map and the controls |
 
@@ -48,8 +54,10 @@ from the forecast at the moment the boat sets out on it, so the route follows
 the weather as it develops.
 
 The limits are real: the grid is coarse on a long passage (the cell size grows
-with the distance), narrow channels may close up on it, and depth, currents,
-waves and traffic are not considered at all.
+with the distance) and narrow channels may close up on it. The depth grid has a
+point about every 115 m, so it shows shoals and shelving coasts but not single
+rocks, and it does not know the tide. Currents, waves and traffic are not
+considered at all.
 
 ## Develop
 
@@ -78,6 +86,8 @@ workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml).
 **Wind forecast:** https://open-meteo.com
 
 **Sea marks:** https://www.openseamap.org
+
+**Depth:** https://emodnet.ec.europa.eu/en/bathymetry
 
 **Coastline:** https://openfreemap.org, from © OpenStreetMap contributors via OpenMapTiles
 
