@@ -3,7 +3,7 @@
 
 import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
-import { distance, makeGrid, plan, RouteError } from "../router.js";
+import { distance, makeGrid, overGround, plan, RouteError } from "../router.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -78,6 +78,21 @@ const tests = {
     near(summary.distance, distance(START, end), 0.01, "distance");
     near(summary.hours, distance(START, end) / 6, 0.01, "duration");
     check(manoeuvres.length === 0, "tacked on a reach");
+  },
+
+  "a current along the course speeds the boat up, one across slows it"() {
+    // 6 knots through the water on a course due east
+    near(overGround(6, 2, 0, 1, 0), 8, 1e-9, "fair current");
+    near(overGround(6, -2, 0, 1, 0), 4, 1e-9, "foul current");
+    near(overGround(6, 0, 2, 1, 0), Math.sqrt(32), 1e-9, "cross current");
+    check(overGround(1, 0, 2, 1, 0) === 0, "made way across a current stronger than the boat");
+  },
+
+  "a reach is quicker with a fair current"() {
+    const end = [0, 0.5];
+    // Water flowing east at 2 knots: steady() takes where a flow comes from
+    const fair = route(end, steady(0), { current: steady(270, 2) });
+    near(fair.summary.hours, distance(START, end) / 8, 0.01, "duration");
   },
 
   "a beat is tacked"() {

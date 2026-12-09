@@ -1,6 +1,5 @@
-// Wind forecasts from the Open-Meteo API.
+// Wind and current forecasts from the Open-Meteo API.
 
-const OPEN_METEO = "https://api.open-meteo.com/v1/forecast";
 const FORECAST_DAYS = 7;
 // Open-Meteo counts every point as a call against its free quota (600 a minute,
 // 10,000 a day for each visitor), so the grid requested is kept small.
@@ -33,23 +32,51 @@ function axis(lower, upper, points) {
 
 const spacing = (points) => (points[points.length - 1] - points[0]) / (points.length - 1);
 
-let cache = []; // [fetched at, field]
+// What to ask Open-Meteo for, and how to read it into eastward and northward
+// components in knots
+const SOURCES = {
+  wind: {
+    address: "https://api.open-meteo.com/v1/forecast",
+    query: { hourly: "wind_speed_10m,wind_direction_10m", wind_speed_unit: "kn" },
+    speed: "wind_speed_10m",
+    direction: "wind_direction_10m",
+    knots: 1,
+    // The direction is where the wind comes from; u and v point where it goes
+    towards: false,
+    name: "forecast",
+  },
+  current: {
+    address: "https://marine-api.open-meteo.com/v1/marine",
+    query: { hourly: "ocean_current_velocity,ocean_current_direction" },
+    speed: "ocean_current_velocity",
+    direction: "ocean_current_direction",
+    knots: 1 / 1.852, // given in km/h
+    // The direction is where the current flows to
+    towards: true,
+    name: "current forecast",
+  },
+};
 
-// The live hourly forecast over a `[west, south, east, north]` box.
+const caches = { wind: [], current: [] }; // [fetched at, field]
+
+// The live hourly forecast over a `[west, south, east, north]` box: the wind,
+// or with `kind` "current" the surface current, tides included.
 //
-// The field holds the eastward and northward wind in knots as `u` and `v`,
+// The field holds the eastward and northward flow in knots as `u` and `v`,
 // indexed `(time * lats.length + lat) * lons.length + lon`, with all three
-// axes ascending. `hours` counts from `start`, a time in milliseconds.
+// axes ascending. `hours` counts from `start`, a time in milliseconds. Where
+// the forecast has no value, as for currents ashore, the flow is nil.
 //
 // A forecast fetched in the last half hour is reused if it covers the box
 // about as finely as a new one would, which spares the service's quota.
 // `perSide` is the most forecast points asked for along each side.
-export async function fetchWind(box, perSide = MAX_POINTS) {
+export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
+  const source = SOURCES[kind];
   const west = Math.max(box[0], -180), south = Math.max(box[1], -90);
   const east = Math.min(box[2], 180), north = Math.min(box[3], 90);
   const lons = axis(west, east, perSide), lats = axis(south, north, perSide);
-  cache = cache.filter(([at]) => Date.now() - at < CACHE_MS);
-  for (const [, field] of cache) {
+  caches[kind] = caches[kind].filter(([at]) => Date.now() - at < CACHE_MS);
+  for (const [, field] of caches[kind]) {
     if (field.lons[0] <= west && field.lons.at(-1) >= east &&
         field.lats[0] <= south && field.lats.at(-1) >= north &&
         spacing(field.lons) <= 2 * spacing(lons) && spacing(field.lats) <= 2 * spacing(lats)) {
@@ -61,16 +88,15 @@ export async function fetchWind(box, perSide = MAX_POINTS) {
   const query = new URLSearchParams({
     latitude: points.map(([lat]) => lat.toFixed(1)).join(","),
     longitude: points.map(([, lon]) => lon.toFixed(1)).join(","),
-    hourly: "wind_speed_10m,wind_direction_10m",
-    wind_speed_unit: "kn",
+    ...source.query,
     forecast_days: FORECAST_DAYS,
     timezone: "GMT",
   });
   let response;
   try {
-    response = await fetch(`${OPEN_METEO}?${query}`);
+    response = await fetch(`${source.address}?${query}`);
   } catch {
-    throw new WeatherError("Could not reach the forecast.");
+    throw new WeatherError(`Could not reach the ${source.name}.`);
   }
   if (response.status === 429) {
     // The quota is counted by the minute, the hour and the day
@@ -78,20 +104,19 @@ export async function fetchWind(box, perSide = MAX_POINTS) {
     const wait = /hour/i.test(reason) ? "within the hour" : /dai|day/i.test(reason) ? "tomorrow" : "in a minute";
     throw new WeatherError(`Forecast limit reached. Try again ${wait}.`);
   }
-  if (!response.ok) throw new WeatherError(`The forecast failed (${response.status}).`);
+  if (!response.ok) throw new WeatherError(`The ${source.name} failed (${response.status}).`);
   const payload = [await response.json()].flat();
 
   const times = payload[0].hourly.time.map((time) => Date.parse(`${time}Z`));
-  const frame = points.length;
+  const frame = points.length, sign = source.towards ? 1 : -1;
   const u = new Float32Array(times.length * frame), v = new Float32Array(times.length * frame);
   let strongest = 0;
   payload.forEach((point, p) => {
-    const speed = point.hourly.wind_speed_10m, from = point.hourly.wind_direction_10m;
+    const speed = point.hourly[source.speed], direction = point.hourly[source.direction];
     for (let t = 0; t < times.length; t++) {
-      // Direction is where the wind comes from; u and v point where it goes.
-      const knots = speed[t] ?? 0, bearing = ((from[t] ?? 0) * Math.PI) / 180;
-      u[t * frame + p] = -knots * Math.sin(bearing);
-      v[t * frame + p] = -knots * Math.cos(bearing);
+      const knots = (speed[t] ?? 0) * source.knots, bearing = ((direction[t] ?? 0) * Math.PI) / 180;
+      u[t * frame + p] = sign * knots * Math.sin(bearing);
+      v[t * frame + p] = sign * knots * Math.cos(bearing);
       strongest = Math.max(strongest, knots);
     }
   });
@@ -101,7 +126,7 @@ export async function fetchWind(box, perSide = MAX_POINTS) {
     hours: times.map((time) => (time - times[0]) / HOUR),
     lats, lons, u, v, strongest,
   };
-  cache.push([Date.now(), field]);
+  caches[kind].push([Date.now(), field]);
   return field;
 }
 

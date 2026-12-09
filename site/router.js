@@ -195,17 +195,29 @@ function chooseEnds(grid, land, start, end, ashore) {
   return best;
 }
 
+// Speed made good along a course, given the boat's speed through the water
+// and a current `u`, `v` in knots, the course being the unit vector `east`,
+// `north`. The boat steers into the part of the current across its course,
+// which costs it speed, and the part along it adds or takes away. Zero if it
+// cannot make way.
+export function overGround(speed, u, v, east, north) {
+  const along = u * east + v * north, across = u * north - v * east;
+  if (Math.abs(across) >= speed) return 0;
+  return Math.max(Math.sqrt(speed * speed - across * across) + along, 0);
+}
+
 // Plan the quickest passage from `start` to `end`, both `[lat, lon]`.
 //
 // `grid` comes from `makeGrid` for the same two points, `land` marks its cells
 // ashore row by row from the south, `wind` is a forecast field and `depart` a
-// time in milliseconds. With a `motorSpeed` in knots the boat motors whenever
+// time in milliseconds. A `current` field, in the same form as the wind, adds
+// the flow of the water. With a `motorSpeed` in knots the boat motors whenever
 // that is quicker than sailing, into the wind included. Each tack or gybe costs
 // `tackPenalty` seconds, which keeps the route from zigzagging for no gain.
 // `ashore` words what the cells marked in `land` are, for error messages.
 //
 // Per-point arrays in the result describe the leg leaving that point.
-export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land" }) {
+export function plan({ start, end, depart, grid, land, wind, current = null, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land" }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && hour0 <= wind.hours.at(-1))) {
     throw new RouteError("The departure is outside the forecast.");
@@ -219,13 +231,16 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
   // with latitude, so they are worked out per row of the grid.
   const count = LEGS.length;
   const length = new Float64Array(ny * count), course = new Int16Array(ny * count);
+  const east = new Float64Array(ny * count), north = new Float64Array(ny * count); // unit vector of each course
   const step = LEGS.map(({ dx, dy }) => dy * nx + dx);
   for (let row = 0; row < ny; row++) {
     LEGS.forEach(({ dx, dy }, k) => {
       const middle = radians(lats[row] + (dy * cell) / 120);
-      const east = ((dx * cell) / shrink) * Math.cos(middle), north = dy * cell;
-      length[row * count + k] = Math.hypot(east, north);
-      course[row * count + k] = (Math.round((Math.atan2(east, north) * 180) / Math.PI) + 360) % 360;
+      const x = ((dx * cell) / shrink) * Math.cos(middle), y = dy * cell;
+      length[row * count + k] = Math.hypot(x, y);
+      course[row * count + k] = (Math.round((Math.atan2(x, y) * 180) / Math.PI) + 360) % 360;
+      east[row * count + k] = x / length[row * count + k];
+      north[row * count + k] = y / length[row * count + k];
     });
   }
 
@@ -240,8 +255,8 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
 
   // A* over (cell, tack). The time still needed at the boat's top speed never
   // overestimates, so the route found is the quickest one on this grid.
-  const air = new GridWind(wind, lats, lons);
-  const top = Math.max(polar.maxSpeed(wind.strongest), motorSpeed, 0.1);
+  const air = new GridWind(wind, lats, lons), sea = current && new GridWind(current, lats, lons);
+  const top = Math.max(polar.maxSpeed(wind.strongest), motorSpeed, 0.1) + (current?.strongest ?? 0);
   const goalX = goal % nx, goalY = Math.floor(goal / nx);
   const narrow = (cell / shrink) * Math.cos(radians(Math.max(Math.abs(lats[0]), Math.abs(lats[ny - 1]))));
   const remaining = (at) =>
@@ -268,13 +283,16 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
     air.at(hour0 + now, here);
     const from = Math.round(directionFrom(air.u, air.v));
     const speeds = polar.row(Math.hypot(air.u, air.v));
+    if (sea) sea.at(hour0 + now, here);
     for (let k = 0; k < count; k++) {
       // The course relative to the wind; below 180 the wind is over the port side
       const relative = (course[iy * count + k] - from + 360) % 360;
       const speed = Math.max(polar.table[speeds + relative], motorSpeed);
       if (speed <= 0) continue; // inside the no-go zone
+      const ground = sea ? overGround(speed, sea.u, sea.v, east[iy * count + k], north[iy * count + k]) : speed;
+      if (ground <= 0) continue; // the current is too strong to make way here
       const onto = relative < 180 ? 1 : 0;
-      const arrival = now + length[iy * count + k] / speed + (onto === side ? 0 : penalty);
+      const arrival = now + length[iy * count + k] / ground + (onto === side ? 0 : penalty);
       const target = onto * n + here + step[k];
       if (!(arrival < best[target]) || !clear(ix, iy, LEGS[k])) continue;
       best[target] = arrival;
@@ -291,7 +309,7 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
   const cells = states.map((state) => state % n);
 
   // Describe each leg by the conditions at the moment the boat sets out on it
-  const points = { lat: [], lon: [], hours: [], speed: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
+  const points = { lat: [], lon: [], hours: [], speed: [], sog: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
   let sailed = 0, motorHours = 0;
   cells.forEach((at, i) => {
     points.lat.push(lats[Math.floor(at / nx)]);
@@ -310,10 +328,11 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
     points.twa.push(((heading - twd + 540) % 360) - 180);
     points.motoring.push(motorSpeed > sailing);
     points.speed.push(Math.max(sailing, motorSpeed));
+    points.sog.push(length[row * count + k] / (best[states[i + 1]] - best[states[i]] || Infinity));
     sailed += length[row * count + k];
     if (motorSpeed > sailing) motorHours += best[states[i + 1]] - best[states[i]];
   });
-  for (const key of ["speed", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
+  for (const key of ["speed", "sog", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
 
   // Where the wind changes sides under sail, the boat tacks or gybes
   const manoeuvres = [];

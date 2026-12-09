@@ -28,8 +28,12 @@ const state = {
   hours: 0,
   playing: false,
   request: 0,
-  wind: null, // the forecast over the view
+  view: null, // the forecast over the view, of the kind the animation shows
   routeWind: null, // the forecast the route on show was planned with
+  routeCurrent: null, // and the currents
+  flowKind: saved.flow === "current" ? "current" : "wind", // what the animation shows
+  flowLand: null, // the land in view, to keep the currents off it
+  flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
   planFraming: "", // the same for the route being planned
   windRequest: 0,
@@ -84,7 +88,7 @@ function debounce(fn, wait) {
 function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
     start: state.start, end: state.end, boat: state.boat && state.boat.id,
-    seamarks: map.hasLayer(seamarks),
+    flow: state.flowKind,
     depth: map.hasLayer(depthLayer),
   }));
 }
@@ -127,9 +131,27 @@ const depthLayer = L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_
   attribution: 'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>',
 });
 
-if (saved.seamarks ?? true) seamarks.addTo(map);
+seamarks.addTo(map);
 if (saved.depth) depthLayer.addTo(map);
-L.control.layers(null, { "Sea marks": seamarks, "Depth": depthLayer }, { position: "topright", collapsed: false }).addTo(map);
+
+// The animation shows the wind or the currents, one at a time; these layers
+// only say which, the drawing is done by hand below
+const flowLayers = {
+  wind: L.layerGroup(),
+  current: L.layerGroup([], {
+    attribution: 'currents: <a href="https://open-meteo.com/en/docs/marine-weather-api">Open-Meteo</a>',
+  }),
+};
+flowLayers[state.flowKind].addTo(map);
+L.control.layers({ "Wind": flowLayers.wind, "Current": flowLayers.current }, { "Depth": depthLayer },
+  { position: "topright", collapsed: false }).addTo(map);
+map.on("baselayerchange", ({ layer }) => {
+  state.flowKind = layer === flowLayers.current ? "current" : "wind";
+  state.view = null;
+  remember();
+  chartWind();
+  loadFlow();
+});
 
 const routeLayer = L.layerGroup().addTo(map);
 
@@ -411,34 +433,66 @@ function departure() {
   return state.route ? state.route.summary.depart : departTime();
 }
 
-async function loadWind() {
-  const bounds = map.getBounds();
+// Currents only run on water, but the forecast for the view is coarse and
+// smears them over the coast; a land mask of the view keeps them off it
+async function loadFlowLand() {
+  if (state.flowKind !== "current") return;
+  const bounds = map.getBounds().pad(0.1), size = map.getSize();
+  const nx = Math.ceil(size.x / (FLOW_STEP / 2)), ny = Math.ceil(size.y / (FLOW_STEP / 2));
+  const lons = Float64Array.from({ length: nx }, (_, i) => bounds.getWest() + ((bounds.getEast() - bounds.getWest()) * i) / (nx - 1));
+  const lats = Float64Array.from({ length: ny }, (_, j) => bounds.getSouth() + ((bounds.getNorth() - bounds.getSouth()) * j) / (ny - 1));
+  const ticket = ++state.flowLandRequest;
+  try {
+    const mask = await landMask(lons, lats);
+    if (ticket !== state.flowLandRequest) return;
+    state.flowLand = { bounds, lons, lats, mask };
+    chartWind(true);
+  } catch {
+    // Without the coast the currents are drawn everywhere, as before
+  }
+}
+
+// Whether a point lies ashore, as far as the land mask of the view knows
+function ashore(at) {
+  const land = state.flowLand;
+  if (!land || !land.bounds.contains(at)) return false;
+  const { lons, lats, mask } = land;
+  const i = Math.round(((at.lng - lons[0]) / (lons.at(-1) - lons[0])) * (lons.length - 1));
+  const j = Math.round(((at.lat - lats[0]) / (lats.at(-1) - lats[0])) * (lats.length - 1));
+  return Boolean(mask[j * lons.length + i]);
+}
+
+async function loadFlow() {
+  loadFlowLand();
+  const bounds = map.getBounds(), kind = state.flowKind;
   const view = L.latLngBounds(
     [Math.max(bounds.getSouth(), -85), Math.max(bounds.getWest(), -180)],
     [Math.min(bounds.getNorth(), 85), Math.min(bounds.getEast(), 180)],
   );
-  const have = state.wind;
+  const have = state.view;
   const width = (box) => box.getEast() - box.getWest();
-  if (have && have.bounds.contains(view) && width(have.bounds) < 10 * width(view)) {
+  if (have && have.kind === kind && have.bounds.contains(view) && width(have.bounds) < 10 * width(view)) {
     return chartWind(true);
   }
   const area = view.pad(0.4), ticket = ++state.windRequest;
   try {
-    const field = await fetchWind([area.getWest(), area.getSouth(), area.getEast(), area.getNorth()], 7);
+    const field = await fetchWind([area.getWest(), area.getSouth(), area.getEast(), area.getNorth()], 7, kind);
     if (ticket !== state.windRequest) return; // a newer request is on its way
-    state.wind = {
+    state.view = {
+      kind,
       field,
       bounds: L.latLngBounds([field.lats[0], field.lons[0]], [field.lats.at(-1), field.lons.at(-1)]),
     };
     chartWind();
   } catch {
-    // The map is usable without the wind, and the route reports its own errors.
-    // The forecast service allows only so many requests a minute, so try again.
-    setTimeout(() => ticket === state.windRequest && loadWind(), 65000);
+    // The map is usable without the animation, and the route reports its own
+    // errors. The forecast service allows only so many requests a minute, so
+    // try again.
+    setTimeout(() => ticket === state.windRequest && loadFlow(), 65000);
   }
 }
 
-const refreshWind = debounce(loadWind, 600);
+const refreshWind = debounce(loadFlow, 600);
 map.on("moveend", refreshWind);
 
 // Where a value falls along an ascending axis, as a fractional index
@@ -451,12 +505,25 @@ function along(axis, value) {
 
 const FLOW_STEP = 24; // pixels between the points the wind is worked out at
 const FLOW_DENSITY = 1 / 1400; // particles per pixel of map
-const FLOW_SPEED = 0.11; // pixels a particle moves in a sixtieth of a second, per knot
+// How each kind is drawn: how many pixels a particle moves in a sixtieth of
+// a second per knot, the shades from light to strong flow, the speed in knots
+// from which the strongest shade is used, and below which nothing is drawn
+const FLOWS = {
+  wind: {
+    speed: 0.11,
+    shades: ["rgba(74,90,108,0.5)", "rgba(52,68,88,0.7)", "rgba(30,44,62,0.85)", "rgba(14,24,40,0.95)"],
+    strong: 24,
+    least: 0,
+  },
+  current: {
+    speed: 1.1,
+    shades: ["rgba(16,128,150,0.5)", "rgba(11,110,132,0.7)", "rgba(7,88,108,0.85)", "rgba(4,66,82,0.95)"],
+    strong: 2,
+    least: 0.03,
+  },
+};
 const FLOW_LIFE = 90; // sixtieths of a second before a particle starts afresh elsewhere
 const FLOW_FADE = 0.93; // share of a trail left after a sixtieth of a second
-// Light to strong wind, the last from this many knots up
-const FLOW_SHADES = ["rgba(74,90,108,0.5)", "rgba(52,68,88,0.7)", "rgba(30,44,62,0.85)", "rgba(14,24,40,0.95)"];
-const FLOW_STRONG = 24;
 
 const flow = {
   canvas: L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("wind")),
@@ -498,10 +565,13 @@ function chartWind(keepTrails = false) {
   // was planned with is finer. Where the route's reaches it is shown instead,
   // blended in over a margin along its edges, so that the wind drawn around
   // the route is the wind the router used.
-  const wide = state.wind && windAt(state.wind.field), near = state.routeWind && windAt(state.routeWind);
+  const water = state.flowKind === "current";
+  const routed = water ? state.routeCurrent : state.routeWind;
+  const wide = state.view && windAt(state.view.field), near = routed && windAt(routed);
   for (let row = 0; row < flow.rows; row++) {
     for (let column = 0; column < flow.columns; column++) {
       const at = map.containerPointToLatLng([column * FLOW_STEP, row * FLOW_STEP]);
+      if (water && ashore(at)) continue;
       const coarse = wide?.(at.lng, at.lat), fine = near?.(at.lng, at.lat);
       const share = coarse ? (fine?.[2] ?? 0) : 1;
       if (!coarse && !fine) continue;
@@ -568,7 +638,8 @@ function drawFlow(now) {
   context.lineWidth = 1.4;
   context.lineCap = "round";
 
-  const strokes = FLOW_SHADES.map(() => []);
+  const { speed, shades, strong, least } = FLOWS[state.flowKind];
+  const strokes = shades.map(() => []);
   for (const particle of flow.particles) {
     if ((particle.age += beat) >= FLOW_LIFE) {
       particle.x = Math.random() * size.x;
@@ -577,19 +648,21 @@ function drawFlow(now) {
     }
     const at = Math.round(particle.y / FLOW_STEP) * flow.columns + Math.round(particle.x / FLOW_STEP);
     const u = flow.u[at], v = flow.v[at];
-    if (!(u === u) || particle.x < 0 || particle.y < 0 || particle.x > size.x || particle.y > size.y) {
-      particle.age = FLOW_LIFE; // off the map or no wind known: start afresh
+    const knots = Math.hypot(u, v);
+    if (!(knots >= least) || particle.x < 0 || particle.y < 0 || particle.x > size.x || particle.y > size.y) {
+      // Off the map, nothing known, or still water (as ashore): start afresh
+      particle.age = FLOW_LIFE;
       continue;
     }
-    // North is up the screen, so a wind blowing north moves a particle up
-    const x = particle.x + u * FLOW_SPEED * beat, y = particle.y - v * FLOW_SPEED * beat;
-    const shade = Math.min(Math.floor((Math.hypot(u, v) / FLOW_STRONG) * FLOW_SHADES.length), FLOW_SHADES.length - 1);
+    // North is up the screen, so a flow north moves a particle up
+    const x = particle.x + u * speed * beat, y = particle.y - v * speed * beat;
+    const shade = Math.min(Math.floor((knots / strong) * shades.length), shades.length - 1);
     strokes[shade].push(particle.x, particle.y, x, y);
     particle.x = x;
     particle.y = y;
   }
   strokes.forEach((lines, shade) => {
-    context.strokeStyle = FLOW_SHADES[shade];
+    context.strokeStyle = shades[shade];
     context.beginPath();
     for (let i = 0; i < lines.length; i += 4) {
       context.moveTo(lines[i], lines[i + 1]);
@@ -697,12 +770,16 @@ async function planWithin(request, margin, maxCells, lastTry) {
   const draft = minDepth();
   const depth = draft && shallowMask(grid.lons, grid.lats, draft)
     .catch((error) => (error instanceof DepthError ? null : Promise.reject(error)));
-  const [wind, land] = await Promise.all([
-    fetchWind([west - slack, south - slack, east + slack, north + slack], span > 8 ? 9 : undefined),
+  const box = [west - slack, south - slack, east + slack, north + slack], perSide = span > 8 ? 9 : undefined;
+  const [wind, land, current] = await Promise.all([
+    fetchWind(box, perSide),
     landMask(grid.lons, grid.lats),
+    // Without the currents the route is still planned, and says so below
+    fetchWind(box, perSide, "current").catch(() => null),
   ]);
   if (request !== state.request) return; // a newer request is on its way
   state.routeWind = wind;
+  state.routeCurrent = current;
   const route = (ashore) => planRoute({ // `ashore` says what a pin was in, for errors
     start: state.start,
     end: state.end,
@@ -710,14 +787,17 @@ async function planWithin(request, margin, maxCells, lastTry) {
     grid,
     land,
     wind,
+    current,
     polar: state.boat.polar,
     tackPenalty: Number($("penalty").value) || 0,
     ashore,
   });
   // A passage longer than the forecast sails on in its last wind
-  const note = (found) => (found.summary.arrive > forecastRange()[1]
-    ? `Forecast ends ${clock.format(new Date(forecastRange()[1]))}; its last wind is used after that.`
-    : "");
+  const note = (found) => [
+    !current && "Currents unavailable: left out.",
+    found.summary.arrive > forecastRange()[1] &&
+      `Forecast ends ${clock.format(new Date(forecastRange()[1]))}; its last wind is used after that.`,
+  ].filter(Boolean).join(" ");
   let found = route("on land");
   show(found);
   refreshWind();
@@ -861,7 +941,10 @@ function seek(hours) {
   const tack = p.twa[i] > 0 ? "port tack" : "starboard tack";
   $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
   $("now").textContent =
-    `${p.speed[i].toFixed(1)} kn · course ${String(p.heading[i]).padStart(3, "0")}° · ` +
+    `${p.speed[i].toFixed(1)} kn` +
+    // Over the ground, when a current makes a difference worth showing
+    (Math.abs(p.sog[i] - p.speed[i]) >= 0.1 ? ` (${p.sog[i].toFixed(1)} over ground)` : "") +
+    ` · course ${String(p.heading[i]).padStart(3, "0")}° · ` +
     `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}` +
     (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
 
