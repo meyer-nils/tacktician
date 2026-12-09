@@ -250,7 +250,10 @@ function drawPolar(curves) {
     return node;
   };
 
-  const cx = 14, cy = 100, radius = 88;
+  // Seen as on the wind instrument in the cockpit: the bow points up, and a
+  // point lies at the angle the wind comes from, so port tack, with the wind
+  // over the port side, is on the left
+  const cx = 110, cy = 106, radius = 90;
   const top = Math.max(...curves.flatMap((curve) => curve.speeds));
   const ring = top > 12 ? 4 : 2;
   const limit = Math.ceil(top / ring) * ring;
@@ -259,32 +262,44 @@ function drawPolar(curves) {
     return [cx + r * Math.sin(a), cy - r * Math.cos(a)];
   };
 
+  // The grid is a translucent dark, so that it shows alike over the white and
+  // over the shaded no-go zone beneath it
+  const GRID = "#16202b";
+
+  // The no-go zone either side of the wind, as wide as the boat's beat angle
+  // in the wind of the moment: at first that of the middle curve
+  const noGo = add("path", { fill: "#d9443a", "fill-opacity": 0.09, stroke: "none" });
+  state.showNoGo = (angle) => {
+    const [x1, y1] = point(-angle, limit), [x2, y2] = point(angle, limit);
+    noGo.setAttribute("d", `M${cx},${cy}L${x1.toFixed(1)},${y1.toFixed(1)}A${radius},${radius} 0 0 1 ${x2.toFixed(1)},${y2.toFixed(1)}Z`);
+  };
+  state.showNoGo(curves[Math.floor(curves.length / 2)].angles[0]);
+
   for (let speed = ring; speed <= limit; speed += ring) {
     const r = (speed / limit) * radius;
-    add("path", {
-      d: `M${cx},${cy - r}A${r},${r} 0 0 1 ${cx},${cy + r}`,
-      fill: "none", stroke: "#e4e8ec",
-    });
+    add("circle", { cx, cy, r, fill: "none", stroke: GRID, "stroke-opacity": 0.12 });
     add("text", { x: cx + 3, y: cy - r + 10 }, speed);
   }
-  for (const angle of [0, 45, 90, 135, 180]) {
+  for (const angle of [0, 45, 90, 135, 180, -45, -90, -135]) {
     const [x, y] = point(angle, limit);
-    add("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: "#e4e8ec" });
-    const [tx, ty] = point(angle, limit * 1.07);
-    if (angle % 180) add("text", { x: tx, y: ty + 3 }, `${angle}°`);
+    add("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: GRID, "stroke-opacity": 0.12 });
+    const [tx, ty] = point(angle, limit * 1.1);
+    if (angle % 180) add("text", { x: tx, y: ty + 3, "text-anchor": "middle" }, `${Math.abs(angle)}°`);
   }
+  add("text", { x: cx - radius, y: 10 }, "port");
+  add("text", { x: cx + radius, y: 10, "text-anchor": "end" }, "starboard");
 
   curves.forEach((curve, i) => {
     const color = ramp(SPEED_RAMP, i / (curves.length - 1));
-    const d = curve.angles
-      .map((angle, j) => (j ? "L" : "M") + point(angle, curve.speeds[j]).map((v) => v.toFixed(1)))
-      .join("");
+    const d = [1, -1].map((side) => curve.angles
+      .map((angle, j) => (j ? "L" : "M") + point(side * angle, curve.speeds[j]).map((v) => v.toFixed(1)))
+      .join("")).join("");
     add("path", { d, fill: "none", stroke: color, "stroke-width": 1.6 });
     const y = 28 + i * 15;
-    add("line", { x1: 222, y1: y, x2: 236, y2: y, stroke: color, "stroke-width": 2.5 });
-    add("text", { x: 241, y: y + 3.5 }, `${curve.tws} kn`);
+    add("line", { x1: 226, y1: y, x2: 240, y2: y, stroke: color, "stroke-width": 2.5 });
+    add("text", { x: 245, y: y + 3.5 }, `${curve.tws} kn`);
   });
-  add("text", { x: 222, y: 14 }, "True wind");
+  add("text", { x: 226, y: 14 }, "True wind");
 
   // The boat's current point of sail during playback
   state.polarDot = add("circle", { r: 4.5, fill: "#e8590c", stroke: "#fff", "stroke-width": 1.5, visibility: "hidden" });
@@ -848,7 +863,13 @@ function seek(hours) {
     `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}` +
     (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
 
-  const [x, y] = state.polarPoint(twa, p.speed[i]);
+  // The angle is positive with the wind over the port side, which is drawn left
+  const [x, y] = state.polarPoint(-p.twa[i], p.speed[i]);
+  // The no-go zone as wide as the boat can point in this wind
+  const row = state.boat.polar.row(p.tws[i]), table = state.boat.polar.table;
+  let beat = 0;
+  while (beat < 180 && table[row + beat] === 0) beat++;
+  state.showNoGo(beat);
   state.polarDot.setAttribute("cx", x);
   state.polarDot.setAttribute("cy", y);
   state.polarDot.setAttribute("visibility", "visible");
