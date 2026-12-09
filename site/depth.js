@@ -14,29 +14,33 @@ const RETRIES = 2;
 
 export class DepthError extends Error {}
 
-// A style for the map service: `bands` lists `[color, depth]` from the deepest
-// to the shallowest, each colouring the water deeper than that many metres.
-// `land` colours everything above the water; left out, land is not drawn.
-function depthStyle(bands, land) {
-  const entry = (color, elevation, opacity = 1) =>
-    `<ColorMapEntry color="${color}" quantity="${elevation}" opacity="${opacity}"/>`;
+// The grid gives elevations: depths at sea as negative numbers, and the land
+// and the surface of lakes and rivers as heights above sea level. Up to this
+// height a cell may still be sea, drying at low tide; above it, it is inland
+// water or land, and its depth is unknown.
+const DRYING = 5; // metres
+
+// A style for the map service that paints water deeper than `minimum` blue,
+// anything shallower up to the drying height red, and inland heights green
+function maskStyle(minimum) {
+  const entry = (color, elevation) => `<ColorMapEntry color="${color}" quantity="${elevation}"/>`;
   return (
     '<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld"><NamedLayer>' +
     `<Name>${LAYER}</Name><UserStyle><FeatureTypeStyle><Rule><RasterSymbolizer>` +
     '<ColorMap type="intervals">' +
-    bands.map(([color, depth]) => entry(color, -depth)).join("") +
-    entry(land ?? "#000000", 10000, land ? 1 : 0) +
+    entry("#0000ff", -minimum) + entry("#ff0000", DRYING) + entry("#00ff00", 100000) +
     "</ColorMap></RasterSymbolizer></Rule></FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>"
   );
 }
 
-// Reads a picture of shallow water into a mask over a grid `nx` cells wide and
-// `ny` high, row by row from the south. The picture starts in the north and
-// has `fine` pixels to a cell each way; red means shallow, clear means no
-// data. A cell is marked if any of its pixels is. Returns nothing if the
-// picture holds no data at all.
+// Reads a picture painted in `maskStyle` into two masks over a grid `nx`
+// cells wide and `ny` high, row by row from the south: `shallow` marks cells
+// with any red pixel, `inland` cells with any green one, where the depth is
+// unknown. The picture starts in the north and has `fine` pixels to a cell
+// each way; clear pixels have no data. Returns nothing if the picture holds no
+// data at all.
 export function readMask(pixels, nx, ny, fine) {
-  const width = nx * fine, mask = new Uint8Array(nx * ny);
+  const width = nx * fine, shallow = new Uint8Array(nx * ny), inland = new Uint8Array(nx * ny);
   let known = false;
   for (let y = 0; y < ny * fine; y++) {
     const row = ny - 1 - Math.floor(y / fine);
@@ -44,18 +48,20 @@ export function readMask(pixels, nx, ny, fine) {
       const at = (y * width + x) * 4;
       if (pixels[at + 3] < 128) continue;
       known = true;
-      if (pixels[at] > pixels[at + 2]) mask[row * nx + Math.floor(x / fine)] = 1;
+      const cell = row * nx + Math.floor(x / fine);
+      if (pixels[at + 1] > pixels[at] && pixels[at + 1] > pixels[at + 2]) inland[cell] = 1;
+      else if (pixels[at] > pixels[at + 2]) shallow[cell] = 1;
     }
   }
-  return known ? mask : null;
+  return known ? { shallow, inland } : null;
 }
 
 // Which cells of the grid `lats` x `lons` are shallower than `minimum` metres
-// anywhere inside them, row by row from the south: 1 if so, land included.
-// Cells without data count as deep enough. Both axes are evenly spaced.
+// anywhere inside them, as `readMask` gives them: the land along the coast is
+// marked too, inland water and land are not. Cells without data count as deep
+// enough. Both axes are evenly spaced.
 //
-// The service paints deep water blue and everything else red, several pixels
-// to a cell, so that a shoal smaller than a cell still marks it.
+// The service paints the picture, several pixels to a cell, so that a shoal smaller than a cell still marks it.
 export function shallowMask(lons, lats, minimum) {
   const key = [lons[0], lons.at(-1), lons.length, lats[0], lats.at(-1), lats.length, minimum].join();
   if (!masks.has(key)) {
@@ -64,7 +70,7 @@ export function shallowMask(lons, lats, minimum) {
     masks.get(key).catch(() => masks.delete(key)); // let a failure be retried
   }
   // A copy, since the caller may go on to change it
-  return masks.get(key).then((mask) => mask.slice());
+  return masks.get(key).then(({ shallow, inland }) => ({ shallow: shallow.slice(), inland }));
 }
 
 const masks = new Map(); // the last few masks asked for
@@ -87,7 +93,7 @@ async function load(lons, lats, minimum) {
     height: ny * fine,
     format: "image/png",
     transparent: true,
-    sld_body: depthStyle([["#0000ff", minimum]], "#ff0000"),
+    sld_body: maskStyle(minimum),
   });
   // The service now and then refuses a request when busy, so ask again
   let picture;

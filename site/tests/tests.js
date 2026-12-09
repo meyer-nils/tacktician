@@ -115,7 +115,10 @@ const tests = {
     for (let at = 0; at < 64; at += 4) pixels.set([0, 0, 255, 255], at);
     pixels.set([255, 0, 0, 255], 4);
     pixels.set([0, 0, 0, 0], 60);
-    check(readMask(pixels, 2, 2, 2).join() === "0,0,1,0", "the shoal is not in the north-west cell");
+    pixels.set([0, 255, 0, 255], 32); // and one inland (green) pixel in the south-west
+    const { shallow, inland } = readMask(pixels, 2, 2, 2);
+    check(shallow.join() === "0,0,1,0", "the shoal is not in the north-west cell");
+    check(inland.join() === "1,0,0,0", "the inland water is not in the south-west cell");
     check(readMask(new Uint8ClampedArray(64), 2, 2, 2) === null, "an empty picture counts as data");
   },
 

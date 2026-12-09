@@ -657,15 +657,27 @@ async function planWithin(request, margin, maxCells) {
   if (!draft) return;
 
   // Route again once the depth is known, keeping the place on the timeline
-  const shallow = await depth;
+  const masks = await depth;
   if (request !== state.request) return;
-  if (!shallow) return status("The depth service did not answer: the minimum depth was ignored.", true);
-  shallow.forEach((marked, cell) => marked && (land[cell] = 1));
+  if (!masks) return status("The depth service did not answer: the minimum depth was ignored.", true);
+  masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
+  try {
+    found = route(`on land or in less than ${draft} m of water`);
+  } catch (error) {
+    // Keep the route without depth on show, and say what the depth ruled out
+    if (!(error instanceof RouteError)) throw error;
+    return status(`${error.message} The route shown ignores the minimum depth.`, true);
+  }
   const moment = state.hours;
-  found = route(`on land or in less than ${draft} m of water`);
   show(found);
   seek(moment);
-  status(note(found));
+
+  // Lakes and rivers have no depth data, so there the minimum depth is not kept
+  const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
+  const inland = found.points.lat.some((lat, i) =>
+    masks.inland[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
+  status([inland && "There is no depth data for lakes and rivers: the minimum depth applies at sea only.", note(found)]
+    .filter(Boolean).join(" "));
 }
 
 $("plan").onclick = plan;
