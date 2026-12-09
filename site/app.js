@@ -58,11 +58,6 @@ function span(hours) {
   return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
 }
 
-function inputTime(date) {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
-}
-
 const clock = new Intl.DateTimeFormat(undefined, {
   weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
 });
@@ -275,17 +270,47 @@ $("boat").addEventListener("blur", () => {
 
 // --------------------------------------------------------------- forecast
 
-function fitDeparture() {
-  const [first, last] = forecastRange().map((time) => new Date(time));
-  $("depart").min = inputTime(first);
-  $("depart").max = inputTime(last);
-  const chosen = new Date($("depart").value);
-  if (isNaN(chosen) || chosen < first || chosen > last) {
-    // Leave at the next full hour if the forecast covers it, else as it begins
-    const soon = new Date(Math.ceil(Date.now() / 3600000) * 3600000);
-    $("depart").value = inputTime(soon >= first && soon <= last ? soon : first);
-  }
+// The slider counts whole hours, from the next one to the end of the forecast
+const HOUR = 3600000;
+let firstDeparture = 0;
+const departTime = () => firstDeparture + Number($("depart").value) * HOUR;
+
+function showDeparture() {
+  $("depart-label").textContent = clock.format(new Date(departTime()));
+  $("earlier").disabled = $("soonest").disabled = $("depart").value === $("depart").min;
+  $("later").disabled = $("depart").value === $("depart").max;
 }
+
+function fitDeparture() {
+  firstDeparture = Math.ceil(Date.now() / HOUR) * HOUR;
+  const last = forecastRange()[1], hours = Math.floor((last - firstDeparture) / HOUR);
+  $("depart").max = hours;
+
+  // Name the days along the slider, each where it begins
+  $("days").replaceChildren();
+  const midnight = new Date(firstDeparture);
+  midnight.setHours(24, 0, 0, 0);
+  for (; midnight.getTime() < last; midnight.setDate(midnight.getDate() + 1)) {
+    const day = document.createElement("span");
+    day.textContent = midnight.toLocaleDateString(undefined, { weekday: "short" });
+    day.style.left = `${((midnight.getTime() - firstDeparture) / HOUR / hours) * 100}%`;
+    $("days").append(day);
+  }
+  showDeparture();
+}
+
+// Dragging shows the time; letting go, or a pause in stepping, plans the route
+const replan = debounce(() => plan(), 500);
+function step(hours) {
+  const slider = $("depart");
+  slider.value = hours === null ? slider.min : Number(slider.value) + hours;
+  showDeparture();
+  replan();
+}
+$("depart").oninput = showDeparture;
+$("earlier").onclick = () => step(-1);
+$("later").onclick = () => step(1);
+$("soonest").onclick = () => step(null);
 
 for (const id of ["depart", "motor", "penalty"]) $(id).onchange = () => plan();
 
@@ -301,7 +326,7 @@ const ARROW =
   'stroke-linecap="round" stroke-linejoin="round"/></g></svg>';
 
 function departure() {
-  return state.route ? state.route.summary.depart : new Date($("depart").value).getTime();
+  return state.route ? state.route.summary.depart : departTime();
 }
 
 async function loadWind() {
@@ -418,7 +443,7 @@ async function plan() {
     const route = planRoute({
       start: state.start,
       end: state.end,
-      depart: new Date($("depart").value).getTime(),
+      depart: departTime(),
       grid,
       land,
       wind,

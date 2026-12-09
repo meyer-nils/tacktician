@@ -33,10 +33,17 @@
       </div>
     </label>
 
-    <label class="field">
+    <div class="field">
       <span>Departure <small id="zone"></small></span>
-      <input id="depart" type="datetime-local" step="900">
-    </label>
+      <div class="when">
+        <button id="earlier" type="button" aria-label="An hour earlier">‹</button>
+        <strong id="depart-label"></strong>
+        <button id="later" type="button" aria-label="An hour later">›</button>
+        <button id="soonest" type="button">Now</button>
+      </div>
+      <input id="depart" type="range" min="0" max="1" step="1" value="0" aria-label="Departure time">
+      <div id="days"></div>
+    </div>
 
     <div class="pair">
       <label class="field">
