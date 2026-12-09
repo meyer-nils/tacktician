@@ -347,17 +347,17 @@ details[open] > summary { margin-bottom: 8px; }
 .leaflet-control-layers input { width: auto; height: auto; accent-color: var(--accent); }
 
 .depth-legend {
-  width: 200px;
-  padding: 9px 12px 7px;
+  padding: 8px 10px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   background: var(--surface);
   border-radius: 10px;
   box-shadow: var(--shadow);
 }
-.depth-legend i { display: block; height: 7px; border-radius: 4px; opacity: 0.75; }
-.depth-legend div { display: flex; justify-content: space-between; margin-top: 3px; }
-.depth-legend small { display: block; margin-top: 2px; color: var(--muted); text-align: center; }
+.depth-legend small { display: block; margin-bottom: 6px; color: var(--muted); }
+.depth-legend .scale { display: flex; gap: 6px; height: 150px; }
+.depth-legend i { width: 8px; border-radius: 4px; opacity: 0.75; }
+.depth-legend .ticks { display: flex; flex-direction: column; justify-content: space-between; line-height: 1; }
 .marker-pin {
   display: grid;
   place-items: center;

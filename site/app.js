@@ -613,11 +613,13 @@ const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
 
 const depthLegend = L.control({ position: "topright" });
 depthLegend.onAdd = () => {
+  // A bar running down, shallow at the top, as depth runs on a chart
   const box = L.DomUtil.create("div", "depth-legend");
-  L.DomUtil.create("i", "", box).style.background = `linear-gradient(90deg, ${DEPTH_COLORS.join(",")})`;
-  const ticks = L.DomUtil.create("div", "", box);
-  for (const step of DEPTH_STEPS) L.DomUtil.create("span", "", ticks).textContent = step;
   L.DomUtil.create("small", "", box).textContent = "depth, m";
+  const scale = L.DomUtil.create("div", "scale", box);
+  L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${DEPTH_COLORS.join(",")})`;
+  const ticks = L.DomUtil.create("div", "ticks", scale);
+  for (const step of DEPTH_STEPS) L.DomUtil.create("span", "", ticks).textContent = step;
   return box;
 };
 const showLegend = () => (map.hasLayer(depthLayer) ? depthLegend.addTo(map) : depthLegend.remove());
