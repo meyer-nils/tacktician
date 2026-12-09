@@ -147,6 +147,7 @@ L.control.layers({ "Wind": flowLayers.wind, "Current": flowLayers.current }, { "
   { position: "topright", collapsed: false }).addTo(map);
 map.on("baselayerchange", ({ layer }) => {
   state.flowKind = layer === flowLayers.current ? "current" : "wind";
+  drawTrace();
   state.view = null;
   remember();
   chartWind();
@@ -908,7 +909,46 @@ function show(route) {
   // otherwise it moves only if the route would not fit
   const fits = map.getBounds().pad(-0.1).contains(bounds);
   if (state.request === 1 || state.planFraming === "always" || (state.planFraming !== "never" && !fits)) frame(bounds);
+  drawTrace();
   seek(0);
+}
+
+// The small chart above the timeline: the wind over the passage, or with the
+// currents shown on the map, the current along the course, above the line
+// where it helps and below where it is against
+function drawTrace() {
+  const route = state.route;
+  if (!route) return;
+  const p = route.points, total = route.summary.hours, current = state.flowKind === "current";
+  const values = current ? p.along : p.tws;
+  const x = (i) => ((p.hours[i] / total) * 1000).toFixed(1);
+  const trace = $("trace"), svg = trace.querySelector("svg");
+  trace.classList.toggle("current", current);
+
+  let y, base;
+  if (current) {
+    const most = Math.max(...values.map(Math.abs), 0.2);
+    base = 50;
+    y = (value) => 50 - (value / most) * 46;
+  } else {
+    const most = Math.max(...values, 1);
+    base = 100;
+    y = (value) => 100 - (value / most) * 92;
+  }
+  const line = values.map((value, i) => `${i ? "L" : "M"}${x(i)},${y(value).toFixed(1)}`).join("");
+  // The area between the line and the base, split where it crosses it
+  const area = (keep) => `M0,${base}` +
+    values.map((value, i) => `L${x(i)},${y(keep(value)).toFixed(1)}`).join("") + `L1000,${base}Z`;
+  svg.querySelector(".line").setAttribute("d", line);
+  svg.querySelector(".with").setAttribute("d", area((value) => (current ? Math.max(value, 0) : value)));
+  svg.querySelector(".against").setAttribute("d", current ? area((value) => Math.min(value, 0)) : "");
+  svg.querySelector(".zero").setAttribute("y1", base);
+  svg.querySelector(".zero").setAttribute("y2", base);
+
+  const legs = values.slice(0, -1), knots = (value) => value.toFixed(current ? 1 : 0);
+  $("trace-label").textContent = current
+    ? `current, kn: up to +${knots(Math.max(...legs, 0))} with, −${knots(-Math.min(...legs, 0))} against`
+    : `wind, kn: ${[...new Set([Math.min(...legs), Math.max(...legs)].map(knots))].join("–")}`;
 }
 
 // --------------------------------------------------------------- timeline

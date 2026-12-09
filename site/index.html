@@ -79,6 +79,15 @@
   <footer id="timeline" hidden>
     <button id="play" type="button" aria-label="Play">▶</button>
     <div class="scrub">
+      <div id="trace">
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          <line class="zero" x1="0" x2="1000"></line>
+          <path class="with"></path>
+          <path class="against"></path>
+          <path class="line"></path>
+        </svg>
+        <small id="trace-label"></small>
+      </div>
       <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time along the passage">
       <div class="readout">
         <strong id="clock"></strong>

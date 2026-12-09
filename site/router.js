@@ -309,7 +309,7 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
   const cells = states.map((state) => state % n);
 
   // Describe each leg by the conditions at the moment the boat sets out on it
-  const points = { lat: [], lon: [], hours: [], speed: [], sog: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
+  const points = { lat: [], lon: [], hours: [], speed: [], sog: [], along: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
   let sailed = 0, motorHours = 0;
   cells.forEach((at, i) => {
     points.lat.push(lats[Math.floor(at / nx)]);
@@ -329,10 +329,13 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     points.motoring.push(motorSpeed > sailing);
     points.speed.push(Math.max(sailing, motorSpeed));
     points.sog.push(length[row * count + k] / (best[states[i + 1]] - best[states[i]] || Infinity));
+    // The current along the course: positive when it helps, negative against
+    if (sea) sea.at(hour0 + best[states[i]], at);
+    points.along.push(sea ? sea.u * east[row * count + k] + sea.v * north[row * count + k] : 0);
     sailed += length[row * count + k];
     if (motorSpeed > sailing) motorHours += best[states[i + 1]] - best[states[i]];
   });
-  for (const key of ["speed", "sog", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
+  for (const key of ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
 
   // Where the wind changes sides under sail, the boat tacks or gybes
   const manoeuvres = [];
