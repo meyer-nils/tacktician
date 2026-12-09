@@ -72,7 +72,10 @@ export async function fetchWind(box) {
     throw new WeatherError("Could not reach the forecast service.");
   }
   if (response.status === 429) {
-    throw new WeatherError("The forecast service is asking for a pause. Try again in a minute.");
+    // The quota is counted by the minute, the hour and the day
+    const { reason = "" } = await response.json().catch(() => ({}));
+    const wait = /hour/i.test(reason) ? "within the hour" : /dai|day/i.test(reason) ? "tomorrow" : "in a minute";
+    throw new WeatherError(`The forecast service is asking for a pause. Try again ${wait}.`);
   }
   if (!response.ok) throw new WeatherError(`The forecast service failed (${response.status}).`);
   const payload = [await response.json()].flat();
