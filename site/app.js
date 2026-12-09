@@ -194,8 +194,8 @@ for (const which of ["start", "end"]) {
   $(`${which}-label`).textContent = coordinates(state[which]);
 }
 
-// A right click, or a long press on a touch screen, offers to move a pin there
-map.on("contextmenu", (event) => {
+// A click on the map offers to move a pin there
+map.on("click", (event) => {
   const choice = document.createElement("div");
   choice.className = "place";
   for (const [which, label] of [["start", "Start here"], ["end", "Destination here"]]) {
@@ -747,6 +747,7 @@ function show(route) {
   for (const { at, kind } of route.manoeuvres) {
     L.circleMarker(line[at], {
       radius: 4, color: "#16202b", weight: 1.5, fillColor: "#fff", fillOpacity: 1,
+      bubblingMouseEvents: false, // a click on a tack is not a click on the map
     }).bindTooltip(kind === "tack" ? "Tack" : "Gybe").addTo(routeLayer);
   }
 
