@@ -40,6 +40,7 @@ html, body {
 
 header h1 { display: flex; gap: 9px; align-items: center; margin: 0; font-size: 19px; letter-spacing: -0.01em; }
 header p { margin: 2px 0 14px; color: var(--muted); }
+header h1 + p.disclaimer { margin-top: 10px; }
 header p.disclaimer {
   padding: 5px 9px;
   margin-top: -6px;
@@ -154,7 +155,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #days { position: relative; height: 14px; margin: 0 8px; font-size: 10px; color: var(--muted); }
 #days span { position: absolute; padding-left: 3px; border-left: 1px solid var(--line); }
 
-.options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .options small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
 
 /* A number with its unit shown inside the box */
@@ -203,21 +204,33 @@ summary {
 }
 details[open] > summary { margin-bottom: 8px; }
 
-#plan {
-  width: 100%;
-  height: 40px;
-  font: inherit;
-  font-weight: 600;
-  color: #fff;
-  cursor: pointer;
-  background: var(--accent);
-  border: 0;
-  border-radius: 10px;
-}
-#plan:hover { filter: brightness(1.08); }
-#plan:disabled { cursor: progress; opacity: 0.6; }
 
-#status { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+
+#status button {
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+/* A small spinning ring while something is under way */
+#status.busy::before {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  content: "";
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#map { cursor: crosshair; }
+#status { margin: 0; font-size: 13px; color: var(--muted); }
 #status.error { color: var(--danger); }
 #status:empty { display: none; }
 

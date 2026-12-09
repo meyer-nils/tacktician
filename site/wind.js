@@ -70,15 +70,15 @@ export async function fetchWind(box, perSide = MAX_POINTS) {
   try {
     response = await fetch(`${OPEN_METEO}?${query}`);
   } catch {
-    throw new WeatherError("Could not reach the forecast service.");
+    throw new WeatherError("Could not reach the forecast.");
   }
   if (response.status === 429) {
     // The quota is counted by the minute, the hour and the day
     const { reason = "" } = await response.json().catch(() => ({}));
     const wait = /hour/i.test(reason) ? "within the hour" : /dai|day/i.test(reason) ? "tomorrow" : "in a minute";
-    throw new WeatherError(`The forecast service is asking for a pause. Try again ${wait}.`);
+    throw new WeatherError(`Forecast limit reached. Try again ${wait}.`);
   }
-  if (!response.ok) throw new WeatherError(`The forecast service failed (${response.status}).`);
+  if (!response.ok) throw new WeatherError(`The forecast failed (${response.status}).`);
   const payload = [await response.json()].flat();
 
   const times = payload[0].hourly.time.map((time) => Date.parse(`${time}Z`));

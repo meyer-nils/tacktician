@@ -137,7 +137,7 @@ export async function landMask(lons, lats) {
   try {
     loaded = await Promise.all(wanted.map(([x, y]) => water(z, ((x % size) + size) % size, y)));
   } catch {
-    throw new LandError("Could not load the coastline. Check the connection and try again.");
+    throw new LandError("Could not load the coastline.");
   }
 
   const canvas = document.createElement("canvas");

@@ -47,7 +47,7 @@ export function region(start, end, share = 0.5) {
 // inside the `within` box if one is given
 export function makeGrid(start, end, { margin = 0.5, maxCells = MAX_CELLS, within } = {}) {
   if (distance(start, end) < MIN_CELL) {
-    throw new RouteError("Start and destination are the same place.");
+    throw new RouteError("A and B are in the same place.");
   }
   const bbox = region(start, end, margin);
   if (within) within.forEach((limit, side) => (bbox[side] = side < 2 ? Math.max(bbox[side], limit) : Math.min(bbox[side], limit)));
@@ -180,10 +180,10 @@ function chooseEnds(grid, land, start, end, ashore) {
     }
     return found;
   };
-  if (!label.some((water) => water >= 0)) throw new RouteError("There is no water in this region.");
+  if (!label.some((water) => water >= 0)) throw new RouteError("There is no water here.");
   const from = near(start), to = near(end);
-  if (!from.size) throw new RouteError(`The start is ${ashore}. Move it.`);
-  if (!to.size) throw new RouteError(`The destination is ${ashore}. Move it.`);
+  if (!from.size) throw new RouteError(`A is ${ashore}.`);
+  if (!to.size) throw new RouteError(`B is ${ashore}.`);
   let best = null;
   for (const [water, [origin, a]] of from) {
     if (!to.has(water)) continue;
@@ -191,7 +191,7 @@ function chooseEnds(grid, land, start, end, ashore) {
     if (!best || a + b < best[2]) best = [origin, goal, a + b];
   }
   // No water links them in this region; a wider one may
-  if (!best) throw new NoRouteError("No sailable route was found: no water links start and destination here.");
+  if (!best) throw new NoRouteError("No water connects A and B.");
   return best;
 }
 
@@ -208,12 +208,12 @@ function chooseEnds(grid, land, start, end, ashore) {
 export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land" }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && hour0 <= wind.hours.at(-1))) {
-    throw new RouteError("The departure lies outside the time span of the forecast.");
+    throw new RouteError("The departure is outside the forecast.");
   }
   const { nx, ny, cell, shrink, lats, lons } = grid;
   const n = nx * ny;
   const [origin, goal] = chooseEnds(grid, land, start, end, ashore);
-  if (origin === goal) throw new RouteError("Start and destination are too close together.");
+  if (origin === goal) throw new RouteError("A and B are too close together.");
 
   // The length and compass course of every leg. The courses bend a little
   // with latitude, so they are worked out per row of the grid.
@@ -283,7 +283,7 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
     }
   }
   if (found < 0) {
-    throw new NoRouteError(`No sailable route was found.${motorSpeed > 0 ? "" : " Allowing the engine may help."}`);
+    throw new NoRouteError("No sailable route.");
   }
 
   const states = [found];

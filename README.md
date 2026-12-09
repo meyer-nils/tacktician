@@ -23,9 +23,11 @@ and all.
 - **Play the passage back** on the timeline, with the wind as it shifts and the
   boat's point of sail on its polar diagram.
 
-An engine speed lets the boat motor whenever that is quicker than sailing, and
-the time lost per tack or gybe keeps the route from zigzagging for no gain. A
-minimum depth keeps the route out of shallow water.
+The route is planned again whenever something changes. Two options shape it:
+
+- **Tack:** the seconds lost in each tack or gybe, which keeps the route from
+  zigzagging for no gain.
+- **Depth:** the least depth of water to sail in; left empty, any.
 
 The map is limited to the European seas, where depth data is available.
 

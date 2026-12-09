@@ -14,27 +14,26 @@
   <aside id="panel">
     <header>
       <h1><img src="logo.svg" alt="" width="26" height="26">Tacktician</h1>
-      <p>Quickest sailable passage, tacks and all.</p>
-      <p class="disclaimer">Experimental software. Not for navigation.</p>
+      <p class="disclaimer">Experimental · not for navigation</p>
     </header>
 
     <section class="waypoints">
       <div class="waypoint"><span class="pin start">A</span><span>Start</span><small id="start-label">–</small></div>
       <div class="waypoint"><span class="pin end">B</span><span>Destination</span><small id="end-label">–</small></div>
       <button id="swap" type="button" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
-      <p class="hint">Click the map or drag the pins.</p>
+      <p class="hint">Click the map to move A or B.</p>
     </section>
 
     <label class="field">
       <span>Boat</span>
       <div class="combo">
-        <input id="boat" type="search" autocomplete="off" spellcheck="false" placeholder="Search type, name or sail number">
+        <input id="boat" type="search" autocomplete="off" spellcheck="false" placeholder="Search boats">
         <ul id="boat-list" hidden></ul>
       </div>
     </label>
 
     <div class="field">
-      <span class="heading">Departure <small id="zone"></small><button id="soonest" type="button">Now</button></span>
+      <span class="heading">Departure<button id="soonest" type="button">Now</button></span>
       <div class="when">
         <button id="earlier" type="button" aria-label="An hour earlier">‹</button>
         <strong id="depart-label"></strong>
@@ -45,30 +44,20 @@
     </div>
 
     <div class="options">
-      <label class="field">
-        <span>Engine</span>
-        <div class="unit" data-unit="kn">
-          <input id="motor" type="number" min="0" max="15" step="0.5" value="0" inputmode="decimal">
-        </div>
-        <small>0 = sail only</small>
-      </label>
-      <label class="field">
-        <span>Per tack</span>
+      <label class="field" title="Time lost in each tack or gybe">
+        <span>Tack</span>
         <div class="unit" data-unit="s">
           <input id="penalty" type="number" min="0" max="900" step="5" value="30" inputmode="numeric">
         </div>
-        <small>or gybe, lost</small>
       </label>
-      <label class="field">
-        <span>Min. depth</span>
+      <label class="field" title="Least depth of water to sail in. Empty: any.">
+        <span>Depth</span>
         <div class="unit" data-unit="m">
-          <input id="draft" type="number" min="0" max="50" step="0.5" value="5" inputmode="decimal">
+          <input id="draft" type="number" min="0" max="50" step="0.5" value="5" placeholder="any" inputmode="decimal">
         </div>
-        <small>0 = any</small>
       </label>
     </div>
 
-    <button id="plan" type="button">Plan route</button>
     <p id="status" role="status"></p>
 
     <section id="result" hidden>

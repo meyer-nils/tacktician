@@ -162,13 +162,13 @@ function lakes(grid, land, inland) {
 // shallow, is moved to where the route does; returns what was said about it
 function snapPins(found, grid, deep) {
   const notes = [];
-  for (const [which, at, name] of [["start", 0, "start"], ["end", found.points.lat.length - 1, "destination"]]) {
+  for (const [which, at, name] of [["start", 0, "A"], ["end", found.points.lat.length - 1, "B"]]) {
     const to = [found.points.lat[at], found.points.lon[at]];
     const away = distance(state[which], to);
     // On a coarse grid, as for a long passage, the cell is too rough a place
     if (away <= Math.max(grid.cell, 0.05) || grid.cell > 0.25) continue;
     place(which, L.latLng(to));
-    notes.push(`Moved the ${name} ${away.toFixed(2)} nm to ${deep ? `water at least ${deep} m deep` : "open water"}.`);
+    notes.push(`Moved ${name} ${away.toFixed(2)} nm to ${deep ? `${deep} m of water` : "open water"}.`);
   }
   return notes.join(" ");
 }
@@ -178,7 +178,7 @@ function snapPins(found, grid, deep) {
 function place(which, latlng) {
   if (!covered([latlng.lat, latlng.lng])) {
     markers[which].setLatLng(state[which]);
-    status("Tacktician covers the European seas only.", true);
+    status("Only European seas are covered.", true);
     return false;
   }
   state[which] = [latlng.lat, latlng.lng];
@@ -198,8 +198,14 @@ for (const which of ["start", "end"]) {
   $(`${which}-label`).textContent = coordinates(state[which]);
 }
 
-// A click on the map offers to move a pin there
+// A click on the map offers to move a pin there. While that offer is open, a
+// click elsewhere on the map, or Escape, only closes it. The map closes an
+// open popup just before it reports the click, so whether one was open is
+// noted first.
+let offerWasOpen = false;
+map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen())));
 map.on("click", (event) => {
+  if (offerWasOpen) return;
   const choice = document.createElement("div");
   choice.className = "place";
   for (const [which, label] of [["start", "Start here"], ["end", "Destination here"]]) {
@@ -377,7 +383,7 @@ $("earlier").onclick = () => step(-1);
 $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
 
-for (const id of ["depart", "motor", "penalty", "draft"]) $(id).onchange = () => plan();
+for (const id of ["depart", "penalty", "draft"]) $(id).onchange = () => plan();
 
 // ------------------------------------------------------------------- wind
 
@@ -609,9 +615,19 @@ showLegend();
 
 // ------------------------------------------------------------------ route
 
-function status(text, isError = false) {
+// The line under the options: what is going on, or what went wrong. A failure
+// to plan offers to try again; anything else that changes replans by itself.
+function status(text, isError = false, retry = false) {
   $("status").textContent = text;
   $("status").classList.toggle("error", isError);
+  $("status").classList.toggle("busy", text.endsWith("…"));
+  if (retry) {
+    const again = document.createElement("button");
+    again.type = "button";
+    again.textContent = "Try again";
+    again.onclick = () => plan();
+    $("status").append(" ", again);
+  }
 }
 
 // How far around the direct line to look, as a share of its length, and with
@@ -628,7 +644,6 @@ async function plan() {
   state.framing = "";
   state.planFraming = framing;
   stop();
-  $("plan").disabled = true;
   status("Planning…");
   try {
     for (const [attempt, [margin, maxCells]] of SEARCHES.entries()) {
@@ -638,7 +653,7 @@ async function plan() {
       } catch (error) {
         if (!(error instanceof NoRouteError) || attempt === SEARCHES.length - 1) throw error;
         if (request !== state.request) return;
-        status("No way through nearby. Searching a wider area…");
+        status("Searching a wider area…");
       }
     }
   } catch (error) {
@@ -647,9 +662,9 @@ async function plan() {
     refreshWind();
     const known = [RouteError, WeatherError, LandError].some((kind) => error instanceof kind);
     if (!known) console.error(error);
-    status(known ? error.message : "Something went wrong while planning.", true);
+    // A service that failed may answer next time; a route that cannot be found will not
+    status(known ? error.message : "Something went wrong.", true, !(error instanceof RouteError));
   } finally {
-    if (request === state.request) $("plan").disabled = false;
   }
 }
 
@@ -671,7 +686,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
   ]);
   if (request !== state.request) return; // a newer request is on its way
   state.routeWind = wind;
-  const route = (ashore) => planRoute({
+  const route = (ashore) => planRoute({ // `ashore` says what a pin was in, for errors
     start: state.start,
     end: state.end,
     depart: departTime(),
@@ -679,34 +694,33 @@ async function planWithin(request, margin, maxCells, lastTry) {
     land,
     wind,
     polar: state.boat.polar,
-    motorSpeed: Number($("motor").value) || 0,
     tackPenalty: Number($("penalty").value) || 0,
     ashore,
   });
   // A passage longer than the forecast sails on in its last wind
   const note = (found) => (found.summary.arrive > forecastRange()[1]
-    ? `The forecast ends ${clock.format(new Date(forecastRange()[1]))}; after that its last wind is assumed.`
+    ? `Forecast ends ${clock.format(new Date(forecastRange()[1]))}; its last wind is used after that.`
     : "");
   let found = route("on land");
   show(found);
   refreshWind();
-  status(draft ? "Checking the depth along the way…" : [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
+  status(draft ? "Checking depth…" : [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
   if (!draft) return;
 
   // Route again once the depth is known, keeping the place on the timeline
   const masks = await depth;
   if (request !== state.request) return;
-  if (!masks) return status("The depth service did not answer: the minimum depth was ignored.", true);
+  if (!masks) return status("Depth data unavailable: depth limit ignored.", true);
   const lake = lakes(grid, land, masks.inland);
   masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
   try {
-    found = route(`on land or in less than ${draft} m of water`);
+    found = route(`on land or in under ${draft} m of water`);
   } catch (error) {
     // A wider region may hold a way round the shallows; failing that, keep
     // the route without depth on show, and say what the depth ruled out
     if (error instanceof NoRouteError && !lastTry) throw error;
     if (!(error instanceof RouteError)) throw error;
-    return status(`${error.message} The route shown ignores the minimum depth.`, true);
+    return status(`${error.message} Shown without the depth limit.`, true);
   }
   const moment = state.hours;
   show(found);
@@ -716,11 +730,10 @@ async function planWithin(request, margin, maxCells, lastTry) {
   const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
   const inland = found.points.lat.some((lat, i) =>
     lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
-  status([snapPins(found, grid, draft), inland && "There is no depth data for lakes and rivers: the minimum depth applies at sea only.", note(found)]
+  status([snapPins(found, grid, draft), inland && "No depth data on lakes and rivers.", note(found)]
     .filter(Boolean).join(" "));
 }
 
-$("plan").onclick = plan;
 
 function clear() {
   state.route = null;
@@ -749,8 +762,7 @@ function show(route) {
     L.polyline([line[i], line[i + 1]], {
       color: shade(p.speed[i]),
       weight: 4,
-      lineCap: p.motoring[i] ? "butt" : "round",
-      dashArray: p.motoring[i] ? "2 6" : null,
+      lineCap: "round",
       interactive: false,
     }).addTo(routeLayer);
   }
@@ -782,10 +794,9 @@ function show(route) {
     ["Arrival", shortClock.format(new Date(s.arrive))],
     ["Distance", `${s.distance.toFixed(1)} <small>nm</small>`],
     ["Average", `${(s.distance / s.hours).toFixed(1)} <small>kn</small>`],
-    ["Wind", `${s.wind[0].toFixed(0)}–${s.wind[1].toFixed(0)} <small>kn</small>`],
+    ["Wind", `${[...new Set(s.wind.map((knots) => knots.toFixed(0)))].join("–")} <small>kn</small>`],
     ["Tacks · gybes", `${s.tacks} · ${s.gybes}`],
   ];
-  if (s.motorHours > 0) stats.push(["Under engine", span(s.motorHours)]);
   $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   $("speed-min").textContent = slow.toFixed(1);
   $("speed-max").textContent = fast.toFixed(1);
@@ -817,7 +828,7 @@ function seek(hours) {
   const played = state.hours / total;
   $("time").style.setProperty("--played", along(played));
   $("time").style.setProperty("--known", state.forecastShare < 1 ? along(Math.max(played, state.forecastShare)) : "100%");
-  $("time").title = state.forecastShare < 1 ? "Striped: beyond the forecast, sailed in its last wind" : "";
+  $("time").title = state.forecastShare < 1 ? "Striped: beyond the forecast" : "";
 
   // The leg under way, and how far along it the boat is
   let i = 0;
@@ -830,7 +841,7 @@ function seek(hours) {
   state.boatShape.setAttribute("transform", `rotate(${p.heading[i]})`);
 
   const twa = Math.round(Math.abs(p.twa[i]));
-  const tack = p.motoring[i] ? "under engine" : p.twa[i] > 0 ? "port tack" : "starboard tack";
+  const tack = p.twa[i] > 0 ? "port tack" : "starboard tack";
   $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
   $("now").textContent =
     `${p.speed[i].toFixed(1)} kn · course ${String(p.heading[i]).padStart(3, "0")}° · ` +
@@ -840,7 +851,7 @@ function seek(hours) {
   const [x, y] = state.polarPoint(twa, p.speed[i]);
   state.polarDot.setAttribute("cx", x);
   state.polarDot.setAttribute("cy", y);
-  state.polarDot.setAttribute("visibility", p.motoring[i] ? "hidden" : "visible");
+  state.polarDot.setAttribute("visibility", "visible");
 
   followWind();
 }
@@ -877,13 +888,12 @@ $("time").oninput = () => {
 // ------------------------------------------------------------------ start
 
 (async function start() {
-  $("zone").textContent = `· ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
   fitDeparture();
   frame(L.latLngBounds([state.start, state.end]));
   try {
     state.boats = await Boats.load();
   } catch {
-    return status("Could not load the boats. Reload the page to try again.", true);
+    return status("Could not load the boats. Reload the page.", true);
   }
   // A first visit starts with a typical production cruiser picked at random;
   // it is remembered after

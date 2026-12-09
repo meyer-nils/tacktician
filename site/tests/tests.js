@@ -125,7 +125,7 @@ const tests = {
   },
 
   "a departure outside the forecast is refused"() {
-    refuses(() => route([0, 0.5], steady(0), { depart: Date.UTC(2024, 6, 1) }), "time span");
+    refuses(() => route([0, 0.5], steady(0), { depart: Date.UTC(2024, 6, 1) }), "outside the forecast");
   },
 };
 
