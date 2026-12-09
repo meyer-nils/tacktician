@@ -245,6 +245,14 @@ map.on("click", (event) => {
   L.popup({ closeButton: false }).setLatLng(event.latlng).setContent(choice).openOn(map);
 });
 
+// The map's controls sit just below the folded panel on a small screen; its
+// height changes with the messages shown, so it is followed
+new ResizeObserver(() => {
+  if (!$("panel").classList.contains("open")) {
+    document.documentElement.style.setProperty("--panel-folded", `${$("panel").offsetHeight}px`);
+  }
+}).observe($("panel"));
+
 // On a small screen the panel opens and folds to leave the map free
 $("more").onclick = () => {
   const open = $("panel").classList.toggle("open");

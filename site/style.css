@@ -438,10 +438,10 @@ details[open] > summary { margin-bottom: 8px; }
   }
   #more::after { margin-left: 6px; content: "▾"; }
   #panel.open #more::after { content: "▴"; }
-  /* The map's buttons and switches move from under the panel to just above
-     the timeline */
-  .leaflet-top.leaflet-right { top: auto; bottom: 140px; }
-  .leaflet-top.leaflet-right .leaflet-control { margin-top: 8px; margin-bottom: 0; }
+  /* The map's buttons and switches stay top right, just below the folded
+     panel, so that what opens under them (the depth legend) leaves them in
+     place; the open panel covers them */
+  .leaflet-top.leaflet-right { top: var(--panel-folded, 0px); }
   header h1 + p.disclaimer { margin: 8px 0 10px; }
   #timeline { right: 8px; bottom: 20px; left: 8px; }
   #now { display: none; }
