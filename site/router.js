@@ -12,7 +12,7 @@ const REACH = 3; // a leg may span this many cells, which gives the boat 32 head
 const MAX_CELLS = 100_000; // grid cells in the routed region
 const MIN_CELL = 0.02; // smallest grid cell, in nautical miles
 const MIN_MARGIN = 2; // least room around the direct line, in nautical miles
-const MAX_SNAP = 1; // how far ashore an end point may lie, in nautical miles
+const MAX_SNAP = 2; // how far an end point may lie from usable water, in nautical miles
 const HOUR = 3600000;
 
 export class RouteError extends Error {}
@@ -135,7 +135,7 @@ class Queue {
 
 // Numbers the separate stretches of open water on the grid: cells that touch,
 // diagonally too, share a number; cells ashore get -1
-function waters(grid, land) {
+export function waters(grid, land) {
   const { nx, ny } = grid, label = new Int32Array(land.length).fill(-1);
   let count = 0;
   const stack = [];

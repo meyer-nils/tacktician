@@ -1,7 +1,7 @@
 import { COVERAGE, DepthError, shallowMask } from "./depth.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
-import { makeGrid, NoRouteError, plan as planRoute, RouteError } from "./router.js";
+import { distance, makeGrid, NoRouteError, plan as planRoute, RouteError, waters } from "./router.js";
 import { fetchWind, forecastRange, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
@@ -144,6 +144,33 @@ const markers = {
   start: L.marker(state.start, { icon: pin("start", "A"), draggable: true, zIndexOffset: 500 }),
   end: L.marker(state.end, { icon: pin("end", "B"), draggable: true, zIndexOffset: 500 }),
 };
+
+// Which water cells of a grid lie on lakes or rivers, where the depth is
+// unknown. The depth grid reads high ground both for the surface of a lake and
+// for a harbour too small for it; the two are told apart by what the water
+// connects to. Water joined to any cell with sea depths is sea; water with no
+// sea depths anywhere is a lake.
+function lakes(grid, land, inland) {
+  const label = waters(grid, land), sea = new Set();
+  label.forEach((water, cell) => water >= 0 && !inland[cell] && sea.add(water));
+  return label.map((water) => (water >= 0 && !sea.has(water) ? 1 : 0));
+}
+
+// A pin the route could not start or end on, being ashore or in water too
+// shallow, is moved to where the route does; returns what was said about it
+function snapPins(found, grid, deep) {
+  const notes = [];
+  for (const [which, at, name] of [["start", 0, "start"], ["end", found.points.lat.length - 1, "destination"]]) {
+    const to = [found.points.lat[at], found.points.lon[at]];
+    const away = distance(state[which], to);
+    // On a coarse grid, as for a long passage, the cell is too rough a place
+    if (away <= Math.max(grid.cell, 0.05) || grid.cell > 0.25) continue;
+    place(which, L.latLng(to));
+    notes.push(`Moved the ${name} ${away.toFixed(2)} nm to ${deep ? `water at least ${deep} m deep` : "open water"}.`);
+  }
+  return notes.join(" ");
+}
+
 
 // Moves a pin, unless that would take it out of the covered seas
 function place(which, latlng) {
@@ -653,13 +680,14 @@ async function planWithin(request, margin, maxCells, lastTry) {
   let found = route("on land");
   show(found);
   refreshWind();
-  status(draft ? "Checking the depth along the way…" : note(found));
+  status(draft ? "Checking the depth along the way…" : [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
   if (!draft) return;
 
   // Route again once the depth is known, keeping the place on the timeline
   const masks = await depth;
   if (request !== state.request) return;
   if (!masks) return status("The depth service did not answer: the minimum depth was ignored.", true);
+  const lake = lakes(grid, land, masks.inland);
   masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
   try {
     found = route(`on land or in less than ${draft} m of water`);
@@ -677,8 +705,8 @@ async function planWithin(request, margin, maxCells, lastTry) {
   // Lakes and rivers have no depth data, so there the minimum depth is not kept
   const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
   const inland = found.points.lat.some((lat, i) =>
-    masks.inland[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
-  status([inland && "There is no depth data for lakes and rivers: the minimum depth applies at sea only.", note(found)]
+    lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
+  status([snapPins(found, grid, draft), inland && "There is no depth data for lakes and rivers: the minimum depth applies at sea only.", note(found)]
     .filter(Boolean).join(" "));
 }
 
