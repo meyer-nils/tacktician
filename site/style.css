@@ -353,8 +353,7 @@ details[open] > summary { margin-bottom: 8px; }
 .marker-pin.start { background: #1a7f5a; }
 .marker-pin.end { background: var(--ink); }
 
-.wind-arrow svg, .boat svg { display: block; overflow: visible; }
-.wind-arrow { pointer-events: none; }
+.boat svg { display: block; overflow: visible; }
 
 .place { display: flex; gap: 6px; }
 .place button {

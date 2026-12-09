@@ -9,9 +9,7 @@ const SVG = "http://www.w3.org/2000/svg";
 
 // Slow to fast boat speed, and the lightest to the strongest polar curve
 const SPEED_RAMP = ["#a5d8c8", "#3aa99a", "#1f77a8", "#1b2a6b"];
-const WIND_RAMP = ["#b9c2cb", "#2b3440"];
 const PLAYBACK_SECONDS = 12;
-const ARROW_SPACING = 96; // pixels between wind arrows
 
 const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
 
@@ -30,8 +28,8 @@ const state = {
   hours: 0,
   playing: false,
   request: 0,
-  wind: null,
-  arrows: [],
+  wind: null, // the forecast over the view
+  routeWind: null, // the forecast the route on show was planned with
   windRequest: 0,
 };
 
@@ -108,7 +106,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 }).addTo(map);
 
 // Above the base map: our depth shading, then OpenSeaMap's buoys and lights
-for (const [name, level] of [["depth", 250], ["seamarks", 260]]) {
+for (const [name, level] of [["depth", 250], ["seamarks", 260], ["wind", 300]]) {
   const pane = map.createPane(name);
   pane.style.zIndex = level;
   pane.style.pointerEvents = "none";
@@ -131,7 +129,6 @@ if (saved.seamarks ?? true) seamarks.addTo(map);
 if (saved.depth) depthLayer.addTo(map);
 L.control.layers(null, { "Sea marks": seamarks, "Depth": depthLayer }, { position: "topright", collapsed: false }).addTo(map);
 
-const windLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 
 function pin(kind, letter) {
@@ -351,14 +348,10 @@ for (const id of ["depart", "motor", "penalty", "draft"]) $(id).onchange = () =>
 
 // ------------------------------------------------------------------- wind
 
-// Arrows sit on a lattice fixed to the screen, so they cover whatever part of
-// the map is in view at an even spacing. The forecast behind them is fetched
-// for a wider area than the view and reused until the view leaves it.
-
-const ARROW =
-  '<svg width="26" height="26" viewBox="-13 -13 26 26"><g>' +
-  '<path d="M0,10V-8M-4.5,-3.5L0,-9L4.5,-3.5" fill="none" stroke-width="1.8" ' +
-  'stroke-linecap="round" stroke-linejoin="round"/></g></svg>';
+// The wind is shown as streaks drifting across the map: particles carried
+// along by the forecast, each leaving a short fading trail. The forecast
+// behind them is fetched for a wider area than the view and reused until the
+// view leaves it.
 
 function departure() {
   return state.route ? state.route.summary.depart : departTime();
@@ -373,19 +366,19 @@ async function loadWind() {
   const have = state.wind;
   const width = (box) => box.getEast() - box.getWest();
   if (have && have.bounds.contains(view) && width(have.bounds) < 10 * width(view)) {
-    return layArrows();
+    return chartWind(true);
   }
-  const area = view.pad(0.75), ticket = ++state.windRequest;
+  const area = view.pad(0.4), ticket = ++state.windRequest;
   try {
-    const field = await fetchWind([area.getWest(), area.getSouth(), area.getEast(), area.getNorth()]);
+    const field = await fetchWind([area.getWest(), area.getSouth(), area.getEast(), area.getNorth()], 7);
     if (ticket !== state.windRequest) return; // a newer request is on its way
     state.wind = {
       field,
       bounds: L.latLngBounds([field.lats[0], field.lons[0]], [field.lats.at(-1), field.lons.at(-1)]),
     };
-    layArrows();
+    chartWind();
   } catch {
-    // The map is usable without arrows, and the route reports its own errors.
+    // The map is usable without the wind, and the route reports its own errors.
     // The forecast service allows only so many requests a minute, so try again.
     setTimeout(() => ticket === state.windRequest && loadWind(), 65000);
   }
@@ -402,55 +395,159 @@ function along(axis, value) {
   return i + (value - axis[i]) / (axis[i + 1] - axis[i]);
 }
 
-function layArrows() {
-  windLayer.clearLayers();
-  state.arrows = [];
-  const wind = state.wind.field, pixels = map.getPixelBounds();
-  const first = (edge) => Math.ceil(edge / ARROW_SPACING) * ARROW_SPACING;
-  for (let x = first(pixels.min.x); x <= pixels.max.x; x += ARROW_SPACING) {
-    for (let y = first(pixels.min.y); y <= pixels.max.y; y += ARROW_SPACING) {
-      const at = map.unproject([x, y]);
-      const fx = along(wind.lons, at.lng), fy = along(wind.lats, at.lat);
-      if (fx === null || fy === null) continue;
-      const marker = L.marker(at, {
-        icon: L.divIcon({ className: "wind-arrow", html: ARROW, iconSize: [26, 26] }),
-        interactive: false,
-        keyboard: false,
-      }).addTo(windLayer);
-      state.arrows.push({ node: marker.getElement().querySelector("g"), fx, fy });
-    }
+const FLOW_STEP = 24; // pixels between the points the wind is worked out at
+const FLOW_DENSITY = 1 / 1400; // particles per pixel of map
+const FLOW_SPEED = 0.11; // pixels a particle moves in a sixtieth of a second, per knot
+const FLOW_LIFE = 90; // sixtieths of a second before a particle starts afresh elsewhere
+const FLOW_FADE = 0.93; // share of a trail left after a sixtieth of a second
+// Light to strong wind, the last from this many knots up
+const FLOW_SHADES = ["rgba(74,90,108,0.5)", "rgba(52,68,88,0.7)", "rgba(30,44,62,0.85)", "rgba(14,24,40,0.95)"];
+const FLOW_STRONG = 24;
+
+const flow = {
+  canvas: L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("wind")),
+  particles: [],
+  columns: 0,
+  rows: 0,
+  u: null, // the wind in knots at each point of the screen grid, NaN where unknown
+  v: null,
+};
+flow.context = flow.canvas.getContext("2d");
+
+// Fits the canvas to the map and keeps it over the view as the map is dragged
+function placeFlow() {
+  const size = map.getSize(), scale = window.devicePixelRatio || 1;
+  if (flow.canvas.width !== Math.round(size.x * scale) || flow.canvas.height !== Math.round(size.y * scale)) {
+    flow.canvas.width = Math.round(size.x * scale);
+    flow.canvas.height = Math.round(size.y * scale);
+    flow.canvas.style.width = `${size.x}px`;
+    flow.canvas.style.height = `${size.y}px`;
+    flow.particles = Array.from({ length: Math.round(size.x * size.y * FLOW_DENSITY) }, () => ({ age: FLOW_LIFE }));
   }
-  drawWind();
+  flow.context.setTransform(scale, 0, 0, scale, 0, 0);
+  flow.context.clearRect(0, 0, size.x, size.y);
+  L.DomUtil.setPosition(flow.canvas, map.containerPointToLayerPoint([0, 0]));
 }
 
-function drawWind() {
-  if (!state.wind) return;
-  const w = state.wind.field, nx = w.lons.length, frame = w.lats.length * nx;
-  // The two forecast steps either side of the moment on the timeline
-  const hours = (departure() - w.start) / 3600000 + (state.route ? state.hours : 0);
+// Works out the wind at the moment on the timeline for a grid of points
+// across the screen, which the particles then read as they move. The trails
+// drawn so far are wiped unless the view is the same as before.
+function chartWind(keepTrails = false) {
+  if (!keepTrails) placeFlow();
+  const size = map.getSize();
+  flow.columns = Math.ceil(size.x / FLOW_STEP) + 1;
+  flow.rows = Math.ceil(size.y / FLOW_STEP) + 1;
+  flow.u = new Float32Array(flow.columns * flow.rows).fill(NaN);
+  flow.v = new Float32Array(flow.columns * flow.rows).fill(NaN);
+
+  // The forecast for the view is coarse when zoomed out; the one the route
+  // was planned with is finer. Where the route's reaches it is shown instead,
+  // blended in over a margin along its edges, so that the wind drawn around
+  // the route is the wind the router used.
+  const wide = state.wind && windAt(state.wind.field), near = state.routeWind && windAt(state.routeWind);
+  for (let row = 0; row < flow.rows; row++) {
+    for (let column = 0; column < flow.columns; column++) {
+      const at = map.containerPointToLatLng([column * FLOW_STEP, row * FLOW_STEP]);
+      const coarse = wide?.(at.lng, at.lat), fine = near?.(at.lng, at.lat);
+      const share = coarse ? (fine?.[2] ?? 0) : 1;
+      if (!coarse && !fine) continue;
+      flow.u[row * flow.columns + column] = (fine?.[0] ?? 0) * share + (coarse?.[0] ?? 0) * (1 - share);
+      flow.v[row * flow.columns + column] = (fine?.[1] ?? 0) * share + (coarse?.[1] ?? 0) * (1 - share);
+    }
+  }
+}
+
+// A reading of a forecast field at the moment on the timeline: called with a
+// position it gives the wind's two components in knots, and how far inside
+// the field the position lies (0 on its edge, 1 well inside), or nothing
+// outside the field
+function windAt(w) {
+  const nx = w.lons.length, ny = w.lats.length, frame = ny * nx;
+  // The two forecast steps either side of that moment
+  const hours = (departure() - w.start) / HOUR + (state.route ? state.hours : 0);
   const steps = w.hours.length;
   let k = 0;
   while (k < steps - 2 && w.hours[k + 1] <= hours) k++;
   const next = Math.min(k + 1, steps - 1);
   const g = next > k ? Math.min(Math.max((hours - w.hours[k]) / (w.hours[next] - w.hours[k]), 0), 1) : 0;
-
-  const top = Math.max(w.strongest, 10);
   const sample = (data, fx, fy) => {
-    const j = Math.min(Math.floor(fy), w.lats.length - 2), i = Math.min(Math.floor(fx), nx - 2);
+    const j = Math.min(Math.floor(fy), ny - 2), i = Math.min(Math.floor(fx), nx - 2);
     const a = fy - j, b = fx - i, at = j * nx + i;
     const one = (o) =>
       (data[o + at] * (1 - b) + data[o + at + 1] * b) * (1 - a) +
       (data[o + at + nx] * (1 - b) + data[o + at + nx + 1] * b) * a;
     return one(k * frame) * (1 - g) + one(next * frame) * g;
   };
-  for (const { node, fx, fy } of state.arrows) {
-    const u = sample(w.u, fx, fy), v = sample(w.v, fx, fy);
-    const strength = Math.hypot(u, v) / top;
-    const turn = (Math.atan2(u, v) * 180) / Math.PI; // where the wind blows to
-    node.setAttribute("transform", `rotate(${turn.toFixed(0)}) scale(${(0.55 + 0.6 * strength).toFixed(2)})`);
-    node.setAttribute("stroke", ramp(WIND_RAMP, strength));
-  }
+  const EDGE = 0.12; // the share of the field's width over which it blends in
+  return (lon, lat) => {
+    const fx = along(w.lons, lon), fy = along(w.lats, lat);
+    if (fx === null || fy === null) return null;
+    const x = fx / (nx - 1), y = fy / (ny - 1);
+    return [sample(w.u, fx, fy), sample(w.v, fx, fy), Math.min(x, 1 - x, y, 1 - y, EDGE) / EDGE];
+  };
 }
+
+// While the timeline plays the wind changes every frame; a few times a second
+// is often enough to follow it
+let charted = 0;
+function followWind() {
+  if (performance.now() - charted < 150) return;
+  charted = performance.now();
+  chartWind(true);
+}
+
+let drawn = 0;
+function drawFlow(now) {
+  requestAnimationFrame(drawFlow);
+  // Paced by the clock, not the frame, so screens of any refresh rate agree;
+  // one unit is a sixtieth of a second
+  const beat = Math.min((now - drawn) / (1000 / 60), 3);
+  drawn = now;
+  if (!flow.u || map._animatingZoom) return;
+  const size = map.getSize(), context = flow.context;
+
+  // Fade what is there, then draw each particle's latest step
+  context.globalCompositeOperation = "destination-in";
+  context.fillStyle = `rgba(0,0,0,${FLOW_FADE ** beat})`;
+  context.fillRect(0, 0, size.x, size.y);
+  context.globalCompositeOperation = "source-over";
+  context.lineWidth = 1.4;
+  context.lineCap = "round";
+
+  const strokes = FLOW_SHADES.map(() => []);
+  for (const particle of flow.particles) {
+    if ((particle.age += beat) >= FLOW_LIFE) {
+      particle.x = Math.random() * size.x;
+      particle.y = Math.random() * size.y;
+      particle.age = Math.floor(Math.random() * FLOW_LIFE * 0.5);
+    }
+    const at = Math.round(particle.y / FLOW_STEP) * flow.columns + Math.round(particle.x / FLOW_STEP);
+    const u = flow.u[at], v = flow.v[at];
+    if (!(u === u) || particle.x < 0 || particle.y < 0 || particle.x > size.x || particle.y > size.y) {
+      particle.age = FLOW_LIFE; // off the map or no wind known: start afresh
+      continue;
+    }
+    // North is up the screen, so a wind blowing north moves a particle up
+    const x = particle.x + u * FLOW_SPEED * beat, y = particle.y - v * FLOW_SPEED * beat;
+    const shade = Math.min(Math.floor((Math.hypot(u, v) / FLOW_STRONG) * FLOW_SHADES.length), FLOW_SHADES.length - 1);
+    strokes[shade].push(particle.x, particle.y, x, y);
+    particle.x = x;
+    particle.y = y;
+  }
+  strokes.forEach((lines, shade) => {
+    context.strokeStyle = FLOW_SHADES[shade];
+    context.beginPath();
+    for (let i = 0; i < lines.length; i += 4) {
+      context.moveTo(lines[i], lines[i + 1]);
+      context.lineTo(lines[i + 2], lines[i + 3]);
+    }
+    context.stroke();
+  });
+}
+
+map.on("move resize zoomend", () => chartWind());
+chartWind();
+requestAnimationFrame(drawFlow);
 
 // ------------------------------------------------------------------ depth
 
@@ -536,6 +633,7 @@ async function planWithin(request, margin, maxCells) {
     landMask(grid.lons, grid.lats),
   ]);
   if (request !== state.request) return; // a newer request is on its way
+  state.routeWind = wind;
   const route = (ashore) => planRoute({
     start: state.start,
     end: state.end,
@@ -687,7 +785,7 @@ function seek(hours) {
   state.polarDot.setAttribute("cy", y);
   state.polarDot.setAttribute("visibility", p.motoring[i] ? "hidden" : "visible");
 
-  drawWind();
+  followWind();
 }
 
 function stop() {
