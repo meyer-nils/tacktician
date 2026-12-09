@@ -411,8 +411,38 @@ details[open] > summary { margin-bottom: 8px; }
 .leaflet-popup-content { margin: 10px; }
 .leaflet-popup-content-wrapper { border-radius: 12px; }
 
+/* Shown on small screens only, to fold the panel open */
+#more { display: none; }
+
 @media (max-width: 720px) {
-  #panel { top: 0; right: 0; left: 0; width: auto; max-height: 46%; border-radius: 0 0 var(--radius) var(--radius); }
+  /* Open, the panel scrolls within itself, and a swipe in it does not move the map */
+  #panel { top: 0; right: 0; left: 0; width: auto; max-height: 70%; padding: 14px 16px; overscroll-behavior: contain; border-radius: 0 0 var(--radius) var(--radius); }
+  /* Folded, the panel keeps to the passage and any message, and leaves the
+     map free; the rest opens below on demand */
+  #panel:not(.open) .extra { display: none; }
+  #panel:not(.open) .waypoints { margin-bottom: 0; border-bottom: 0; }
+  #more {
+    display: block;
+    width: calc(100% + 44px); /* across the room kept for the swap button */
+    padding: 8px 0 0;
+    margin-top: 8px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    text-align: left;
+    cursor: pointer;
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  #more::after { margin-left: 6px; content: "▾"; }
+  #panel.open #more::after { content: "▴"; }
+  /* The map's buttons and switches move from under the panel to just above
+     the timeline */
+  .leaflet-top.leaflet-right { top: auto; bottom: 140px; }
+  .leaflet-top.leaflet-right .leaflet-control { margin-top: 8px; margin-bottom: 0; }
+  header h1 + p.disclaimer { margin: 8px 0 10px; }
   #timeline { right: 8px; bottom: 20px; left: 8px; }
   #now { display: none; }
 }

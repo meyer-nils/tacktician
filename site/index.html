@@ -22,9 +22,10 @@
       <div class="waypoint"><span class="pin end">B</span><span>Destination</span><small id="end-label">–</small></div>
       <button id="swap" type="button" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
       <p class="hint">Click the map to move A or B.</p>
+      <button id="more" type="button" aria-expanded="false">Boat, departure and route</button>
     </section>
 
-    <label class="field">
+    <label class="field extra">
       <span>Boat</span>
       <div class="combo">
         <input id="boat" type="search" autocomplete="off" spellcheck="false" placeholder="Search boats">
@@ -32,7 +33,7 @@
       </div>
     </label>
 
-    <div class="field">
+    <div class="field extra">
       <span class="heading">Departure<button id="soonest" type="button">Now</button></span>
       <div class="when">
         <button id="earlier" type="button" aria-label="An hour earlier">‹</button>
@@ -43,7 +44,7 @@
       <div id="days"></div>
     </div>
 
-    <div class="options">
+    <div class="options extra">
       <label class="field" title="Time lost in each tack or gybe">
         <span>Tack</span>
         <div class="unit" data-unit="s">
@@ -60,7 +61,7 @@
 
     <p id="status" role="status"></p>
 
-    <section id="result" hidden>
+    <section id="result" class="extra" hidden>
       <dl id="stats"></dl>
       <div class="legend">
         <span id="speed-min"></span>
@@ -70,7 +71,7 @@
       </div>
     </section>
 
-    <details id="polar-box" open>
+    <details id="polar-box" class="extra" open>
       <summary>Polar diagram</summary>
       <svg id="polar" viewBox="0 0 285 212" role="img" aria-label="Polar diagram of the boat"></svg>
     </details>

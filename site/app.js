@@ -245,6 +245,13 @@ map.on("click", (event) => {
   L.popup({ closeButton: false }).setLatLng(event.latlng).setContent(choice).openOn(map);
 });
 
+// On a small screen the panel opens and folds to leave the map free
+$("more").onclick = () => {
+  const open = $("panel").classList.toggle("open");
+  $("more").setAttribute("aria-expanded", open);
+  $("more").textContent = open ? "Show less" : "Boat, departure and route";
+};
+
 $("swap").onclick = () => {
   const [a, b] = [state.start, state.end];
   place("start", L.latLng(b));
