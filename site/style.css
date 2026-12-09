@@ -117,12 +117,23 @@ input, select {
 }
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(11, 95, 165, 0.15); }
 
-.when { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
-.when strong { flex: 1; font-size: 15px; font-variant-numeric: tabular-nums; text-align: center; }
+.field > .heading { display: flex; gap: 4px; align-items: baseline; }
+#soonest {
+  padding: 0;
+  margin-left: auto;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+#soonest:disabled { color: var(--muted); cursor: default; opacity: 0.6; }
+.when { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
+.when strong { flex: 1; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: center; }
 .when button {
   height: 30px;
-  min-width: 30px;
-  padding: 0 9px;
+  min-width: 28px;
+  padding: 0 7px;
   font: inherit;
   color: var(--ink);
   cursor: pointer;
