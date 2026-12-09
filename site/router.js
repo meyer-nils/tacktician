@@ -1,0 +1,296 @@
+// Quickest sailable route between two points, by search over a grid.
+//
+// Land and the boat's no-go zone are hard constraints rather than penalties: a
+// leg that would run aground, or that points closer to the wind than the boat
+// can sail, simply is not an edge of the graph. Because the cost of a leg
+// depends on when the boat gets there, and time only ever moves forward, the
+// changing forecast is respected as the passage runs.
+
+import { GridWind, directionFrom } from "./wind.js";
+
+const REACH = 3; // a leg may span this many cells, which gives the boat 32 headings
+const MAX_CELLS = 100_000; // grid cells in the routed region
+const MIN_CELL = 0.02; // smallest grid cell, in nautical miles
+const MIN_MARGIN = 2; // least room around the direct line, in nautical miles
+const MAX_SNAP = 1; // how far ashore an end point may lie, in nautical miles
+const HOUR = 3600000;
+
+export class RouteError extends Error {}
+
+const radians = (degrees) => (degrees * Math.PI) / 180;
+
+// Great circle distance in nautical miles between two `[lat, lon]` points
+export function distance([lat1, lon1], [lat2, lon2]) {
+  const a =
+    Math.sin(radians(lat2 - lat1) / 2) ** 2 +
+    Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(radians(lon2 - lon1) / 2) ** 2;
+  return ((2 * Math.asin(Math.sqrt(a)) * 180) / Math.PI) * 60;
+}
+
+// The `[west, south, east, north]` box searched for a route. The margin
+// leaves room for a long tack to either side of the direct line.
+export function region(start, end) {
+  const margin = Math.max(0.5 * distance(start, end), MIN_MARGIN) / 60;
+  const stretch = 1 / Math.cos(radians((start[0] + end[0]) / 2));
+  return [
+    Math.min(start[1], end[1]) - margin * stretch,
+    Math.max(Math.min(start[0], end[0]) - margin, -85),
+    Math.max(start[1], end[1]) + margin * stretch,
+    Math.min(Math.max(start[0], end[0]) + margin, 85),
+  ];
+}
+
+// A grid of roughly square cells over the region around two points
+export function makeGrid(start, end, maxCells = MAX_CELLS) {
+  if (distance(start, end) < MIN_CELL) {
+    throw new RouteError("Start and destination are the same place.");
+  }
+  const bbox = region(start, end), [west, south, east, north] = bbox;
+  const shrink = Math.cos(radians((south + north) / 2));
+  const width = (east - west) * 60 * shrink, height = (north - south) * 60;
+  const cell = Math.max(Math.sqrt((width * height) / maxCells), MIN_CELL);
+  const nx = Math.ceil(width / cell) + 1, ny = Math.ceil(height / cell) + 1;
+  return {
+    bbox, cell, shrink, nx, ny,
+    lons: Float64Array.from({ length: nx }, (_, i) => west + (i * cell) / 60 / shrink),
+    lats: Float64Array.from({ length: ny }, (_, j) => south + (j * cell) / 60),
+  };
+}
+
+// Every leg as its offset in cells, and the cells it passes over
+function makeLegs() {
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const legs = [];
+  for (let dx = -REACH; dx <= REACH; dx++) {
+    for (let dy = -REACH; dy <= REACH; dy++) {
+      if ((dx === 0 && dy === 0) || gcd(Math.abs(dx), Math.abs(dy)) !== 1) continue;
+      const passed = new Map();
+      for (let s = 1; s <= 4 * REACH; s++) {
+        for (const nudge of [-1e-6, 1e-6]) {
+          const px = Math.round((s * dx) / (4 * REACH) + nudge), py = Math.round((s * dy) / (4 * REACH) + nudge);
+          if (px || py) passed.set(`${px},${py}`, [px, py]);
+        }
+      }
+      legs.push({ dx, dy, passed: [...passed.values()] });
+    }
+  }
+  return legs;
+}
+
+const LEGS = makeLegs();
+
+// A priority queue of (priority, time, state), smallest priority first
+class Queue {
+  constructor() {
+    this.keys = [];
+    this.times = [];
+    this.states = [];
+  }
+
+  get size() {
+    return this.keys.length;
+  }
+
+  swap(a, b) {
+    for (const list of [this.keys, this.times, this.states]) [list[a], list[b]] = [list[b], list[a]];
+  }
+
+  push(key, time, state) {
+    let i = this.keys.push(key) - 1;
+    this.times.push(time);
+    this.states.push(state);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (this.keys[parent] <= this.keys[i]) break;
+      this.swap(i, parent);
+      i = parent;
+    }
+  }
+
+  // Removes the smallest entry and returns its `[time, state]`
+  pop() {
+    const top = [this.times[0], this.states[0]], last = this.keys.length - 1;
+    this.swap(0, last);
+    this.keys.pop();
+    this.times.pop();
+    this.states.pop();
+    for (let i = 0; ;) {
+      const left = 2 * i + 1, right = left + 1;
+      let least = i;
+      if (left < last && this.keys[left] < this.keys[least]) least = left;
+      if (right < last && this.keys[right] < this.keys[least]) least = right;
+      if (least === i) break;
+      this.swap(i, least);
+      i = least;
+    }
+    return top;
+  }
+}
+
+// The cell nearest a point, or the closest one afloat if that lies ashore
+function nearestSea(grid, land, [lat, lon], what) {
+  const { nx, ny, cell } = grid;
+  const clamp = (value, top) => Math.min(Math.max(Math.round(value), 0), top);
+  const ix = clamp((lon - grid.lons[0]) / (grid.lons[1] - grid.lons[0]), nx - 1);
+  const iy = clamp((lat - grid.lats[0]) / (grid.lats[1] - grid.lats[0]), ny - 1);
+  if (!land[iy * nx + ix]) return iy * nx + ix;
+  let best = -1, gap = Infinity;
+  for (let at = 0; at < land.length; at++) {
+    if (land[at]) continue;
+    const away = Math.hypot((at % nx) - ix, Math.floor(at / nx) - iy);
+    if (away < gap) [best, gap] = [at, away];
+  }
+  if (best < 0) throw new RouteError("There is no water in this region.");
+  if (gap * cell > Math.max(MAX_SNAP, 2 * cell)) {
+    throw new RouteError(`The ${what} is on land. Move it onto the water.`);
+  }
+  return best;
+}
+
+// Plan the quickest passage from `start` to `end`, both `[lat, lon]`.
+//
+// `grid` comes from `makeGrid` for the same two points, `land` marks its cells
+// ashore row by row from the south, `wind` is a forecast field and `depart` a
+// time in milliseconds. With a `motorSpeed` in knots the boat motors whenever
+// that is quicker than sailing, into the wind included. Each tack or gybe costs
+// `tackPenalty` seconds, which keeps the route from zigzagging for no gain.
+//
+// Per-point arrays in the result describe the leg leaving that point.
+export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed = 0, tackPenalty = 30 }) {
+  const hour0 = (depart - wind.start) / HOUR;
+  if (!(hour0 >= wind.hours[0] && hour0 <= wind.hours.at(-1))) {
+    throw new RouteError("The departure lies outside the time span of the forecast.");
+  }
+  const { nx, ny, cell, shrink, lats, lons } = grid;
+  const n = nx * ny;
+  const origin = nearestSea(grid, land, start, "start");
+  const goal = nearestSea(grid, land, end, "destination");
+  if (origin === goal) throw new RouteError("Start and destination are too close together.");
+
+  // The length and compass course of every leg. The courses bend a little
+  // with latitude, so they are worked out per row of the grid.
+  const count = LEGS.length;
+  const length = new Float64Array(ny * count), course = new Int16Array(ny * count);
+  const step = LEGS.map(({ dx, dy }) => dy * nx + dx);
+  for (let row = 0; row < ny; row++) {
+    LEGS.forEach(({ dx, dy }, k) => {
+      const middle = radians(lats[row] + (dy * cell) / 120);
+      const east = ((dx * cell) / shrink) * Math.cos(middle), north = dy * cell;
+      length[row * count + k] = Math.hypot(east, north);
+      course[row * count + k] = (Math.round((Math.atan2(east, north) * 180) / Math.PI) + 360) % 360;
+    });
+  }
+
+  // Whether a leg from a cell stays on the grid and clear of land all the way
+  const clear = (ix, iy, leg) => {
+    for (const [px, py] of leg.passed) {
+      const x = ix + px, y = iy + py;
+      if (x < 0 || x >= nx || y < 0 || y >= ny || land[y * nx + x]) return false;
+    }
+    return true;
+  };
+
+  // A* over (cell, tack). The time still needed at the boat's top speed never
+  // overestimates, so the route found is the quickest one on this grid.
+  const air = new GridWind(wind, lats, lons);
+  const top = Math.max(polar.maxSpeed(wind.strongest), motorSpeed, 0.1);
+  const goalX = goal % nx, goalY = Math.floor(goal / nx);
+  const narrow = (cell / shrink) * Math.cos(radians(Math.max(Math.abs(lats[0]), Math.abs(lats[ny - 1]))));
+  const remaining = (at) =>
+    (Math.hypot(((at % nx) - goalX) * narrow, (Math.floor(at / nx) - goalY) * cell) * 0.999) / top;
+
+  const penalty = tackPenalty / 3600;
+  const best = new Float64Array(2 * n).fill(Infinity);
+  const cameFrom = new Int32Array(2 * n).fill(-1);
+  const queue = new Queue();
+  for (const state of [origin, n + origin]) {
+    best[state] = 0;
+    queue.push(remaining(origin), 0, state);
+  }
+  let found = -1;
+  while (queue.size) {
+    const [now, state] = queue.pop();
+    if (now > best[state]) continue; // already reached this state sooner
+    const side = state >= n ? 1 : 0, here = state - side * n;
+    if (here === goal) {
+      found = state;
+      break;
+    }
+    const ix = here % nx, iy = (here - ix) / nx;
+    air.at(hour0 + now, here);
+    const from = Math.round(directionFrom(air.u, air.v));
+    const speeds = polar.row(Math.hypot(air.u, air.v));
+    for (let k = 0; k < count; k++) {
+      // The course relative to the wind; below 180 the wind is over the port side
+      const relative = (course[iy * count + k] - from + 360) % 360;
+      const speed = Math.max(polar.table[speeds + relative], motorSpeed);
+      if (speed <= 0) continue; // inside the no-go zone
+      const onto = relative < 180 ? 1 : 0;
+      const arrival = now + length[iy * count + k] / speed + (onto === side ? 0 : penalty);
+      const target = onto * n + here + step[k];
+      if (!(arrival < best[target]) || !clear(ix, iy, LEGS[k])) continue;
+      best[target] = arrival;
+      cameFrom[target] = state;
+      queue.push(arrival + remaining(here + step[k]), arrival, target);
+    }
+  }
+  if (found < 0) {
+    throw new RouteError(`No sailable route was found.${motorSpeed > 0 ? "" : " Allowing the engine may help."}`);
+  }
+
+  const states = [found];
+  while (cameFrom[states[0]] >= 0) states.unshift(cameFrom[states[0]]);
+  const cells = states.map((state) => state % n);
+
+  // Describe each leg by the conditions at the moment the boat sets out on it
+  const points = { lat: [], lon: [], hours: [], speed: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
+  let sailed = 0, motorHours = 0;
+  cells.forEach((at, i) => {
+    points.lat.push(lats[Math.floor(at / nx)]);
+    points.lon.push(lons[at % nx]);
+    points.hours.push(best[states[i]]);
+    if (i === cells.length - 1) return;
+    const row = Math.floor(at / nx), k = step.indexOf(cells[i + 1] - at);
+    air.at(hour0 + best[states[i]], at);
+    const tws = Math.hypot(air.u, air.v), twd = directionFrom(air.u, air.v);
+    const heading = course[row * count + k];
+    const sailing = polar.table[polar.row(tws) + ((heading - Math.round(twd) + 360) % 360)];
+    points.heading.push(heading);
+    points.tws.push(tws);
+    points.twd.push(twd);
+    // Signed: positive with the wind over the port side
+    points.twa.push(((heading - twd + 540) % 360) - 180);
+    points.motoring.push(motorSpeed > sailing);
+    points.speed.push(Math.max(sailing, motorSpeed));
+    sailed += length[row * count + k];
+    if (motorSpeed > sailing) motorHours += best[states[i + 1]] - best[states[i]];
+  });
+  for (const key of ["speed", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
+
+  // Where the wind changes sides under sail, the boat tacks or gybes
+  const manoeuvres = [];
+  for (let i = 1; i < cells.length - 1; i++) {
+    const before = points.twa[i - 1], after = points.twa[i];
+    if (before * after < 0 && !points.motoring[i] && !points.motoring[i - 1]) {
+      manoeuvres.push({ at: i, kind: Math.abs(before) + Math.abs(after) < 180 ? "tack" : "gybe" });
+    }
+  }
+
+  const hours = points.hours.at(-1), legs = points.tws.slice(0, -1);
+  return {
+    summary: {
+      depart,
+      arrive: depart + hours * HOUR,
+      hours,
+      distance: sailed,
+      motorHours,
+      tacks: manoeuvres.filter(({ kind }) => kind === "tack").length,
+      gybes: manoeuvres.filter(({ kind }) => kind === "gybe").length,
+      wind: [Math.min(...legs), Math.max(...legs)],
+      cell,
+    },
+    bbox: grid.bbox,
+    points,
+    manoeuvres,
+  };
+}

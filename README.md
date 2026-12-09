@@ -1,27 +1,83 @@
-# Simple sail routing optimization
-The optimal route planning for sailboats is a challenging task - the boat speed depends on wind and course, which change while sailing the route. This repository collects simple tools to explore optimal navigation on a grid, using real weather data from GRIB files and real polar charts of boats. Land and the boat's no-go zone are hard constraints, so the route returned is one that can actually be sailed - tacks and all. 
+# Tacktician
 
-![](animation.gif)
+Optimal route planning for sailboats is a challenging task: the boat's speed
+depends on the wind and on the course, and both change along the way.
+Tacktician finds the quickest passage between two points from a wind forecast
+and the boat's polar chart. Land and the boat's no-go zone are hard
+constraints, so the route returned is one that can actually be sailed - tacks
+and all.
 
-## Requirements
-The environment is managed with [uv](https://docs.astral.sh/uv/) and is created
-automatically on the first run:
+**Try it: <https://meyer-nils.github.io/tacktician/>**
+
+![](screenshot.png)
+
+> [!WARNING]
+> This is experimental software. Do not use it for navigation.
+
+## Use it
+
+- **Set the passage** by clicking the map or dragging the pins A and B.
+- **Pick a boat** from about 7,400 ORC certificates by type, name or sail number.
+- **Pick a departure** within the next seven days; the wind comes from the
+  live [Open-Meteo](https://open-meteo.com) forecast, anywhere in the world.
+- **Play the passage back** on the timeline, with the wind as it shifts and the
+  boat's point of sail on its polar diagram.
+
+An engine speed lets the boat motor whenever that is quicker
+than sailing, and the time lost per tack or gybe keeps the route from
+zigzagging for no gain.
+
+## How it works
+
+Everything runs in the browser; the site in [site/](site/) is plain HTML, CSS
+and JavaScript modules with no build step.
+
+| Module | |
+| --- | --- |
+| [site/polar.js](site/polar.js) | Boat speed for any wind speed and angle, from the ORC velocity prediction |
+| [site/wind.js](site/wind.js) | Wind forecast from Open-Meteo |
+| [site/land.js](site/land.js) | Land mask from the water polygons of [OpenFreeMap](https://openfreemap.org) vector tiles |
+| [site/router.js](site/router.js) | The search for the quickest route |
+| [site/app.js](site/app.js) | The map and the controls |
+
+The router lays a grid of about 100,000 cells over the region around the direct
+line and runs A* over it. From each cell the boat can take one of 32 headings;
+a leg that crosses land, or that points closer to the wind than the boat can
+sail, is not an edge of the graph. The time a leg takes comes from the polar and
+from the forecast at the moment the boat sets out on it, so the route follows
+the weather as it develops.
+
+The limits are real: the grid is coarse on a long passage (the cell size grows
+with the distance), narrow channels may close up on it, and depth, currents,
+waves and traffic are not considered at all.
+
+## Develop
+
+Serve the site with any static file server and open <http://127.0.0.1:8000>:
 
 ```sh
-uv run jupyter lab
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
-The first run of a notebook also downloads the GSHHS shoreline data (~120 MB)
-into `~/.local/share/cartopy`.
+The tests run in the browser, at <http://127.0.0.1:8000/tests/>.
+
+`boats.json` is the full ORC database. The site loads a compact extract of it,
+which this rebuilds:
+
+```sh
+python3 scripts/build_boats.py
+```
+
+Every push to `main` publishes [site/](site/) to GitHub Pages through the
+workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 ## References
-**Polar charts:** \
-The polars of boats (´boats.json´) are sourced from https://github.com/jieter/orc-data.
 
-**GRIB files**
-https://marine.meteoconsult.co.uk/marine-services/grib-files
+**Polar charts:** `boats.json` is sourced from https://github.com/jieter/orc-data.
 
-**Article on optimization in Matlab:** \
+**Wind forecast:** https://open-meteo.com
+
+**Coastline:** https://openfreemap.org, from © OpenStreetMap contributors via OpenMapTiles
+
+**Article on optimization in Matlab:**
 https://www.linkedin.com/pulse/sailboat-route-optimisation-algorithm-pedro-mendes-costa/
-
-

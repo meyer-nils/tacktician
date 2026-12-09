@@ -1,0 +1,583 @@
+import { landMask, LandError } from "./land.js";
+import { Boats } from "./polar.js";
+import { makeGrid, plan as planRoute, RouteError } from "./router.js";
+import { fetchWind, forecastRange, WeatherError } from "./wind.js";
+
+const $ = (id) => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+
+// Slow to fast boat speed, and the lightest to the strongest polar curve
+const SPEED_RAMP = ["#a5d8c8", "#3aa99a", "#1f77a8", "#1b2a6b"];
+const WIND_RAMP = ["#b9c2cb", "#2b3440"];
+const PLAYBACK_SECONDS = 12;
+const ARROW_SPACING = 96; // pixels between wind arrows
+
+const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
+const state = {
+  start: saved.start || [44.8263, 13.8321], // Pula
+  end: saved.end || [44.6545, 14.2999], // Unije
+  boats: null,
+  boat: null,
+  route: null,
+  hours: 0,
+  playing: false,
+  request: 0,
+  wind: null,
+  arrows: [],
+  windRequest: 0,
+};
+
+// ---------------------------------------------------------------- helpers
+
+function mix(a, b, f) {
+  const ca = parseInt(a.slice(1), 16), cb = parseInt(b.slice(1), 16);
+  const channel = (shift) =>
+    Math.round(((ca >> shift) & 255) * (1 - f) + ((cb >> shift) & 255) * f);
+  return `rgb(${channel(16)},${channel(8)},${channel(0)})`;
+}
+
+function ramp(colors, f) {
+  const x = Math.min(Math.max(f, 0), 1) * (colors.length - 1);
+  const i = Math.min(Math.floor(x), colors.length - 2);
+  return mix(colors[i], colors[i + 1], x - i);
+}
+
+function coordinates([lat, lon]) {
+  const part = (value, positive, negative) => {
+    const degrees = Math.floor(Math.abs(value));
+    const minutes = ((Math.abs(value) - degrees) * 60).toFixed(1).padStart(4, "0");
+    return `${degrees}°${minutes}′${value >= 0 ? positive : negative}`;
+  };
+  return `${part(lat, "N", "S")}  ${part(lon, "E", "W")}`;
+}
+
+function span(hours) {
+  const minutes = Math.round(hours * 60);
+  const d = Math.floor(minutes / 1440), h = Math.floor((minutes % 1440) / 60), m = minutes % 60;
+  if (d) return `${d} d ${h} h`;
+  return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`;
+}
+
+function inputTime(date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+const clock = new Intl.DateTimeFormat(undefined, {
+  weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+});
+const shortClock = new Intl.DateTimeFormat(undefined, {
+  weekday: "short", hour: "2-digit", minute: "2-digit",
+});
+
+function debounce(fn, wait) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), wait);
+  };
+}
+
+function remember() {
+  localStorage.setItem("tacktician", JSON.stringify({
+    start: state.start, end: state.end, boat: state.boat && state.boat.id,
+  }));
+}
+
+// -------------------------------------------------------------------- map
+
+const map = L.map("map", { zoomControl: false }).setView(state.start, 10);
+L.control.zoom({ position: "topright" }).addTo(map);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18,
+  attribution:
+    '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · coast: ' +
+    '<a href="https://openfreemap.org">OpenFreeMap</a> · wind: ' +
+    '<a href="https://open-meteo.com">Open-Meteo</a>',
+}).addTo(map);
+
+const windLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+
+function pin(kind, letter) {
+  return L.divIcon({
+    className: "",
+    html: `<div class="marker-pin ${kind}">${letter}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  });
+}
+
+const markers = {
+  start: L.marker(state.start, { icon: pin("start", "A"), draggable: true, zIndexOffset: 500 }),
+  end: L.marker(state.end, { icon: pin("end", "B"), draggable: true, zIndexOffset: 500 }),
+};
+
+function place(which, latlng) {
+  state[which] = [latlng.lat, latlng.lng];
+  markers[which].setLatLng(latlng);
+  $(`${which}-label`).textContent = coordinates(state[which]);
+  remember();
+}
+
+for (const which of ["start", "end"]) {
+  markers[which].addTo(map);
+  markers[which].on("dragend", () => {
+    place(which, markers[which].getLatLng());
+    plan();
+  });
+  $(`${which}-label`).textContent = coordinates(state[which]);
+}
+
+map.on("click", (event) => {
+  const choice = document.createElement("div");
+  choice.className = "place";
+  for (const [which, label] of [["start", "Start here"], ["end", "Destination here"]]) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => {
+      map.closePopup();
+      place(which, event.latlng);
+      plan();
+    };
+    choice.append(button);
+  }
+  L.popup({ closeButton: false }).setLatLng(event.latlng).setContent(choice).openOn(map);
+});
+
+$("swap").onclick = () => {
+  const [a, b] = [state.start, state.end];
+  place("start", L.latLng(b));
+  place("end", L.latLng(a));
+  plan();
+};
+
+function frame(bounds) {
+  const wide = window.innerWidth > 720;
+  map.fitBounds(bounds, {
+    paddingTopLeft: wide ? [360, 40] : [20, window.innerHeight * 0.48],
+    paddingBottomRight: [40, 120],
+  });
+}
+
+// ------------------------------------------------------------------- boat
+
+function drawPolar(curves) {
+  const svg = $("polar");
+  svg.replaceChildren();
+  const add = (name, attributes, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+
+  const cx = 14, cy = 100, radius = 88;
+  const top = Math.max(...curves.flatMap((curve) => curve.speeds));
+  const ring = top > 12 ? 4 : 2;
+  const limit = Math.ceil(top / ring) * ring;
+  const point = (angle, speed) => {
+    const a = (angle * Math.PI) / 180, r = (speed / limit) * radius;
+    return [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+  };
+
+  for (let speed = ring; speed <= limit; speed += ring) {
+    const r = (speed / limit) * radius;
+    add("path", {
+      d: `M${cx},${cy - r}A${r},${r} 0 0 1 ${cx},${cy + r}`,
+      fill: "none", stroke: "#e4e8ec",
+    });
+    add("text", { x: cx + 3, y: cy - r + 10 }, speed);
+  }
+  for (const angle of [0, 45, 90, 135, 180]) {
+    const [x, y] = point(angle, limit);
+    add("line", { x1: cx, y1: cy, x2: x, y2: y, stroke: "#e4e8ec" });
+    const [tx, ty] = point(angle, limit * 1.07);
+    if (angle % 180) add("text", { x: tx, y: ty + 3 }, `${angle}°`);
+  }
+
+  curves.forEach((curve, i) => {
+    const color = ramp(SPEED_RAMP, i / (curves.length - 1));
+    const d = curve.angles
+      .map((angle, j) => (j ? "L" : "M") + point(angle, curve.speeds[j]).map((v) => v.toFixed(1)))
+      .join("");
+    add("path", { d, fill: "none", stroke: color, "stroke-width": 1.6 });
+    const y = 28 + i * 15;
+    add("line", { x1: 222, y1: y, x2: 236, y2: y, stroke: color, "stroke-width": 2.5 });
+    add("text", { x: 241, y: y + 3.5 }, `${curve.tws} kn`);
+  });
+  add("text", { x: 222, y: 14 }, "True wind");
+
+  // The boat's current point of sail during playback
+  state.polarDot = add("circle", { r: 4.5, fill: "#e8590c", stroke: "#fff", "stroke-width": 1.5, visibility: "hidden" });
+  state.polarPoint = point;
+}
+
+function chooseBoat(id) {
+  const polar = state.boats.polar(id);
+  state.boat = { ...state.boats.list[id], polar };
+  $("boat").value = boatName(state.boat);
+  drawPolar(polar.chart());
+  remember();
+}
+
+function boatName(boat) {
+  return boat.name ? `${boat.type} · ${boat.name}` : boat.type;
+}
+
+const search = debounce(() => {
+  const list = $("boat-list");
+  const found = state.boats.search($("boat").value);
+  list.replaceChildren();
+  for (const boat of found) {
+    const item = document.createElement("li");
+    item.textContent = boat.type;
+    const detail = document.createElement("small");
+    detail.textContent = [boat.name, boat.sailnumber].filter(Boolean).join(" · ");
+    item.append(detail);
+    // mousedown, so the choice lands before the input loses focus
+    item.onmousedown = (event) => {
+      event.preventDefault();
+      list.hidden = true;
+      chooseBoat(boat.id);
+      $("boat").blur();
+      plan();
+    };
+    list.append(item);
+  }
+  if (!found.length) {
+    const none = document.createElement("li");
+    none.className = "empty";
+    none.textContent = "No boat matches.";
+    list.append(none);
+  }
+  list.hidden = false;
+}, 150);
+
+$("boat").addEventListener("input", search);
+$("boat").addEventListener("focus", () => $("boat").select());
+$("boat").addEventListener("blur", () => {
+  $("boat-list").hidden = true;
+  if (state.boat) $("boat").value = boatName(state.boat);
+});
+
+// --------------------------------------------------------------- forecast
+
+function fitDeparture() {
+  const [first, last] = forecastRange().map((time) => new Date(time));
+  $("depart").min = inputTime(first);
+  $("depart").max = inputTime(last);
+  const chosen = new Date($("depart").value);
+  if (isNaN(chosen) || chosen < first || chosen > last) {
+    // Leave at the next full hour if the forecast covers it, else as it begins
+    const soon = new Date(Math.ceil(Date.now() / 3600000) * 3600000);
+    $("depart").value = inputTime(soon >= first && soon <= last ? soon : first);
+  }
+}
+
+for (const id of ["depart", "motor", "penalty"]) $(id).onchange = () => plan();
+
+// ------------------------------------------------------------------- wind
+
+// Arrows sit on a lattice fixed to the screen, so they cover whatever part of
+// the map is in view at an even spacing. The forecast behind them is fetched
+// for a wider area than the view and reused until the view leaves it.
+
+const ARROW =
+  '<svg width="26" height="26" viewBox="-13 -13 26 26"><g>' +
+  '<path d="M0,10V-8M-4.5,-3.5L0,-9L4.5,-3.5" fill="none" stroke-width="1.8" ' +
+  'stroke-linecap="round" stroke-linejoin="round"/></g></svg>';
+
+function departure() {
+  return state.route ? state.route.summary.depart : new Date($("depart").value).getTime();
+}
+
+async function loadWind() {
+  const bounds = map.getBounds();
+  const view = L.latLngBounds(
+    [Math.max(bounds.getSouth(), -85), Math.max(bounds.getWest(), -180)],
+    [Math.min(bounds.getNorth(), 85), Math.min(bounds.getEast(), 180)],
+  );
+  const have = state.wind;
+  const width = (box) => box.getEast() - box.getWest();
+  if (have && have.bounds.contains(view) && width(have.bounds) < 10 * width(view)) {
+    return layArrows();
+  }
+  const area = view.pad(0.75), ticket = ++state.windRequest;
+  try {
+    const field = await fetchWind([area.getWest(), area.getSouth(), area.getEast(), area.getNorth()]);
+    if (ticket !== state.windRequest) return; // a newer request is on its way
+    state.wind = {
+      field,
+      bounds: L.latLngBounds([field.lats[0], field.lons[0]], [field.lats.at(-1), field.lons.at(-1)]),
+    };
+    layArrows();
+  } catch {
+    // The map is usable without arrows, and the route reports its own errors.
+    // The forecast service allows only so many requests a minute, so try again.
+    setTimeout(() => ticket === state.windRequest && loadWind(), 65000);
+  }
+}
+
+const refreshWind = debounce(loadWind, 600);
+map.on("moveend", refreshWind);
+
+// Where a value falls along an ascending axis, as a fractional index
+function along(axis, value) {
+  if (value < axis[0] || value > axis.at(-1)) return null;
+  let i = 0;
+  while (i < axis.length - 2 && axis[i + 1] <= value) i++;
+  return i + (value - axis[i]) / (axis[i + 1] - axis[i]);
+}
+
+function layArrows() {
+  windLayer.clearLayers();
+  state.arrows = [];
+  const wind = state.wind.field, pixels = map.getPixelBounds();
+  const first = (edge) => Math.ceil(edge / ARROW_SPACING) * ARROW_SPACING;
+  for (let x = first(pixels.min.x); x <= pixels.max.x; x += ARROW_SPACING) {
+    for (let y = first(pixels.min.y); y <= pixels.max.y; y += ARROW_SPACING) {
+      const at = map.unproject([x, y]);
+      const fx = along(wind.lons, at.lng), fy = along(wind.lats, at.lat);
+      if (fx === null || fy === null) continue;
+      const marker = L.marker(at, {
+        icon: L.divIcon({ className: "wind-arrow", html: ARROW, iconSize: [26, 26] }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(windLayer);
+      state.arrows.push({ node: marker.getElement().querySelector("g"), fx, fy });
+    }
+  }
+  drawWind();
+}
+
+function drawWind() {
+  if (!state.wind) return;
+  const w = state.wind.field, nx = w.lons.length, frame = w.lats.length * nx;
+  // The two forecast steps either side of the moment on the timeline
+  const hours = (departure() - w.start) / 3600000 + (state.route ? state.hours : 0);
+  const steps = w.hours.length;
+  let k = 0;
+  while (k < steps - 2 && w.hours[k + 1] <= hours) k++;
+  const next = Math.min(k + 1, steps - 1);
+  const g = next > k ? Math.min(Math.max((hours - w.hours[k]) / (w.hours[next] - w.hours[k]), 0), 1) : 0;
+
+  const top = Math.max(w.strongest, 10);
+  const sample = (data, fx, fy) => {
+    const j = Math.min(Math.floor(fy), w.lats.length - 2), i = Math.min(Math.floor(fx), nx - 2);
+    const a = fy - j, b = fx - i, at = j * nx + i;
+    const one = (o) =>
+      (data[o + at] * (1 - b) + data[o + at + 1] * b) * (1 - a) +
+      (data[o + at + nx] * (1 - b) + data[o + at + nx + 1] * b) * a;
+    return one(k * frame) * (1 - g) + one(next * frame) * g;
+  };
+  for (const { node, fx, fy } of state.arrows) {
+    const u = sample(w.u, fx, fy), v = sample(w.v, fx, fy);
+    const strength = Math.hypot(u, v) / top;
+    const turn = (Math.atan2(u, v) * 180) / Math.PI; // where the wind blows to
+    node.setAttribute("transform", `rotate(${turn.toFixed(0)}) scale(${(0.55 + 0.6 * strength).toFixed(2)})`);
+    node.setAttribute("stroke", ramp(WIND_RAMP, strength));
+  }
+}
+
+// ------------------------------------------------------------------ route
+
+function status(text, isError = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", isError);
+}
+
+async function plan() {
+  if (!state.boat) return;
+  const request = ++state.request;
+  stop();
+  $("plan").disabled = true;
+  status("Planning…");
+  try {
+    const grid = makeGrid(state.start, state.end);
+    // A little more forecast than the region, so that nudging a pin reuses it
+    const [west, south, east, north] = grid.bbox;
+    const slack = 0.15 * Math.max(east - west, north - south);
+    const [wind, land] = await Promise.all([
+      fetchWind([west - slack, south - slack, east + slack, north + slack]),
+      landMask(grid.lons, grid.lats),
+    ]);
+    if (request !== state.request) return; // a newer request is on its way
+    const route = planRoute({
+      start: state.start,
+      end: state.end,
+      depart: new Date($("depart").value).getTime(),
+      grid,
+      land,
+      wind,
+      polar: state.boat.polar,
+      motorSpeed: Number($("motor").value) || 0,
+      tackPenalty: Number($("penalty").value) || 0,
+    });
+    show(route);
+    refreshWind();
+    status("");
+  } catch (error) {
+    if (request !== state.request) return;
+    clear();
+    refreshWind();
+    const known = [RouteError, WeatherError, LandError].some((kind) => error instanceof kind);
+    if (!known) console.error(error);
+    status(known ? error.message : "Something went wrong while planning.", true);
+  } finally {
+    if (request === state.request) $("plan").disabled = false;
+  }
+}
+
+$("plan").onclick = plan;
+
+function clear() {
+  state.route = null;
+  routeLayer.clearLayers();
+  $("result").hidden = true;
+  $("timeline").hidden = true;
+  if (state.polarDot) state.polarDot.setAttribute("visibility", "hidden");
+}
+
+function show(route) {
+  clear();
+  state.route = route;
+  const p = route.points, s = route.summary;
+  const line = p.lat.map((lat, i) => [lat, p.lon[i]]);
+  const legs = p.speed.slice(0, -1);
+  const slow = Math.min(...legs), fast = Math.max(...legs);
+  const shade = (speed) => ramp(SPEED_RAMP, fast > slow ? (speed - slow) / (fast - slow) : 1);
+
+  // The track on a white casing, one segment per leg, coloured by boat speed
+  L.polyline(line, { color: "#fff", weight: 8, opacity: 0.95, interactive: false }).addTo(routeLayer);
+  for (let i = 0; i < line.length - 1; i++) {
+    L.polyline([line[i], line[i + 1]], {
+      color: shade(p.speed[i]),
+      weight: 4,
+      lineCap: p.motoring[i] ? "butt" : "round",
+      dashArray: p.motoring[i] ? "2 6" : null,
+      interactive: false,
+    }).addTo(routeLayer);
+  }
+  for (const { at, kind } of route.manoeuvres) {
+    L.circleMarker(line[at], {
+      radius: 4, color: "#16202b", weight: 1.5, fillColor: "#fff", fillOpacity: 1,
+    }).bindTooltip(kind === "tack" ? "Tack" : "Gybe").addTo(routeLayer);
+  }
+
+  // The boat that the timeline moves along the track
+  state.boatMarker = L.marker(line[0], {
+    icon: L.divIcon({
+      className: "boat",
+      html:
+        '<svg width="30" height="30" viewBox="-15 -15 30 30"><g>' +
+        '<path d="M0,-13C5,-6 6,2 4,11H-4C-6,2 -5,-6 0,-13Z" fill="#e8590c" stroke="#fff" stroke-width="2"/>' +
+        "</g></svg>",
+      iconSize: [30, 30],
+    }),
+    interactive: false,
+    zIndexOffset: 400,
+  }).addTo(routeLayer);
+  state.boatShape = state.boatMarker.getElement().querySelector("g");
+
+  // Summary
+  const stats = [
+    ["Duration", span(s.hours)],
+    ["Arrival", shortClock.format(new Date(s.arrive))],
+    ["Distance", `${s.distance.toFixed(1)} <small>nm</small>`],
+    ["Average", `${(s.distance / s.hours).toFixed(1)} <small>kn</small>`],
+    ["Wind", `${s.wind[0].toFixed(0)}–${s.wind[1].toFixed(0)} <small>kn</small>`],
+    ["Tacks · gybes", `${s.tacks} · ${s.gybes}`],
+  ];
+  if (s.motorHours > 0) stats.push(["Under engine", span(s.motorHours)]);
+  $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("speed-min").textContent = slow.toFixed(1);
+  $("speed-max").textContent = fast.toFixed(1);
+  document.querySelector(".legend i").style.background =
+    `linear-gradient(90deg, ${SPEED_RAMP.join(",")})`;
+  $("result").hidden = false;
+  $("timeline").hidden = false;
+
+  const bounds = L.latLngBounds(line);
+  if (!map.getBounds().pad(-0.1).contains(bounds) || state.request === 1) frame(bounds);
+  seek(0);
+}
+
+// --------------------------------------------------------------- timeline
+
+function seek(hours) {
+  const route = state.route;
+  if (!route) return;
+  const p = route.points, total = route.summary.hours;
+  state.hours = Math.min(Math.max(hours, 0), total);
+  $("time").value = Math.round((state.hours / total) * 1000);
+
+  // The leg under way, and how far along it the boat is
+  let i = 0;
+  while (i < p.hours.length - 2 && p.hours[i + 1] <= state.hours) i++;
+  const f = Math.min((state.hours - p.hours[i]) / (p.hours[i + 1] - p.hours[i]), 1);
+  state.boatMarker.setLatLng([
+    p.lat[i] + (p.lat[i + 1] - p.lat[i]) * f,
+    p.lon[i] + (p.lon[i + 1] - p.lon[i]) * f,
+  ]);
+  state.boatShape.setAttribute("transform", `rotate(${p.heading[i]})`);
+
+  const twa = Math.round(Math.abs(p.twa[i]));
+  const tack = p.motoring[i] ? "under engine" : p.twa[i] > 0 ? "port tack" : "starboard tack";
+  $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
+  $("now").textContent =
+    `${p.speed[i].toFixed(1)} kn · course ${String(p.heading[i]).padStart(3, "0")}° · ` +
+    `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}`;
+
+  const [x, y] = state.polarPoint(twa, p.speed[i]);
+  state.polarDot.setAttribute("cx", x);
+  state.polarDot.setAttribute("cy", y);
+  state.polarDot.setAttribute("visibility", p.motoring[i] ? "hidden" : "visible");
+
+  drawWind();
+}
+
+function stop() {
+  state.playing = false;
+  $("play").textContent = "▶";
+  $("play").setAttribute("aria-label", "Play");
+}
+
+$("play").onclick = () => {
+  if (state.playing) return stop();
+  const total = state.route.summary.hours;
+  if (state.hours >= total) seek(0);
+  state.playing = true;
+  $("play").textContent = "❚❚";
+  $("play").setAttribute("aria-label", "Pause");
+  let last = performance.now();
+  const tick = (now) => {
+    if (!state.playing) return;
+    seek(state.hours + ((now - last) / 1000 / PLAYBACK_SECONDS) * total);
+    last = now;
+    if (state.hours >= total) return stop();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+};
+
+$("time").oninput = () => {
+  stop();
+  seek(($("time").value / 1000) * state.route.summary.hours);
+};
+
+// ------------------------------------------------------------------ start
+
+(async function start() {
+  $("zone").textContent = `· ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
+  fitDeparture();
+  frame(L.latLngBounds([state.start, state.end]));
+  try {
+    state.boats = await Boats.load();
+  } catch {
+    return status("Could not load the boats. Reload the page to try again.", true);
+  }
+  chooseBoat(state.boats.list[saved.boat]?.id ?? state.boats.find("Dufour 470").id);
+  plan();
+})();

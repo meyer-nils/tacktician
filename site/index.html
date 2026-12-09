@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tacktician</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <aside id="panel">
+    <header>
+      <h1>Tacktician</h1>
+      <p>Quickest sailable passage, tacks and all.</p>
+      <p class="disclaimer">Experimental software. Not for navigation.</p>
+    </header>
+
+    <section class="waypoints">
+      <div class="waypoint"><span class="pin start">A</span><span id="start-label">–</span></div>
+      <div class="waypoint"><span class="pin end">B</span><span id="end-label">–</span></div>
+      <button id="swap" type="button" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
+      <p class="hint">Click the map or drag the pins.</p>
+    </section>
+
+    <label class="field">
+      <span>Boat</span>
+      <div class="combo">
+        <input id="boat" type="search" autocomplete="off" spellcheck="false" placeholder="Search type, name or sail number">
+        <ul id="boat-list" hidden></ul>
+      </div>
+    </label>
+
+    <label class="field">
+      <span>Departure <small id="zone"></small></span>
+      <input id="depart" type="datetime-local" step="900">
+    </label>
+
+    <div class="pair">
+      <label class="field">
+        <span>Engine speed</span>
+        <div class="unit" data-unit="kn">
+          <input id="motor" type="number" min="0" max="15" step="0.5" value="0" inputmode="decimal">
+        </div>
+        <small>0 = sail only</small>
+      </label>
+      <label class="field">
+        <span>Time lost per tack</span>
+        <div class="unit" data-unit="s">
+          <input id="penalty" type="number" min="0" max="900" step="5" value="30" inputmode="numeric">
+        </div>
+        <small>or gybe</small>
+      </label>
+    </div>
+
+    <button id="plan" type="button">Plan route</button>
+    <p id="status" role="status"></p>
+
+    <section id="result" hidden>
+      <dl id="stats"></dl>
+      <div class="legend">
+        <span id="speed-min"></span>
+        <i></i>
+        <span id="speed-max"></span>
+        <small>boat speed, kn</small>
+      </div>
+    </section>
+
+    <details id="polar-box" open>
+      <summary>Polar diagram</summary>
+      <svg id="polar" viewBox="0 0 280 200" role="img" aria-label="Polar diagram of the boat"></svg>
+    </details>
+  </aside>
+
+  <footer id="timeline" hidden>
+    <button id="play" type="button" aria-label="Play">▶</button>
+    <div class="scrub">
+      <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time along the passage">
+      <div class="readout">
+        <strong id="clock"></strong>
+        <span id="now"></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

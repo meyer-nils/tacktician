@@ -1,0 +1,130 @@
+// Routing over open water in a steady breeze, where the answer is known.
+// Open this folder's page in a browser to run them.
+
+import { Polar } from "../polar.js";
+import { distance, makeGrid, plan, RouteError } from "../router.js";
+
+const DEPART = Date.UTC(2024, 5, 1, 12);
+const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
+const ANGLES = [52, 60, 75, 90, 110, 120, 135, 150];
+const START = [0, 0];
+
+// A boat doing 6 knots on every point of sail, tacking through 90 degrees
+const polar = new Polar({
+  speeds: SPEEDS,
+  angles: ANGLES,
+  rows: ANGLES.map(() => SPEEDS.map(() => 6)),
+  beatAngle: SPEEDS.map(() => 45),
+  beatVmg: SPEEDS.map(() => 6 * Math.cos(Math.PI / 4)),
+  runAngle: SPEEDS.map(() => 180),
+  runVmg: SPEEDS.map(() => 6),
+});
+
+// The same wind everywhere, blowing from `direction`
+function steady(direction, knots = 12) {
+  const bearing = (direction * Math.PI) / 180;
+  return {
+    start: Date.UTC(2024, 5, 1),
+    hours: [0, 48],
+    lats: [-5, 5],
+    lons: [-5, 5],
+    u: new Float32Array(8).fill(-knots * Math.sin(bearing)),
+    v: new Float32Array(8).fill(-knots * Math.cos(bearing)),
+    strongest: knots,
+  };
+}
+
+// Plans over a grid where `isLand(lon, lat)` says what is ashore
+function route(end, wind, { isLand = () => false, depart = DEPART, ...options } = {}) {
+  const grid = makeGrid(START, end);
+  const land = new Uint8Array(grid.nx * grid.ny);
+  grid.lats.forEach((lat, j) => grid.lons.forEach((lon, i) => {
+    land[j * grid.nx + i] = isLand(lon, lat) ? 1 : 0;
+  }));
+  return { ...plan({ start: START, end, depart, grid, land, wind, polar, ...options }), isLand };
+}
+
+function near(actual, expected, tolerance, what) {
+  if (!(Math.abs(actual - expected) <= tolerance * Math.abs(expected))) {
+    throw new Error(`${what}: ${actual} is not within ${tolerance * 100}% of ${expected}`);
+  }
+}
+
+function check(condition, what) {
+  if (!condition) throw new Error(what);
+}
+
+function refuses(run, message) {
+  try {
+    run();
+  } catch (error) {
+    check(error instanceof RouteError && error.message.includes(message), `refused with "${error.message}"`);
+    return;
+  }
+  throw new Error("was not refused");
+}
+
+const tests = {
+  "the polar has a no-go zone"() {
+    check(polar.speed(30, 12) === 0, "sails at 30 degrees to the wind");
+    near(polar.speed(90, 12), 6, 1e-6, "speed on a reach");
+    near(polar.speed(90, 3), 3, 1e-6, "speed in half the lightest wind");
+    near(polar.speed(90, 40), 6, 1e-6, "speed above the table");
+  },
+
+  "a reach is sailed straight"() {
+    const end = [0, 0.5], { summary, manoeuvres } = route(end, steady(0));
+    near(summary.distance, distance(START, end), 0.01, "distance");
+    near(summary.hours, distance(START, end) / 6, 0.01, "duration");
+    check(manoeuvres.length === 0, "tacked on a reach");
+  },
+
+  "a beat is tacked"() {
+    const end = [0.5, 0], { summary, points, manoeuvres } = route(end, steady(0));
+    // Tacking through 90 degrees sails the square root of two times the distance
+    near(summary.distance, distance(START, end) * Math.SQRT2, 0.03, "distance");
+    check(points.twa.every((twa) => Math.abs(twa) >= 44), "sailed inside the no-go zone");
+    check(manoeuvres.length >= 1 && manoeuvres.length <= 3, `${manoeuvres.length} tacks`);
+    check(manoeuvres.every(({ kind }) => kind === "tack"), "gybed on a beat");
+  },
+
+  "the engine goes straight upwind"() {
+    const end = [0.5, 0], { summary, points } = route(end, steady(0), { motorSpeed: 7 });
+    check(points.motoring.every(Boolean), "sailed part of the way");
+    near(summary.hours, distance(START, end) / 7, 0.01, "duration");
+  },
+
+  "the route goes around land"() {
+    // A wall across the direct line, open at its northern end
+    const isLand = (lon, lat) => Math.abs(lon - 0.25) < 0.02 && lat < 0.1;
+    const { points } = route([0, 0.5], steady(180), { isLand });
+    check(Math.max(...points.lat) >= 0.1, "did not round the wall");
+    check(!points.lat.some((lat, i) => isLand(points.lon[i], lat)), "a point is ashore");
+  },
+
+  "a landlocked destination is refused"() {
+    const isLand = (lon, lat) => Math.hypot(lon - 0.5, lat) < 0.1;
+    refuses(() => route([0, 0.5], steady(0), { isLand }), "on land");
+  },
+
+  "a departure outside the forecast is refused"() {
+    refuses(() => route([0, 0.5], steady(0), { depart: Date.UTC(2024, 6, 1) }), "time span");
+  },
+};
+
+let failed = 0;
+for (const [name, run] of Object.entries(tests)) {
+  const item = document.createElement("li");
+  try {
+    run();
+    item.className = "pass";
+    item.textContent = `✓ ${name}`;
+  } catch (error) {
+    failed++;
+    item.className = "fail";
+    item.textContent = `✗ ${name}\n   ${error.message}`;
+  }
+  document.getElementById("results").append(item);
+}
+document.getElementById("total").textContent = failed ? `${failed} failed` : "All passed";
+document.title = failed ? "FAILED" : "PASSED";
