@@ -81,6 +81,7 @@ function debounce(fn, wait) {
 function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
     start: state.start, end: state.end, boat: state.boat && state.boat.id,
+    seamarks: map.hasLayer(seamarks),
   }));
 }
 
@@ -90,11 +91,21 @@ const map = L.map("map", { zoomControl: false }).setView(state.start, 10);
 L.control.zoom({ position: "topright" }).addTo(map);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18,
+  className: "basemap",
   attribution:
     '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · coast: ' +
     '<a href="https://openfreemap.org">OpenFreeMap</a> · wind: ' +
     '<a href="https://open-meteo.com">Open-Meteo</a>',
 }).addTo(map);
+
+// Buoys, lights and harbours from OpenSeaMap, over the base map
+const seamarks = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
+  maxZoom: 18,
+  attribution: 'sea marks: <a href="https://www.openseamap.org">OpenSeaMap</a>',
+});
+if (saved.seamarks ?? true) seamarks.addTo(map);
+L.control.layers(null, { "Sea marks": seamarks }, { position: "topright", collapsed: false }).addTo(map);
+map.on("overlayadd overlayremove", remember);
 
 const windLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);

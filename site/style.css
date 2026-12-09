@@ -251,7 +251,15 @@ details[open] > summary { margin-bottom: 8px; }
 /* Map furniture */
 
 .leaflet-container { font: inherit; }
-.leaflet-tile-pane { filter: saturate(0.55) brightness(1.04); }
+.basemap { filter: saturate(0.55) brightness(1.04); }
+.leaflet-control-layers {
+  padding: 7px 10px;
+  border: 0 !important;
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.leaflet-control-layers label { font-size: 13px; cursor: pointer; }
+.leaflet-control-layers input { width: auto; height: auto; accent-color: var(--accent); }
 .marker-pin {
   display: grid;
   place-items: center;

@@ -77,6 +77,8 @@ workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 **Wind forecast:** https://open-meteo.com
 
+**Sea marks:** https://www.openseamap.org
+
 **Coastline:** https://openfreemap.org, from © OpenStreetMap contributors via OpenMapTiles
 
 **Article on optimization in Matlab:**
