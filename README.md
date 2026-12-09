@@ -7,7 +7,7 @@ and the boat's polar chart. Land and the boat's no-go zone are hard
 constraints, so the route returned is one that can actually be sailed - tacks
 and all.
 
-**Try it: <https://meyer-nils.github.io/tacktician/>**
+**Try it: <https://tacktician.app>**
 
 ![](screenshot.png)
 
