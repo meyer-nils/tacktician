@@ -23,10 +23,10 @@ export function directionFrom(u, v) {
 
 // Forecast points spanning a range, snapped to tenths of a degree so that
 // nearby requests ask for the same points
-function axis(lower, upper) {
+function axis(lower, upper, points) {
   const first = Math.floor(lower * 10);
   const last = Math.max(Math.ceil(upper * 10), first + 1);
-  const count = Math.min(last - first, MAX_POINTS - 1) + 1;
+  const count = Math.min(last - first, points - 1) + 1;
   return Array.from({ length: count }, (_, i) =>
     Math.round(first + ((last - first) * i) / (count - 1)) / 10);
 }
@@ -43,10 +43,11 @@ let cache = []; // [fetched at, field]
 //
 // A forecast fetched in the last half hour is reused if it covers the box
 // about as finely as a new one would, which spares the service's quota.
-export async function fetchWind(box) {
+// `perSide` is the most forecast points asked for along each side.
+export async function fetchWind(box, perSide = MAX_POINTS) {
   const west = Math.max(box[0], -180), south = Math.max(box[1], -90);
   const east = Math.min(box[2], 180), north = Math.min(box[3], 90);
-  const lons = axis(west, east), lats = axis(south, north);
+  const lons = axis(west, east, perSide), lats = axis(south, north, perSide);
   cache = cache.filter(([at]) => Date.now() - at < CACHE_MS);
   for (const [, field] of cache) {
     if (field.lons[0] <= west && field.lons.at(-1) >= east &&

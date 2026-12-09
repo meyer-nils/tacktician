@@ -267,6 +267,38 @@ details[open] > summary { margin-bottom: 8px; }
 .scrub { flex: 1; min-width: 0; }
 #time, #depart { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
 #time:focus, #depart:focus { box-shadow: none; }
+
+/* The timeline draws its own bar: played, still to come, and in stripes the
+   part of the passage beyond the forecast */
+#time {
+  --played: 8px;
+  --known: 100%;
+  --bar:
+    linear-gradient(90deg, var(--accent) 0 var(--played), #d5dbe1 var(--played) var(--known), transparent var(--known)),
+    repeating-linear-gradient(135deg, #e3a94a 0 3px, #f6e2bd 3px 6px);
+  appearance: none;
+  background: transparent;
+}
+#time::-webkit-slider-runnable-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-moz-range-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  appearance: none;
+  background: var(--accent);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(22, 32, 43, 0.4);
+}
+#time::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--accent);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(22, 32, 43, 0.4);
+}
 .readout {
   display: flex;
   gap: 14px;

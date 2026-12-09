@@ -1,7 +1,7 @@
 import { COVERAGE, DepthError, shallowMask } from "./depth.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
-import { makeGrid, plan as planRoute, RouteError } from "./router.js";
+import { makeGrid, NoRouteError, plan as planRoute, RouteError } from "./router.js";
 import { fetchWind, forecastRange, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
@@ -484,6 +484,12 @@ function status(text, isError = false) {
   $("status").classList.toggle("error", isError);
 }
 
+// How far around the direct line to look, as a share of its length, and with
+// how many cells: wider each time nothing is found, for the way round a cape
+// or a whole peninsula
+const SEARCHES = [[0.5, 100_000], [1.5, 200_000], [4, 300_000]];
+const LIMITS = [COVERAGE[0], COVERAGE[1], COVERAGE[2], Math.min(COVERAGE[3], 85)];
+
 async function plan() {
   if (!state.boat) return;
   const request = ++state.request;
@@ -491,46 +497,16 @@ async function plan() {
   $("plan").disabled = true;
   status("Planning…");
   try {
-    const grid = makeGrid(state.start, state.end);
-    // A little more forecast than the region, so that nudging a pin reuses it
-    const [west, south, east, north] = grid.bbox;
-    const slack = 0.15 * Math.max(east - west, north - south);
-    // The depth service can take seconds, so it is asked first but not waited
-    // for: without depth data the route is still planned, and says so below
-    const draft = minDepth();
-    const depth = draft && shallowMask(grid.lons, grid.lats, draft)
-      .catch((error) => (error instanceof DepthError ? null : Promise.reject(error)));
-    const [wind, land] = await Promise.all([
-      fetchWind([west - slack, south - slack, east + slack, north + slack]),
-      landMask(grid.lons, grid.lats),
-    ]);
-    if (request !== state.request) return; // a newer request is on its way
-    const route = (ashore) => planRoute({
-      start: state.start,
-      end: state.end,
-      depart: departTime(),
-      grid,
-      land,
-      wind,
-      polar: state.boat.polar,
-      motorSpeed: Number($("motor").value) || 0,
-      tackPenalty: Number($("penalty").value) || 0,
-      ashore,
-    });
-    show(route("on land"));
-    refreshWind();
-    status(draft ? "Checking the depth along the way…" : "");
-    if (!draft) return;
-
-    // Route again once the depth is known, keeping the place on the timeline
-    const shallow = await depth;
-    if (request !== state.request) return;
-    if (!shallow) return status("The depth service did not answer: the minimum depth was ignored.", true);
-    shallow.forEach((marked, cell) => marked && (land[cell] = 1));
-    const moment = state.hours;
-    show(route(`on land or in less than ${draft} m of water`));
-    seek(moment);
-    status("");
+    for (const [attempt, [margin, maxCells]] of SEARCHES.entries()) {
+      try {
+        await planWithin(request, margin, maxCells);
+        break;
+      } catch (error) {
+        if (!(error instanceof NoRouteError) || attempt === SEARCHES.length - 1) throw error;
+        if (request !== state.request) return;
+        status("No way through nearby. Searching a wider area…");
+      }
+    }
   } catch (error) {
     if (request !== state.request) return;
     clear();
@@ -541,6 +517,57 @@ async function plan() {
   } finally {
     if (request === state.request) $("plan").disabled = false;
   }
+}
+
+// Plans within one region and shows the route, or throws if there is none
+async function planWithin(request, margin, maxCells) {
+  const grid = makeGrid(state.start, state.end, { margin, maxCells, within: LIMITS });
+  // A little more forecast than the region, so that nudging a pin reuses it,
+  // and more forecast points over a large region
+  const [west, south, east, north] = grid.bbox;
+  const span = Math.max(east - west, north - south), slack = 0.15 * span;
+  // The depth service can take seconds, so it is asked first but not waited
+  // for: without depth data the route is still planned, and says so below
+  const draft = minDepth();
+  const depth = draft && shallowMask(grid.lons, grid.lats, draft)
+    .catch((error) => (error instanceof DepthError ? null : Promise.reject(error)));
+  const [wind, land] = await Promise.all([
+    fetchWind([west - slack, south - slack, east + slack, north + slack], span > 8 ? 9 : undefined),
+    landMask(grid.lons, grid.lats),
+  ]);
+  if (request !== state.request) return; // a newer request is on its way
+  const route = (ashore) => planRoute({
+    start: state.start,
+    end: state.end,
+    depart: departTime(),
+    grid,
+    land,
+    wind,
+    polar: state.boat.polar,
+    motorSpeed: Number($("motor").value) || 0,
+    tackPenalty: Number($("penalty").value) || 0,
+    ashore,
+  });
+  // A passage longer than the forecast sails on in its last wind
+  const note = (found) => (found.summary.arrive > forecastRange()[1]
+    ? `The forecast ends ${clock.format(new Date(forecastRange()[1]))}; after that its last wind is assumed.`
+    : "");
+  let found = route("on land");
+  show(found);
+  refreshWind();
+  status(draft ? "Checking the depth along the way…" : note(found));
+  if (!draft) return;
+
+  // Route again once the depth is known, keeping the place on the timeline
+  const shallow = await depth;
+  if (request !== state.request) return;
+  if (!shallow) return status("The depth service did not answer: the minimum depth was ignored.", true);
+  shallow.forEach((marked, cell) => marked && (land[cell] = 1));
+  const moment = state.hours;
+  found = route(`on land or in less than ${draft} m of water`);
+  show(found);
+  seek(moment);
+  status(note(found));
 }
 
 $("plan").onclick = plan;
@@ -561,6 +588,10 @@ function show(route) {
   const legs = p.speed.slice(0, -1);
   const slow = Math.min(...legs), fast = Math.max(...legs);
   const shade = (speed) => ramp(SPEED_RAMP, fast > slow ? (speed - slow) / (fast - slow) : 1);
+
+  // The share of the passage the forecast covers; the rest is sailed in its
+  // last wind, and striped on the timeline
+  state.forecastShare = Math.min(Math.max((forecastRange()[1] - s.depart) / HOUR / s.hours, 0), 1);
 
   // The track on a white casing, one segment per leg, coloured by boat speed
   L.polyline(line, { color: "#fff", weight: 8, opacity: 0.95, interactive: false }).addTo(routeLayer);
@@ -625,6 +656,13 @@ function seek(hours) {
   const p = route.points, total = route.summary.hours;
   state.hours = Math.min(Math.max(hours, 0), total);
   $("time").value = Math.round((state.hours / total) * 1000);
+  // Colour the bar: played so far, still to come, and beyond the forecast.
+  // The handle's centre stops half its width short of either end.
+  const along = (share) => `calc(8px + (100% - 16px) * ${share})`;
+  const played = state.hours / total;
+  $("time").style.setProperty("--played", along(played));
+  $("time").style.setProperty("--known", state.forecastShare < 1 ? along(Math.max(played, state.forecastShare)) : "100%");
+  $("time").title = state.forecastShare < 1 ? "Striped: beyond the forecast, sailed in its last wind" : "";
 
   // The leg under way, and how far along it the boat is
   let i = 0;
@@ -641,7 +679,8 @@ function seek(hours) {
   $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
   $("now").textContent =
     `${p.speed[i].toFixed(1)} kn · course ${String(p.heading[i]).padStart(3, "0")}° · ` +
-    `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}`;
+    `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}` +
+    (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
 
   const [x, y] = state.polarPoint(twa, p.speed[i]);
   state.polarDot.setAttribute("cx", x);

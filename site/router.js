@@ -16,6 +16,8 @@ const MAX_SNAP = 1; // how far ashore an end point may lie, in nautical miles
 const HOUR = 3600000;
 
 export class RouteError extends Error {}
+// Raised when the search runs dry: a wider region may still hold a way round
+export class NoRouteError extends RouteError {}
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
@@ -27,10 +29,11 @@ export function distance([lat1, lon1], [lat2, lon2]) {
   return ((2 * Math.asin(Math.sqrt(a)) * 180) / Math.PI) * 60;
 }
 
-// The `[west, south, east, north]` box searched for a route. The margin
-// leaves room for a long tack to either side of the direct line.
-export function region(start, end) {
-  const margin = Math.max(0.5 * distance(start, end), MIN_MARGIN) / 60;
+// The `[west, south, east, north]` box searched for a route. The margin, a
+// share of the direct distance, leaves room for a long tack to either side of
+// the direct line, or for the way round a headland when made larger.
+export function region(start, end, share = 0.5) {
+  const margin = Math.max(share * distance(start, end), MIN_MARGIN) / 60;
   const stretch = 1 / Math.cos(radians((start[0] + end[0]) / 2));
   return [
     Math.min(start[1], end[1]) - margin * stretch,
@@ -40,12 +43,15 @@ export function region(start, end) {
   ];
 }
 
-// A grid of roughly square cells over the region around two points
-export function makeGrid(start, end, maxCells = MAX_CELLS) {
+// A grid of roughly square cells over the region around two points, kept
+// inside the `within` box if one is given
+export function makeGrid(start, end, { margin = 0.5, maxCells = MAX_CELLS, within } = {}) {
   if (distance(start, end) < MIN_CELL) {
     throw new RouteError("Start and destination are the same place.");
   }
-  const bbox = region(start, end), [west, south, east, north] = bbox;
+  const bbox = region(start, end, margin);
+  if (within) within.forEach((limit, side) => (bbox[side] = side < 2 ? Math.max(bbox[side], limit) : Math.min(bbox[side], limit)));
+  const [west, south, east, north] = bbox;
   const shrink = Math.cos(radians((south + north) / 2));
   const width = (east - west) * 60 * shrink, height = (north - south) * 60;
   const cell = Math.max(Math.sqrt((width * height) / maxCells), MIN_CELL);
@@ -236,7 +242,7 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
     }
   }
   if (found < 0) {
-    throw new RouteError(`No sailable route was found.${motorSpeed > 0 ? "" : " Allowing the engine may help."}`);
+    throw new NoRouteError(`No sailable route was found.${motorSpeed > 0 ? "" : " Allowing the engine may help."}`);
   }
 
   const states = [found];
