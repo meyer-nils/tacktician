@@ -49,19 +49,27 @@ header p.disclaimer {
   border-radius: 8px;
 }
 
+/* The passage reads as a summary, not as fields to type in: the names of the
+   two ends, and their positions small and muted beside them */
 .waypoints {
   position: relative;
-  padding: 10px 12px;
+  padding: 2px 44px 12px 0;
   margin-bottom: 14px;
-  background: var(--wash);
-  border-radius: 10px;
+  border-bottom: 1px solid var(--line);
 }
 .waypoint {
   display: flex;
   gap: 10px;
-  align-items: center;
+  align-items: baseline;
   padding: 3px 0;
+}
+.waypoint .pin { align-self: center; }
+.waypoint small {
+  margin-left: auto;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .hint { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 
@@ -81,8 +89,8 @@ header p.disclaimer {
 
 #swap {
   position: absolute;
-  top: 18px;
-  right: 10px;
+  top: 9px;
+  right: 0;
   width: 30px;
   height: 30px;
   font-size: 15px;
