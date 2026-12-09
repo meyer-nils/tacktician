@@ -432,7 +432,10 @@ details[open] > summary { margin-bottom: 8px; }
      panel, so that what opens under them (the depth legend) leaves them in
      place; the open panel covers them */
   .leaflet-top.leaflet-right { top: var(--panel-folded, 0px); }
+  /* The credits wrap onto several lines; the timeline sits above them */
+  .leaflet-control-attribution { font-size: 10px; line-height: 1.35; }
+  #timeline { bottom: calc(var(--credits, 20px) + 6px); }
   header h1 { margin-bottom: 10px; }
-  #timeline { right: 8px; bottom: 20px; left: 8px; }
+  #timeline { right: 8px; left: 8px; }
   #now { display: none; }
 }

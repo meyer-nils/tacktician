@@ -102,6 +102,9 @@ const map = L.map("map", {
   maxBoundsViscosity: 1,
 }).setView(state.start, 10);
 L.control.zoom({ position: "topright" }).addTo(map);
+// A quiet reminder in the credits line at the foot of the map
+map.attributionControl.setPrefix(
+  '<strong>Experimental, not for navigation</strong> · <a href="https://leafletjs.com">Leaflet</a>');
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18,
   className: "basemap",
@@ -252,6 +255,11 @@ new ResizeObserver(() => {
     document.documentElement.style.setProperty("--panel-folded", `${$("panel").offsetHeight}px`);
   }
 }).observe($("panel"));
+
+// The timeline keeps clear of the credits, which wrap on a small screen
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--credits", `${map.attributionControl.getContainer().offsetHeight}px`);
+}).observe(map.attributionControl.getContainer());
 
 // On a small screen the panel opens and folds to leave the map free
 $("more").onclick = () => {
