@@ -245,6 +245,8 @@ details[open] > summary { margin-bottom: 8px; }
 .legend small { grid-column: 1 / -1; color: var(--muted); text-align: center; }
 
 #polar { display: block; width: 100%; }
+.credit { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
+.credit a { color: inherit; }
 #polar text { font-size: 10px; fill: var(--muted); }
 
 /* Timeline */

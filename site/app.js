@@ -108,10 +108,14 @@ map.attributionControl.setPrefix(
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18,
   className: "basemap",
-  attribution:
-    '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · coast: ' +
-    '<a href="https://openfreemap.org">OpenFreeMap</a> · wind: ' +
-    '<a href="https://open-meteo.com">Open-Meteo</a>',
+  // Every source a route draws on is credited whether or not it is drawn:
+  // the coastline, wind, currents and depth all go into each route
+  attribution: [
+    '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>',
+    'weather data by <a href="https://open-meteo.com">Open-Meteo.com</a>',
+    'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>',
+  ].join(" · "),
 }).addTo(map);
 
 // Above the base map: our depth shading, then OpenSeaMap's buoys and lights
@@ -123,7 +127,7 @@ for (const [name, level] of [["depth", 250], ["seamarks", 260], ["wind", 300]]) 
 const seamarks = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
   maxZoom: 18,
   pane: "seamarks",
-  attribution: 'sea marks: <a href="https://www.openseamap.org">OpenSeaMap</a>',
+  attribution: '© <a href="https://www.openseamap.org">OpenSeaMap</a> contributors',
 });
 // EMODnet's own depth chart, from tiles it has drawn in advance
 const depthLayer = L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_multicolour/web_mercator/{z}/{x}/{y}.png", {
@@ -131,7 +135,6 @@ const depthLayer = L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_
   maxNativeZoom: 12, // its grid is no finer than that
   pane: "depth",
   opacity: 0.55,
-  attribution: 'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>',
 });
 
 seamarks.addTo(map);
@@ -141,9 +144,7 @@ if (saved.depth) depthLayer.addTo(map);
 // only say which, the drawing is done by hand below
 const flowLayers = {
   wind: L.layerGroup(),
-  current: L.layerGroup([], {
-    attribution: 'currents: <a href="https://open-meteo.com/en/docs/marine-weather-api">Open-Meteo</a>',
-  }),
+  current: L.layerGroup(),
 };
 flowLayers[state.flowKind].addTo(map);
 L.control.layers({ "Wind": flowLayers.wind, "Current": flowLayers.current }, { "Depth": depthLayer },

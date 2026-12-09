@@ -89,15 +89,23 @@ workflow in [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 ## References
 
-**Polar charts:** `boats.json` is sourced from https://github.com/jieter/orc-data.
+**Polar charts:** `boats.json` holds ORC certificates as collected by
+https://github.com/jieter/orc-data (MIT license, © Jan Pieter Waagmeester); the
+extract the site loads keeps that notice in `site/data/LICENSE-orc-data.txt`.
 
-**Wind and current forecasts:** https://open-meteo.com
+**Wind and current forecasts:** weather data by https://open-meteo.com (CC BY
+4.0; the free API is for non-commercial use)
 
-**Sea marks:** https://www.openseamap.org
+**Sea marks:** © OpenSeaMap contributors, https://www.openseamap.org
 
-**Depth:** https://emodnet.ec.europa.eu/en/bathymetry
+**Depth:** EMODnet Digital Bathymetry, EMODnet Bathymetry Consortium,
+https://emodnet.ec.europa.eu/en/bathymetry (CC BY 4.0)
 
-**Coastline:** https://openfreemap.org, from © OpenStreetMap contributors via OpenMapTiles
+**Coastline:** OpenFreeMap © OpenMapTiles, data from © OpenStreetMap
+contributors (ODbL), https://openfreemap.org
+
+**Base map:** © OpenStreetMap contributors (ODbL), standard tiles under the
+OSM Foundation's tile usage policy
 
 **Article on optimization in Matlab:**
 https://www.linkedin.com/pulse/sailboat-route-optimisation-algorithm-pedro-mendes-costa/
