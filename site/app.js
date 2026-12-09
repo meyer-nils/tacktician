@@ -777,7 +777,9 @@ async function plan() {
     const known = [RouteError, WeatherError, LandError].some((kind) => error instanceof kind);
     if (!known) console.error(error);
     // A service that failed may answer next time; a route that cannot be found will not
-    status(known ? error.message : "Something went wrong.", true, !(error instanceof RouteError));
+    // (a message that already says when to try again needs no link to do it)
+    status(known ? error.message : "Something went wrong.", true,
+      !(error instanceof RouteError) && !/Try again/.test(error.message));
   } finally {
   }
 }
