@@ -1,4 +1,4 @@
-# Tacktician
+# <img src="site/logo.svg" alt="" width="32" align="top"> Tacktician
 
 Optimal route planning for sailboats is a challenging task: the boat's speed
 depends on the wind and on the course, and both change along the way.
