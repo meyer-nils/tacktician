@@ -170,7 +170,8 @@ for (const which of ["start", "end"]) {
   $(`${which}-label`).textContent = coordinates(state[which]);
 }
 
-map.on("click", (event) => {
+// A right click, or a long press on a touch screen, offers to move a pin there
+map.on("contextmenu", (event) => {
   const choice = document.createElement("div");
   choice.className = "place";
   for (const [which, label] of [["start", "Start here"], ["end", "Destination here"]]) {

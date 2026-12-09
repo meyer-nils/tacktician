@@ -16,7 +16,8 @@ and all.
 
 ## Use it
 
-- **Set the passage** by clicking the map or dragging the pins A and B.
+- **Set the passage** by right-clicking the map (long press on a touch screen)
+  or dragging the pins A and B.
 - **Pick a boat** from about 7,400 ORC certificates by type, name or sail number.
 - **Pick a departure** within the next seven days; the wind comes from the
   live [Open-Meteo](https://open-meteo.com) forecast.
