@@ -596,7 +596,7 @@ async function plan() {
   try {
     for (const [attempt, [margin, maxCells]] of SEARCHES.entries()) {
       try {
-        await planWithin(request, margin, maxCells);
+        await planWithin(request, margin, maxCells, attempt === SEARCHES.length - 1);
         break;
       } catch (error) {
         if (!(error instanceof NoRouteError) || attempt === SEARCHES.length - 1) throw error;
@@ -617,7 +617,7 @@ async function plan() {
 }
 
 // Plans within one region and shows the route, or throws if there is none
-async function planWithin(request, margin, maxCells) {
+async function planWithin(request, margin, maxCells, lastTry) {
   const grid = makeGrid(state.start, state.end, { margin, maxCells, within: LIMITS });
   // A little more forecast than the region, so that nudging a pin reuses it,
   // and more forecast points over a large region
@@ -664,7 +664,9 @@ async function planWithin(request, margin, maxCells) {
   try {
     found = route(`on land or in less than ${draft} m of water`);
   } catch (error) {
-    // Keep the route without depth on show, and say what the depth ruled out
+    // A wider region may hold a way round the shallows; failing that, keep
+    // the route without depth on show, and say what the depth ruled out
+    if (error instanceof NoRouteError && !lastTry) throw error;
     if (!(error instanceof RouteError)) throw error;
     return status(`${error.message} The route shown ignores the minimum depth.`, true);
   }

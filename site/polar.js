@@ -43,7 +43,10 @@ export class Polar {
     });
 
     // Interpolate across wind speed. Below the lightest tabulated wind the
-    // boat slows linearly to a standstill, above the strongest it holds.
+    // drive falls with the square of the wind speed, as the force on the sails
+    // does, while the hull's drag stays: a cruiser that makes half its speed
+    // in half the wind would be far too quick in a near calm. Above the
+    // strongest wind the boat holds its speed.
     const top = vpp.speeds[vpp.speeds.length - 1];
     this.rows = Math.round(top / TWS_STEP) + 1;
     this.table = new Float32Array(this.rows * 360);
@@ -52,7 +55,10 @@ export class Polar {
       const tws = row * TWS_STEP;
       const beat = Math.floor(interpolate(tws, vpp.speeds, vpp.beatAngle));
       for (let angle = beat; angle <= 180; angle++) {
-        const speed = interpolate(tws, knots, [0, ...this.curves.map((curve) => curve[angle])]);
+        const lightest = vpp.speeds[0];
+        const speed = tws < lightest
+          ? this.curves[0][angle] * (tws / lightest) ** 2
+          : interpolate(tws, knots, [0, ...this.curves.map((curve) => curve[angle])]);
         this.table[row * 360 + angle] = this.table[row * 360 + ((360 - angle) % 360)] =
           Math.max(speed, DRIFT);
       }

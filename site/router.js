@@ -133,23 +133,65 @@ class Queue {
   }
 }
 
-// The cell nearest a point, or the closest one afloat if that lies ashore
-function nearestSea(grid, land, [lat, lon], what, ashore) {
-  const { nx, ny, cell } = grid;
+// Numbers the separate stretches of open water on the grid: cells that touch,
+// diagonally too, share a number; cells ashore get -1
+function waters(grid, land) {
+  const { nx, ny } = grid, label = new Int32Array(land.length).fill(-1);
+  let count = 0;
+  const stack = [];
+  for (let seed = 0; seed < land.length; seed++) {
+    if (land[seed] || label[seed] >= 0) continue;
+    label[seed] = count;
+    stack.push(seed);
+    while (stack.length) {
+      const at = stack.pop(), x = at % nx, y = (at - x) / nx;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const tx = x + dx, ty = y + dy, to = ty * nx + tx;
+          if (tx < 0 || tx >= nx || ty < 0 || ty >= ny || land[to] || label[to] >= 0) continue;
+          label[to] = count;
+          stack.push(to);
+        }
+      }
+    }
+    count++;
+  }
+  return label;
+}
+
+// The cells to start and end on: those nearest the two points that lie on
+// the same stretch of water. A point ashore, or in water too shallow, moves to
+// open water within `MAX_SNAP`, but never into a pocket with no way out.
+function chooseEnds(grid, land, start, end, ashore) {
+  const { nx, ny, cell } = grid, reach = Math.max(MAX_SNAP, 2 * cell) / cell;
+  const label = waters(grid, land);
   const clamp = (value, top) => Math.min(Math.max(Math.round(value), 0), top);
-  const ix = clamp((lon - grid.lons[0]) / (grid.lons[1] - grid.lons[0]), nx - 1);
-  const iy = clamp((lat - grid.lats[0]) / (grid.lats[1] - grid.lats[0]), ny - 1);
-  if (!land[iy * nx + ix]) return iy * nx + ix;
-  let best = -1, gap = Infinity;
-  for (let at = 0; at < land.length; at++) {
-    if (land[at]) continue;
-    const away = Math.hypot((at % nx) - ix, Math.floor(at / nx) - iy);
-    if (away < gap) [best, gap] = [at, away];
+  // For each stretch of water near a point, its nearest cell and how far off
+  const near = ([lat, lon]) => {
+    const ix = clamp((lon - grid.lons[0]) / (grid.lons[1] - grid.lons[0]), nx - 1);
+    const iy = clamp((lat - grid.lats[0]) / (grid.lats[1] - grid.lats[0]), ny - 1);
+    const found = new Map(), r = Math.ceil(reach);
+    for (let y = Math.max(iy - r, 0); y <= Math.min(iy + r, ny - 1); y++) {
+      for (let x = Math.max(ix - r, 0); x <= Math.min(ix + r, nx - 1); x++) {
+        const at = y * nx + x, away = Math.hypot(x - ix, y - iy);
+        if (label[at] < 0 || away > reach) continue;
+        if (!found.has(label[at]) || away < found.get(label[at])[1]) found.set(label[at], [at, away]);
+      }
+    }
+    return found;
+  };
+  if (!label.some((water) => water >= 0)) throw new RouteError("There is no water in this region.");
+  const from = near(start), to = near(end);
+  if (!from.size) throw new RouteError(`The start is ${ashore}. Move it.`);
+  if (!to.size) throw new RouteError(`The destination is ${ashore}. Move it.`);
+  let best = null;
+  for (const [water, [origin, a]] of from) {
+    if (!to.has(water)) continue;
+    const [goal, b] = to.get(water);
+    if (!best || a + b < best[2]) best = [origin, goal, a + b];
   }
-  if (best < 0) throw new RouteError("There is no water in this region.");
-  if (gap * cell > Math.max(MAX_SNAP, 2 * cell)) {
-    throw new RouteError(`The ${what} is ${ashore}. Move it.`);
-  }
+  // No water links them in this region; a wider one may
+  if (!best) throw new NoRouteError("No sailable route was found: no water links start and destination here.");
   return best;
 }
 
@@ -170,8 +212,7 @@ export function plan({ start, end, depart, grid, land, wind, polar, motorSpeed =
   }
   const { nx, ny, cell, shrink, lats, lons } = grid;
   const n = nx * ny;
-  const origin = nearestSea(grid, land, start, "start", ashore);
-  const goal = nearestSea(grid, land, end, "destination", ashore);
+  const [origin, goal] = chooseEnds(grid, land, start, end, ashore);
   if (origin === goal) throw new RouteError("Start and destination are too close together.");
 
   // The length and compass course of every leg. The courses bend a little

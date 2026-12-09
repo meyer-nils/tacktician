@@ -35,12 +35,12 @@ function maskStyle(minimum) {
 
 // Reads a picture painted in `maskStyle` into two masks over a grid `nx`
 // cells wide and `ny` high, row by row from the south: `shallow` marks cells
-// with any red pixel, `inland` cells with any green one, where the depth is
-// unknown. The picture starts in the north and has `fine` pixels to a cell
+// with any red pixel, `inland` cells mostly green, where the depth is unknown
+// (a cell on the coast is partly green from the land beside it). The picture starts in the north and has `fine` pixels to a cell
 // each way; clear pixels have no data. Returns nothing if the picture holds no
 // data at all.
 export function readMask(pixels, nx, ny, fine) {
-  const width = nx * fine, shallow = new Uint8Array(nx * ny), inland = new Uint8Array(nx * ny);
+  const width = nx * fine, shallow = new Uint8Array(nx * ny), green = new Uint16Array(nx * ny);
   let known = false;
   for (let y = 0; y < ny * fine; y++) {
     const row = ny - 1 - Math.floor(y / fine);
@@ -49,11 +49,12 @@ export function readMask(pixels, nx, ny, fine) {
       if (pixels[at + 3] < 128) continue;
       known = true;
       const cell = row * nx + Math.floor(x / fine);
-      if (pixels[at + 1] > pixels[at] && pixels[at + 1] > pixels[at + 2]) inland[cell] = 1;
+      if (pixels[at + 1] > pixels[at] && pixels[at + 1] > pixels[at + 2]) green[cell]++;
       else if (pixels[at] > pixels[at + 2]) shallow[cell] = 1;
     }
   }
-  return known ? { shallow, inland } : null;
+  const inland = green.map((count) => (count * 2 > fine * fine ? 1 : 0));
+  return known ? { shallow, inland: Uint8Array.from(inland) } : null;
 }
 
 // Which cells of the grid `lats` x `lons` are shallower than `minimum` metres

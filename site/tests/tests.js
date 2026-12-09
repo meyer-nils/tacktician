@@ -69,7 +69,7 @@ const tests = {
   "the polar has a no-go zone"() {
     check(polar.speed(30, 12) === 0, "sails at 30 degrees to the wind");
     near(polar.speed(90, 12), 6, 1e-6, "speed on a reach");
-    near(polar.speed(90, 3), 3, 1e-6, "speed in half the lightest wind");
+    near(polar.speed(90, 3), 1.5, 1e-6, "speed in half the lightest wind, a quarter of it");
     near(polar.speed(90, 40), 6, 1e-6, "speed above the table");
   },
 
@@ -115,7 +115,9 @@ const tests = {
     for (let at = 0; at < 64; at += 4) pixels.set([0, 0, 255, 255], at);
     pixels.set([255, 0, 0, 255], 4);
     pixels.set([0, 0, 0, 0], 60);
-    pixels.set([0, 255, 0, 255], 32); // and one inland (green) pixel in the south-west
+    // and inland (green) pixels: three of the four in the south-west cell, one
+    // in the south-east, which is mostly sea
+    for (const at of [32, 36, 48, 56]) pixels.set([0, 255, 0, 255], at);
     const { shallow, inland } = readMask(pixels, 2, 2, 2);
     check(shallow.join() === "0,0,1,0", "the shoal is not in the north-west cell");
     check(inland.join() === "1,0,0,0", "the inland water is not in the south-west cell");
