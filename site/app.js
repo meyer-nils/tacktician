@@ -542,9 +542,12 @@ const FLOWS = {
   },
   current: {
     speed: 1.1,
-    shades: ["rgba(16,128,150,0.5)", "rgba(11,110,132,0.7)", "rgba(7,88,108,0.85)", "rgba(4,66,82,0.95)"],
+    // Six steps, so that the weak drift of most of the Mediterranean stays
+    // faint beside a tidal stream
+    shades: ["rgba(16,128,150,0.12)", "rgba(16,128,150,0.28)", "rgba(11,110,132,0.45)",
+      "rgba(9,98,120,0.65)", "rgba(7,88,108,0.82)", "rgba(4,66,82,0.95)"],
     strong: 2,
-    least: 0.03,
+    least: 0.08,
   },
 };
 const FLOW_LIFE = 90; // sixtieths of a second before a particle starts afresh elsewhere
