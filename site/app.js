@@ -30,6 +30,8 @@ const state = {
   request: 0,
   wind: null, // the forecast over the view
   routeWind: null, // the forecast the route on show was planned with
+  framing: "", // how the view follows the next route: "always", "never", or as needed
+  planFraming: "", // the same for the route being planned
   windRequest: 0,
 };
 
@@ -189,7 +191,9 @@ function place(which, latlng) {
 for (const which of ["start", "end"]) {
   markers[which].addTo(map);
   markers[which].on("dragend", () => {
-    if (place(which, markers[which].getLatLng())) plan();
+    if (!place(which, markers[which].getLatLng())) return;
+    state.framing = "never"; // the view stays where the pin was dragged to
+    plan();
   });
   $(`${which}-label`).textContent = coordinates(state[which]);
 }
@@ -203,7 +207,9 @@ map.on("click", (event) => {
     button.textContent = label;
     button.onclick = () => {
       map.closePopup();
-      if (place(which, event.latlng)) plan();
+      if (!place(which, event.latlng)) return;
+      state.framing = "always"; // show the whole new passage
+      plan();
     };
     choice.append(button);
   }
@@ -617,6 +623,10 @@ const LIMITS = [COVERAGE[0], COVERAGE[1], COVERAGE[2], Math.min(COVERAGE[3], 85)
 async function plan() {
   if (!state.boat) return;
   const request = ++state.request;
+  // A placed pin sets how the view follows this route; anything else, as needed
+  const framing = state.framing;
+  state.framing = "";
+  state.planFraming = framing;
   stop();
   $("plan").disabled = true;
   status("Planning…");
@@ -785,7 +795,11 @@ function show(route) {
   $("timeline").hidden = false;
 
   const bounds = L.latLngBounds(line);
-  if (!map.getBounds().pad(-0.1).contains(bounds) || state.request === 1) frame(bounds);
+  // The view follows the route as the last change to the pins asked: after a
+  // click it shows the whole passage, after a drag it stays put, and
+  // otherwise it moves only if the route would not fit
+  const fits = map.getBounds().pad(-0.1).contains(bounds);
+  if (state.request === 1 || state.planFraming === "always" || (state.planFraming !== "never" && !fits)) frame(bounds);
   seek(0);
 }
 
