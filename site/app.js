@@ -26,6 +26,8 @@ function covered(point) {
 const state = {
   start: covered(saved.start) ? saved.start : [44.8263, 13.8321], // Pula
   end: covered(saved.end) ? saved.end : [44.6545, 14.2999], // Unije
+  // The names of the places searched for that the pins stand on, if any
+  names: { start: covered(saved.start) ? String(saved.names?.start ?? "") : "", end: covered(saved.end) ? String(saved.names?.end ?? "") : "" },
   boats: null,
   boat: null,
   route: null,
@@ -91,7 +93,7 @@ function debounce(fn, wait) {
 
 function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
-    start: state.start, end: state.end, boat: state.boat && state.boat.id,
+    start: state.start, end: state.end, names: state.names, boat: state.boat && state.boat.id,
     flow: state.flowKind,
     depth: map.hasLayer(depthLayer),
   }));
@@ -219,8 +221,13 @@ function snapPins(found, grid, deep) {
 }
 
 
-// Moves a pin, unless that would take it too near a pole
-function place(which, latlng) {
+// What stands beside a pin: the name of the place it was searched to, or
+// else where it is
+const label = (which) => ($(`${which}-label`).value = state.names[which] || coordinates(state[which]));
+
+// Moves a pin, unless that would take it too near a pole: to a place searched
+// for, if given its `name`
+function place(which, latlng, name = "") {
   if (!covered([latlng.lat, latlng.lng])) {
     markers[which].setLatLng(state[which]);
     status("Too near the pole to plan.", true);
@@ -228,7 +235,8 @@ function place(which, latlng) {
   }
   state[which] = [latlng.lat, latlng.lng];
   markers[which].setLatLng(latlng);
-  $(`${which}-label`).textContent = coordinates(state[which]);
+  state.names[which] = name;
+  label(which);
   remember();
   return true;
 }
@@ -240,7 +248,7 @@ for (const which of ["start", "end"]) {
     state.framing = "never"; // the view stays where the pin was dragged to
     plan();
   });
-  $(`${which}-label`).textContent = coordinates(state[which]);
+  label(which);
 }
 
 // A click on the map offers to move a pin there. While that offer is open, a
@@ -255,7 +263,7 @@ map.on("click", (event) => offerWasOpen || offer(event.latlng));
 function offer(latlng) {
   const choice = document.createElement("div");
   choice.className = "place";
-  for (const [which, label] of [["start", "Start here"], ["end", "Destination here"]]) {
+  for (const [which, label] of [["start", "Start here"], ["end", "End here"]]) {
     const button = document.createElement("button");
     button.textContent = label;
     button.onclick = () => {
@@ -270,7 +278,7 @@ function offer(latlng) {
 }
 
 // A search by name for the places a cruise goes to, in OpenStreetMap's names
-// through Photon: the map goes to the one picked and offers to move a pin there
+// through Photon: the pin searched for goes to the one picked
 const PLACES = "https://photon.komoot.io/api/";
 // The kinds of place looked for, as OpenStreetMap tags them, and what each is called
 const KINDS = {
@@ -281,9 +289,9 @@ const KINDS = {
 const kind = ({ osm_key: key, osm_value: value }) => KINDS[`${key}:${value}`] ?? KINDS[key] ?? KINDS[`:${value}`];
 const harbours = (properties) => ["Marina", "Harbour"].includes(kind(properties));
 let placeSearch = 0;
-const searchPlaces = debounce(async () => {
-  const list = $("place-list"), words = $("place").value.trim(), ticket = ++placeSearch;
-  if (words.length < 3) return (list.hidden = true);
+const searchPlaces = debounce(async (which) => {
+  const field = $(`${which}-label`), list = $(`${which}-list`), words = field.value.trim(), ticket = ++placeSearch;
+  if (words.length < 3 || document.activeElement !== field) return (list.hidden = true);
   // Places near what the map shows come first
   const { lat, lng } = map.getCenter();
   const query = new URLSearchParams({ q: words, limit: 12, lang: "en", lat: lat.toFixed(2), lon: lng.toFixed(2) });
@@ -295,7 +303,7 @@ const searchPlaces = debounce(async () => {
   } catch {
     // no answer: nothing found
   }
-  if (ticket !== placeSearch) return;
+  if (ticket !== placeSearch || document.activeElement !== field) return;
   found = found.filter(({ geometry, properties }) => geometry?.type === "Point" && properties.name && covered([...geometry.coordinates].reverse()));
   // One of each: OpenStreetMap often has a place twice, as a point and an outline
   const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.02;
@@ -315,11 +323,12 @@ const searchPlaces = debounce(async () => {
     // (before the field loses the focus, which closes the list)
     item.onmousedown = (event) => {
       event.preventDefault();
-      const [lon, lat] = geometry.coordinates, at = L.latLng(lat, lon);
-      $("place").value = properties.name;
-      $("place").blur();
-      map.setView(at, Math.max(map.getZoom(), 13));
-      offer(at);
+      const [lon, lat] = geometry.coordinates;
+      if (place(which, L.latLng(lat, lon), properties.name)) {
+        state.framing = "always"; // show the whole new passage
+        plan();
+      }
+      field.blur();
     };
     return item;
   }));
@@ -331,9 +340,18 @@ const searchPlaces = debounce(async () => {
   }
   list.hidden = false;
 }, 300);
-$("place").addEventListener("input", searchPlaces);
-$("place").addEventListener("focus", () => $("place").select());
-$("place").addEventListener("blur", () => ($("place-list").hidden = true));
+// A click on what stands beside a pin searches for a place to put it; left
+// without choosing one, the pin and what stands beside it stay
+for (const which of ["start", "end"]) {
+  const field = $(`${which}-label`);
+  field.addEventListener("input", () => searchPlaces(which));
+  field.addEventListener("focus", () => field.select());
+  field.addEventListener("blur", () => {
+    $(`${which}-list`).hidden = true;
+    label(which);
+  });
+  field.addEventListener("keydown", (event) => event.key === "Escape" && field.blur());
+}
 
 // The map's controls sit just below the folded panel on a small screen; its
 // height changes with the messages shown, so it is followed
@@ -356,9 +374,9 @@ $("more").onclick = () => {
 };
 
 $("swap").onclick = () => {
-  const [a, b] = [state.start, state.end];
-  place("start", L.latLng(b));
-  place("end", L.latLng(a));
+  const [a, b] = [state.start, state.end], { start, end } = state.names;
+  place("start", L.latLng(b), end);
+  place("end", L.latLng(a), start);
   plan();
 };
 
@@ -1042,6 +1060,10 @@ async function planWithin(request, margin, maxCells, lastTry) {
   const dry = land.slice(); // the land alone, for when finer depths come
   masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
   const ashore = `on land or in under ${draft} m of water`;
+  // What kept a route from being found with the depth limit: water may well
+  // connect the two points, only not water deep enough
+  const tooShallow = (error) =>
+    (error instanceof NoRouteError ? `No water at least ${draft} m deep connects A and B.` : error.message);
   try {
     found = await route(ashore);
   } catch (error) {
@@ -1049,7 +1071,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
     // the route without depth on show, and say what the depth ruled out
     if (error instanceof NoRouteError && !lastTry) throw error;
     if (!(error instanceof RouteError)) throw error;
-    return status(`${error.message} Shown without the depth limit.`, true);
+    return status(`${tooShallow(error)} Shown without the depth limit.`, true);
   }
   if (request !== state.request) return;
   replace(found);
@@ -1095,7 +1117,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
       // No way round those shallows here: the route stays as it was
       if (!(error instanceof RouteError)) throw error;
       if (request !== state.request) return;
-      return status([notes, `${error.message} Shown with the coarser depth data.`].filter(Boolean).join(" "), true);
+      return status([notes, `${tooShallow(error)} Shown with the coarser depth data.`].filter(Boolean).join(" "), true);
     }
   }
   await closeLook(found, "best");

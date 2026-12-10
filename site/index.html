@@ -22,24 +22,18 @@
     </header>
 
     <section class="waypoints">
-      <div class="waypoint"><span class="pin start">A</span><span>Start</span><small id="start-label">–</small></div>
-      <div class="waypoint"><span class="pin end">B</span><span>Destination</span><small id="end-label">–</small></div>
-      <button id="swap" type="button" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
-      <div class="combo places">
-        <input id="place" type="search" autocomplete="off" spellcheck="false" placeholder="Search a marina, bay or island" aria-label="Search a marina, bay or island">
-        <ul id="place-list" hidden></ul>
+      <div class="waypoint combo"><span class="pin start">A</span><span>Start</span>
+        <input id="start-label" type="text" autocomplete="off" spellcheck="false" title="Search a marina, bay or island" aria-label="Start: search a marina, bay or island">
+        <ul id="start-list" class="place-list" hidden></ul>
       </div>
-      <p class="hint">Search, or click the map, to move A or B.</p>
-      <button id="more" type="button" aria-expanded="false">Boat, departure and route</button>
+      <div class="waypoint combo"><span class="pin end">B</span><span>End</span>
+        <input id="end-label" type="text" autocomplete="off" spellcheck="false" title="Search a marina, bay or island" aria-label="End: search a marina, bay or island">
+        <ul id="end-list" class="place-list" hidden></ul>
+      </div>
+      <button id="swap" type="button" title="Swap start and end" aria-label="Swap start and end">⇅</button>
+      <p class="hint">Click a position to search, or click the map.</p>
+      <button id="more" type="button" aria-expanded="false">Departure, boat and route</button>
     </section>
-
-    <label class="field extra">
-      <span>Boat</span>
-      <div class="combo">
-        <input id="boat" type="search" autocomplete="off" spellcheck="false" placeholder="Search boats">
-        <ul id="boat-list" hidden></ul>
-      </div>
-    </label>
 
     <div class="field extra">
       <span class="heading">Departure<button id="soonest" type="button">Now</button></span>
@@ -51,6 +45,14 @@
       <input id="depart" type="range" min="0" max="1" step="1" value="0" aria-label="Departure time">
       <div id="days"></div>
     </div>
+
+    <label class="field extra">
+      <span>Boat</span>
+      <div class="combo">
+        <input id="boat" type="search" autocomplete="off" spellcheck="false" placeholder="Search boats">
+        <ul id="boat-list" hidden></ul>
+      </div>
+    </label>
 
     <div class="options extra">
       <label class="field" title="Time lost in each tack or gybe">
