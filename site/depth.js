@@ -13,6 +13,7 @@ const LAYER = "emodnet:mean";
 const NOAA = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage";
 const MAX_PIXELS = 1024; // the most asked of a service along one side
 const TIMEOUT_MS = 20000;
+const EMODNET_TIMEOUT_MS = 8000; // NOAA stands in when EMODnet is slower
 const GRID_METRES = 115; // spacing of the finer depth grid
 const RETRIES = 2;
 
@@ -148,22 +149,27 @@ function paintRule(colors, steps) {
 // anywhere inside them, as `readMask` gives them: the land along the coast is
 // marked too, inland water and land are not. Both axes are evenly spaced.
 //
+// The `source` is "noaa", quick and everywhere; "emodnet", finer but slower,
+// with `known` marking the cells it has data for, or nothing at all where it
+// has none; or "best", EMODnet where it has data and NOAA for the rest.
+//
 // The services paint the picture, several pixels to a cell, so that a shoal
 // smaller than a cell still marks it.
-export function shallowMask(lons, lats, minimum) {
-  const key = [lons[0], lons.at(-1), lons.length, lats[0], lats.at(-1), lats.length, minimum].join();
+export function shallowMask(lons, lats, minimum, source = "best") {
+  const key = [lons[0], lons.at(-1), lons.length, lats[0], lats.at(-1), lats.length, minimum, source].join();
   if (!masks.has(key)) {
-    if (masks.size >= 8) masks.delete(masks.keys().next().value);
-    masks.set(key, load(lons, lats, minimum));
+    if (masks.size >= 40) masks.delete(masks.keys().next().value);
+    masks.set(key, load(lons, lats, minimum, source));
     masks.get(key).catch(() => masks.delete(key)); // let a failure be retried
   }
   // A copy, since the caller may go on to change it
-  return masks.get(key).then(({ shallow, inland }) => ({ shallow: shallow.slice(), inland }));
+  return masks.get(key).then((mask) => mask && { ...mask, shallow: mask.shallow.slice() });
 }
 
 const masks = new Map(); // the last few masks asked for
+let emodnetQueue = Promise.resolve(); // settles when EMODnet is free to be asked again
 
-async function load(lons, lats, minimum) {
+async function load(lons, lats, minimum, source) {
   const nx = lons.length, ny = lats.length;
   const dLon = lons[1] - lons[0], dLat = lats[1] - lats[0];
   const box = [lons[0] - dLon / 2, lats[0] - dLat / 2, lons[nx - 1] + dLon / 2, lats[ny - 1] + dLat / 2];
@@ -172,10 +178,9 @@ async function load(lons, lats, minimum) {
   const fine = Math.max(1, Math.min(Math.ceil((dLat * 111320) / GRID_METRES), Math.floor(MAX_PIXELS / Math.max(nx, ny))));
   const width = nx * fine, height = ny * fine;
 
-  // EMODnet where it has data, NOAA for the rest
   let mask = null;
   const [west, south, east, north] = EMODNET_BOX;
-  if (box[0] < east && box[2] > west && box[1] < north && box[3] > south) {
+  if (source !== "noaa" && box[0] < east && box[2] > west && box[1] < north && box[3] > south) {
     const query = new URLSearchParams({
       service: "WMS",
       version: "1.1.1",
@@ -190,10 +195,14 @@ async function load(lons, lats, minimum) {
       transparent: true,
       sld_body: maskStyle(minimum),
     });
-    mask = await picture(`${EMODNET}?${query}`, width, height)
-      .then((pixels) => readMask(pixels, nx, ny, fine), () => null);
+    // One picture at a time, since EMODnet turns away several asked for at
+    // once, and asked only once: NOAA's depths are there to fall back on
+    const turn = emodnetQueue.then(() => picture(`${EMODNET}?${query}`, width, height, 0, EMODNET_TIMEOUT_MS));
+    emodnetQueue = turn.catch(() => {});
+    const read = turn.then((pixels) => readMask(pixels, nx, ny, fine));
+    mask = await (source === "emodnet" ? read : read.catch(() => null));
   }
-  if (mask && mask.known.every(Boolean)) return mask;
+  if (source === "emodnet" || (mask && mask.known.every(Boolean))) return mask;
   const query = new URLSearchParams({
     bbox: box.join(),
     bboxSR: 4326,
@@ -205,7 +214,7 @@ async function load(lons, lats, minimum) {
     renderingRule: noaaRule(minimum),
     f: "image",
   });
-  const world = await picture(`${NOAA}?${query}`, width, height)
+  const world = await picture(`${NOAA}?${query}`, width, height, RETRIES)
     .then((pixels) => readMask(pixels, nx, ny, fine, noaaPixel), () => null);
   if (!world) {
     if (mask) return mask; // the rest counts as deep enough
@@ -221,16 +230,16 @@ async function load(lons, lats, minimum) {
 }
 
 // The pixels of a picture `width` by `height` from a map service, asked for
-// again when the service is busy
-async function picture(address, width, height) {
+// again up to `retries` times when the service is busy
+async function picture(address, width, height, retries, timeout = TIMEOUT_MS) {
   let bitmap;
   for (let attempt = 0; !bitmap; attempt++) {
     try {
-      const response = await fetch(address, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const response = await fetch(address, { signal: AbortSignal.timeout(timeout) });
       if (!response.ok || !response.headers.get("content-type")?.startsWith("image/")) throw new Error();
       bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none" });
     } catch {
-      if (attempt === RETRIES) throw new DepthError("Could not load the depth data.");
+      if (attempt === retries) throw new DepthError("Could not load the depth data.");
       await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
     }
   }

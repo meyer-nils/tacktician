@@ -1,5 +1,5 @@
 import { chartTile, DepthError, shallowMask } from "./depth.js";
-import { keepOffLand } from "./coast.js";
+import { aground, keepOffLand } from "./coast.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
@@ -118,6 +118,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>',
     'weather data by <a href="https://open-meteo.com">Open-Meteo.com</a>',
+    'search by <a href="https://photon.komoot.io">Photon</a>',
     'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>, <a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI</a>',
   ].join(" · "),
 }).addTo(map);
@@ -248,8 +249,10 @@ for (const which of ["start", "end"]) {
 // noted first.
 let offerWasOpen = false;
 map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen())));
-map.on("click", (event) => {
-  if (offerWasOpen) return;
+map.on("click", (event) => offerWasOpen || offer(event.latlng));
+
+// Offers to move a pin to a point of the map
+function offer(latlng) {
   const choice = document.createElement("div");
   choice.className = "place";
   for (const [which, label] of [["start", "Start here"], ["end", "Destination here"]]) {
@@ -257,14 +260,80 @@ map.on("click", (event) => {
     button.textContent = label;
     button.onclick = () => {
       map.closePopup();
-      if (!place(which, event.latlng)) return;
+      if (!place(which, latlng)) return;
       state.framing = "always"; // show the whole new passage
       plan();
     };
     choice.append(button);
   }
-  L.popup({ closeButton: false }).setLatLng(event.latlng).setContent(choice).openOn(map);
-});
+  L.popup({ closeButton: false }).setLatLng(latlng).setContent(choice).openOn(map);
+}
+
+// A search by name for the places a cruise goes to, in OpenStreetMap's names
+// through Photon: the map goes to the one picked and offers to move a pin there
+const PLACES = "https://photon.komoot.io/api/";
+// The kinds of place looked for, as OpenStreetMap tags them, and what each is called
+const KINDS = {
+  "leisure:marina": "Marina", "harbour": "Harbour", ":harbour": "Harbour",
+  "natural:bay": "Bay", "natural:strait": "Strait", "natural:cape": "Cape", "natural:peninsula": "Peninsula",
+  "place:island": "Island", "place:islet": "Islet", "place:archipelago": "Islands",
+};
+const kind = ({ osm_key: key, osm_value: value }) => KINDS[`${key}:${value}`] ?? KINDS[key] ?? KINDS[`:${value}`];
+const harbours = (properties) => ["Marina", "Harbour"].includes(kind(properties));
+let placeSearch = 0;
+const searchPlaces = debounce(async () => {
+  const list = $("place-list"), words = $("place").value.trim(), ticket = ++placeSearch;
+  if (words.length < 3) return (list.hidden = true);
+  // Places near what the map shows come first
+  const { lat, lng } = map.getCenter();
+  const query = new URLSearchParams({ q: words, limit: 12, lang: "en", lat: lat.toFixed(2), lon: lng.toFixed(2) });
+  for (const tag of Object.keys(KINDS)) query.append("osm_tag", tag);
+  let found = [];
+  try {
+    const response = await fetch(`${PLACES}?${query}`);
+    found = response.ok ? (await response.json()).features : [];
+  } catch {
+    // no answer: nothing found
+  }
+  if (ticket !== placeSearch) return;
+  found = found.filter(({ geometry, properties }) => geometry?.type === "Point" && properties.name && covered([...geometry.coordinates].reverse()));
+  // One of each: OpenStreetMap often has a place twice, as a point and an outline
+  const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.02;
+  found = found.filter((place, i) => !found.slice(0, i).some((earlier) =>
+    earlier.properties.name === place.properties.name && near(earlier.geometry.coordinates, place.geometry.coordinates)));
+  // Marinas and harbours before the rest, each as Photon ranked them
+  found.sort((a, b) => harbours(b.properties) - harbours(a.properties));
+  found = found.slice(0, 8);
+  list.replaceChildren(...found.map(({ geometry, properties }) => {
+    const item = document.createElement("li"), where = document.createElement("small");
+    item.textContent = properties.name;
+    where.textContent = [kind(properties),
+      properties.city ?? properties.county ?? properties.state, properties.country,
+      // how far from the middle of the map, which tells places of one name apart
+      `${Math.round(distance([lat, lng], [...geometry.coordinates].reverse()))} nm away`].filter(Boolean).join(" · ");
+    item.append(where);
+    // (before the field loses the focus, which closes the list)
+    item.onmousedown = (event) => {
+      event.preventDefault();
+      const [lon, lat] = geometry.coordinates, at = L.latLng(lat, lon);
+      $("place").value = properties.name;
+      $("place").blur();
+      map.setView(at, Math.max(map.getZoom(), 13));
+      offer(at);
+    };
+    return item;
+  }));
+  if (!found.length) {
+    const none = document.createElement("li");
+    none.className = "empty";
+    none.textContent = "Nothing found";
+    list.append(none);
+  }
+  list.hidden = false;
+}, 300);
+$("place").addEventListener("input", searchPlaces);
+$("place").addEventListener("focus", () => $("place").select());
+$("place").addEventListener("blur", () => ($("place-list").hidden = true));
 
 // The map's controls sit just below the folded panel on a small screen; its
 // height changes with the messages shown, so it is followed
@@ -863,10 +932,11 @@ async function planWithin(request, margin, maxCells, lastTry) {
   // and more forecast points over a large region
   const [west, south, east, north] = grid.bbox;
   const span = Math.max(east - west, north - south), slack = 0.15 * span;
-  // The depth service can take seconds, so it is asked first but not waited
-  // for: without depth data the route is still planned, and says so below
+  // The depths are asked for first but not waited for: without them the
+  // route is still planned, and says so below. NOAA's come first, quick and
+  // everywhere; EMODnet's finer ones refine the route at the end.
   const draft = minDepth();
-  const depth = draft && shallowMask(grid.lons, grid.lats, draft)
+  const depth = draft && shallowMask(grid.lons, grid.lats, draft, "noaa")
     .catch((error) => (error instanceof DepthError ? null : Promise.reject(error)));
   const box = [west - slack, south - slack, east + slack, north + slack], perSide = span > 8 ? 9 : undefined;
   const [wind, land, current] = await Promise.all([
@@ -906,22 +976,27 @@ async function planWithin(request, margin, maxCells, lastTry) {
     show(better);
     seek(moment);
   };
-  // Once a route is on show, straighten it and fine-tune its tacks off the
-  // grid, and show that if it is quicker. Then look at its stretches near the
-  // coast up close, where the grid may have missed a cape, and plan again any
-  // that run aground. The status says which is under way, after the `notes`
-  // on the route, which it keeps when done.
-  const polish = async (shown, depth, notes) => {
-    const doing = (what) => request === state.request && status([notes, what].filter(Boolean).join(" "));
+  // The steps after a route is on show each make it a little better, and the
+  // status says which is under way, after the notes on the route.
+  let notes = "";
+  const doing = (what) => request === state.request && status([notes, what].filter(Boolean).join(" "));
+  // Straightens the route on show and fine-tunes its tacks off the grid, and
+  // shows that if it is quicker
+  const polish = async (shown) => {
     doing("Polishing the route…");
     const better = await ask({ ask: "polish" });
-    if (request !== state.request) return;
-    if (better) replace((shown = better));
-    doing("Checking the coast up close…");
+    if (request !== state.request) throw new Stopped();
+    if (better) replace(better);
+    return better ?? shown;
+  };
+  // Looks at the stretches of the route near the coast up close, where the
+  // grid may have missed a cape or a shoal, and plans again any that run
+  // aground: with the depths from `source`, if there is a depth to keep
+  const closeLook = async (shown, source) => {
     const masks = async (lons, lats) => {
       const [fine, shallows] = await Promise.all([
         landMask(lons, lats, 3).catch(() => null),
-        depth ? shallowMask(lons, lats, depth).catch(() => null) : null,
+        source ? shallowMask(lons, lats, draft, source).catch(() => null) : null,
       ]);
       if (!fine) return null; // no close look without the coastline
       shallows?.shallow.forEach((marked, cell) => marked && (fine[cell] = 1));
@@ -941,26 +1016,34 @@ async function planWithin(request, margin, maxCells, lastTry) {
       return (await ask({ ask: "polish" })) ?? piece;
     };
     const clear = await keepOffLand(shown, { grid, land, masks, replan });
-    if (request !== state.request) return;
+    stillWanted();
     if (clear !== shown) replace(clear);
-    status(notes);
+    return clear;
   };
 
   let found = await route("on land");
   if (request !== state.request) return;
   show(found);
   refreshWind();
-  if (draft) status("Checking depth…");
-  else return polish(found, 0, [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
+  if (!draft) {
+    notes = [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" ");
+    found = await polish(found);
+    doing("Checking the coast up close…");
+    await closeLook(found, null);
+    return status(notes);
+  }
 
   // Route again once the depth is known, keeping the place on the timeline
+  status("Checking depth…");
   const masks = await depth;
   if (request !== state.request) return;
   if (!masks) return status("Depth data unavailable: depth limit ignored.", true);
   const lake = lakes(grid, land, masks.inland);
+  const dry = land.slice(); // the land alone, for when finer depths come
   masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
+  const ashore = `on land or in under ${draft} m of water`;
   try {
-    found = await route(`on land or in under ${draft} m of water`);
+    found = await route(ashore);
   } catch (error) {
     // A wider region may hold a way round the shallows; failing that, keep
     // the route without depth on show, and say what the depth ruled out
@@ -969,18 +1052,55 @@ async function planWithin(request, margin, maxCells, lastTry) {
     return status(`${error.message} Shown without the depth limit.`, true);
   }
   if (request !== state.request) return;
-  const moment = state.hours;
-  show(found);
-  seek(moment);
+  replace(found);
 
   // Lakes and rivers have no depth data, so there the minimum depth is not kept
   const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
-  const inland = found.points.lat.some((lat, i) =>
-    lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
-  return polish(found, draft, [snapPins(found, grid, draft), inland && "No depth data on lakes and rivers.", note(found)]
-    .filter(Boolean).join(" "));
-}
+  const describe = (shown) => {
+    const inland = shown.points.lat.some((lat, i) =>
+      lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
+    return [snapPins(shown, grid, draft), inland && "No depth data on lakes and rivers.", note(shown)].filter(Boolean).join(" ");
+  };
+  notes = describe(found);
+  found = await polish(found);
+  doing("Checking the coast up close…");
+  found = await closeLook(found, "noaa");
 
+  // Last, where EMODnet has finer depths, the route is held against those:
+  // searched again if it crosses shallows they show on the grid, with their
+  // word taken over NOAA's wherever they have one, and its stretches near the
+  // coast looked at once more with them
+  doing("Refining depth…");
+  let finer;
+  try {
+    finer = await shallowMask(grid.lons, grid.lats, draft, "emodnet");
+  } catch (error) {
+    if (!(error instanceof DepthError)) throw error;
+    if (request !== state.request) return;
+    return status([notes, "Finer depth data unavailable: checked against the coarser."].filter(Boolean).join(" "));
+  }
+  if (request !== state.request) return;
+  if (!finer) return status(notes); // none here
+  const more = finer.shallow.map((marked, cell) => (marked && !land[cell] ? 1 : 0));
+  if (aground(found, 0, found.points.lat.length - 1, grid, more)) {
+    land.forEach((_, cell) => (land[cell] = dry[cell] || (finer.known[cell] ? finer.shallow[cell] : masks.shallow[cell])));
+    try {
+      found = await route(ashore);
+      if (request !== state.request) return;
+      replace(found);
+      notes = describe(found);
+      found = await polish(found);
+      doing("Refining depth…");
+    } catch (error) {
+      // No way round those shallows here: the route stays as it was
+      if (!(error instanceof RouteError)) throw error;
+      if (request !== state.request) return;
+      return status([notes, `${error.message} Shown with the coarser depth data.`].filter(Boolean).join(" "), true);
+    }
+  }
+  await closeLook(found, "best");
+  status(notes);
+}
 
 function clear() {
   state.route = null;

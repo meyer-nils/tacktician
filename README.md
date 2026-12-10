@@ -34,7 +34,12 @@ The route is planned again whenever something changes. Two options shape it:
 - **Depth:** the least depth of water to sail in; left empty, any.
 
 Routes can be planned anywhere between 85° S and 85° N. The depth comes from a
-fine grid in the European seas and a coarser one everywhere else.
+coarser grid that covers the world and a finer one of the European seas.
+
+A route is on show within a second or two and then made better in steps, which
+the line under the options names as they run: the depth limit is applied, the
+tacks are polished, the stretches near the coast are checked up close, and in
+the European seas the route is last held against the finer depths.
 
 The animation on the map shows the wind, or with the switch at the top right
 the currents. A second switch adds a depth chart; sea marks from OpenSeaMap

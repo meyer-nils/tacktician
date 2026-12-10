@@ -12,6 +12,7 @@ import { distance, makeGrid, RouteError, splice } from "./router.js";
 const NEAR = 2; // cells of the route's grid within which land counts as near
 const STRETCH = 15; // nautical miles of route looked at up close at a time
 const FINE_CELLS = 40_000; // cells of the grid a stretch is looked at on
+const AT_ONCE = 4; // stretches whose coastline and depth are asked for at a time
 const ROOM = [0, 0.5, 1.5]; // room round a stretch to plan it again in, a share of its size
 
 // Whether each point of a route lies within `NEAR` cells of land on its grid
@@ -64,7 +65,7 @@ function* looks([lat0, lon0], [lat1, lon1], grid, land) {
 const at = (points, i) => [points.lat[i], points.lon[i]];
 
 // Whether the legs of a route from point `a` to `b` touch land on `grid`
-function aground(route, a, b, grid, land) {
+export function aground(route, a, b, grid, land) {
   for (let i = a; i < b; i++) {
     for (const ashore of looks(at(route.points, i), at(route.points, i + 1), grid, land)) if (ashore) return true;
   }
@@ -88,24 +89,50 @@ function joins(from, to, grid, land) {
 // with the stretches that ran aground planned again.
 //
 // `grid` and `land` are what the route was planned on. `masks(lons, lats)`
-// gives the land, and the water too shallow, on a fine grid, and
-// `replan(start, end, depart, grid, land)` plans a stretch on one. A stretch
-// whose close look or new plan fails is left as it was.
+// gives the land, and the water too shallow, on a fine grid, or nothing if it
+// cannot, and `replan(start, end, depart, grid, land)` plans a stretch on
+// one. A stretch whose close look or new plan fails is left as it was.
 export async function keepOffLand(route, { grid, land, masks, replan }) {
   const HOUR = 3600000;
-  let shift = 0;
-  for (const [from, to] of stretches(route, grid, land)) {
-    const a = from + shift, b = to + shift, p = route.points;
-    const lat = p.lat.slice(a, b + 1), lon = p.lon.slice(a, b + 1);
+  // The grid just over each stretch, and what is ashore on it: asked for a
+  // few at a time, since the waiting is most of the work, but not so many
+  // that the map services turn the page away
+  let open = 0;
+  const waiting = [];
+  const soon = (lons, lats) => new Promise((resolve) => {
+    const go = () => {
+      open++;
+      resolve(Promise.resolve(masks(lons, lats)).finally(() => (open--, waiting.shift()?.())));
+    };
+    if (open < AT_ONCE) go();
+    else waiting.push(go);
+  });
+  const looks = stretches(route, grid, land).map(([from, to]) => {
+    const lat = route.points.lat.slice(from, to + 1), lon = route.points.lon.slice(from, to + 1);
     const corners = [[Math.min(...lat), Math.min(...lon)], [Math.max(...lat), Math.max(...lon)]];
-    // Looked at on a grid just over the stretch; planned again on that, or
-    // with more room round it for the way round land the grid had missed
-    for (const [look, share] of ROOM.entries()) {
-      let fine, fineLand, piece;
+    let fine = null;
+    try {
+      fine = makeGrid(...corners, { margin: ROOM[0], maxCells: FINE_CELLS });
+    } catch (error) {
+      if (!(error instanceof RouteError)) throw error;
+    }
+    return { from, to, corners, fine, fineLand: fine && soon(fine.lons, fine.lats) };
+  });
+  let shift = 0;
+  for (const { from, to, corners, ...first } of looks) {
+    const a = from + shift, b = to + shift, p = route.points;
+    let { fine } = first, fineLand = fine && (await first.fineLand);
+    if (!fineLand || !aground(route, a, b, fine, fineLand)) continue;
+    // Planned again on that grid, or with more room round it for the way
+    // round land the route's grid had missed
+    for (const share of ROOM) {
+      let piece;
       try {
-        fine = makeGrid(...corners, { margin: share, maxCells: FINE_CELLS });
-        fineLand = await masks(fine.lons, fine.lats);
-        if (!fineLand || (!look && !aground(route, a, b, fine, fineLand))) break;
+        if (share !== ROOM[0]) {
+          fine = makeGrid(...corners, { margin: share, maxCells: FINE_CELLS });
+          fineLand = await masks(fine.lons, fine.lats);
+          if (!fineLand) break;
+        }
         piece = await replan(at(p, a), at(p, b), route.summary.depart + p.hours[a] * HOUR, fine, fineLand);
       } catch (error) {
         if (error instanceof RouteError) continue;

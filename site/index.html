@@ -25,7 +25,11 @@
       <div class="waypoint"><span class="pin start">A</span><span>Start</span><small id="start-label">–</small></div>
       <div class="waypoint"><span class="pin end">B</span><span>Destination</span><small id="end-label">–</small></div>
       <button id="swap" type="button" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
-      <p class="hint">Click the map to move A or B.</p>
+      <div class="combo places">
+        <input id="place" type="search" autocomplete="off" spellcheck="false" placeholder="Search a marina, bay or island" aria-label="Search a marina, bay or island">
+        <ul id="place-list" hidden></ul>
+      </div>
+      <p class="hint">Search, or click the map, to move A or B.</p>
       <button id="more" type="button" aria-expanded="false">Boat, departure and route</button>
     </section>
 
