@@ -22,17 +22,15 @@ import { TWS_STEP } from "../polar.js";
 export const BOAT = 185;
 
 // Scenarios that fail a check for a reason already known, with the reason
-export const KNOWN = {
-  oscillating_shift: "the wind is read only at the start of each leg, so some legs end inside the no-go zone",
-};
+export const KNOWN = {};
 
 // How far behind the reference a group may fall, on average and at worst, in
 // percent. Set from the results of December 2026, with a little room.
 export const BUDGET = {
-  "reach": { mean: 0.5, worst: 2 },
-  "beat": { mean: 5, worst: 17 },
-  "current": { mean: 3.5, worst: 12 },
-  "shifting": { mean: 2, worst: 7 },
+  "reach": { mean: 0.3, worst: 1 },
+  "beat": { mean: 2.5, worst: 8 },
+  "current": { mean: 1.5, worst: 5.5 },
+  "shifting": { mean: 0.5, worst: 1.5 },
 };
 
 const START = Date.UTC(2024, 5, 1);

@@ -113,9 +113,9 @@ const tests = {
     const end = [0.5, 0], { summary } = route(end, steady(0), { current: steady(0, 1.5) });
     const least = distance(START, end) / (6 * Math.SQRT1_2 - 1.5);
     check(summary.hours >= least * 0.999, `${summary.hours} hours, quicker than ${least}`);
-    // The 32 headings of the grid miss the best course made good, 57 degrees,
-    // by up to 6 degrees here, which costs much more than in still water
-    near(summary.hours, least, 0.2, "duration");
+    // The nearest of the grid's headings to the best course made good, 57
+    // degrees, is 59, which costs more here than in still water
+    near(summary.hours, least, 0.07, "duration");
   },
 
   "a beat across a current points no closer than the boat can"() {

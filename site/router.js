@@ -8,7 +8,7 @@
 
 import { GridWind, directionFrom } from "./wind.js";
 
-const REACH = 3; // a leg may span this many cells, which gives the boat 32 headings
+const REACH = 5; // a leg may span this many cells, which gives the boat 80 headings
 const MAX_CELLS = 100_000; // grid cells in the routed region
 const MIN_CELL = 0.02; // smallest grid cell, in nautical miles
 const MIN_MARGIN = 2; // least room around the direct line, in nautical miles
@@ -224,6 +224,12 @@ export class Helm {
     return this.tops[this.learn(row)];
   }
 
+  // The first whole degree off the wind the boat can sail, in the polar row
+  // starting at `row`
+  edge(row) {
+    return this.edges[this.learn(row)];
+  }
+
   // The index of the polar row starting at `row` in `tops` and `edges`
   learn(row) {
     const at = row / 360;
@@ -390,6 +396,32 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     (Math.hypot(((at % nx) - goalX) * narrow, (Math.floor(at / nx) - goalY) * cell) * 0.999) / top;
 
   const penalty = tackPenalty / 3600;
+
+  // The wind and current met setting out from cell `at`, `hour` hours into
+  // the forecast, and how they change in the `span` of hours a longest leg
+  // takes from there: the wind backs by `shift` degrees, and the boat can
+  // then point `edge` degrees off it, and the current changes by `du`, `dv`
+  const longest = Math.max(...length);
+  const met = { tws: 0, from: 0, speeds: 0, span: 0, shift: 0, edge: 0, u: 0, v: 0, du: 0, dv: 0 };
+  const meet = (hour, at) => {
+    air.at(hour, at);
+    met.tws = Math.hypot(air.u, air.v);
+    met.from = directionFrom(air.u, air.v);
+    met.speeds = polar.row(met.tws);
+    met.span = longest / Math.max(helm.fastest(met.speeds) / 2, 0.5);
+    air.at(hour + met.span, at);
+    met.shift = ((directionFrom(air.u, air.v) - met.from + 540) % 360) - 180;
+    met.edge = helm.edge(polar.row(Math.hypot(air.u, air.v)));
+    met.u = met.v = met.du = met.dv = 0;
+    if (sea) {
+      sea.at(hour, at);
+      [met.u, met.v] = [sea.u, sea.v];
+      sea.at(hour + met.span, at);
+      [met.du, met.dv] = [sea.u - met.u, sea.v - met.v];
+    }
+  };
+  // The current a leg meets, as it is halfway along
+  const halfway = (leg) => length[leg] / longest / 2;
   const best = new Float64Array(2 * n).fill(Infinity);
   const cameFrom = new Int32Array(2 * n).fill(-1);
   const queue = new Queue();
@@ -407,22 +439,24 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
       break;
     }
     const ix = here % nx, iy = (here - ix) / nx;
-    air.at(hour0 + now, here);
-    const from = directionFrom(air.u, air.v);
-    const speeds = polar.row(Math.hypot(air.u, air.v));
-    if (sea) sea.at(hour0 + now, here);
-    const u = sea ? sea.u : 0, v = sea ? sea.v : 0;
+    meet(hour0 + now, here);
+    const { from, speeds, span, shift, edge, u, v, du, dv } = met;
     // No leg from here is quicker than at top speed with all the current behind
-    const fastest = helm.fastest(speeds) + Math.hypot(u, v);
+    const fastest = helm.fastest(speeds) + Math.max(Math.hypot(u, v), Math.hypot(u + du, v + dv));
     for (let k = 0; k < count; k++) {
       const leg = iy * count + k, soonest = now + length[leg] / fastest, to = here + step[k];
       if (!(soonest < best[to]) && !(soonest < best[n + to])) continue;
       // Nothing made good: inside the no-go zone, or against too strong a current
-      const ground = helm.hold(speeds, from, course[leg], east[leg], north[leg], u, v);
+      const f = halfway(leg);
+      const ground = helm.hold(speeds, from, course[leg], east[leg], north[leg], u + du * f, v + dv * f);
       if (ground <= 0) continue;
+      // Nor a leg that the wind shifts into the no-go zone before it ends
+      const hours = length[leg] / ground, late = (helm.relative - (shift * hours) / span + 720) % 360;
+      const off = Math.min(helm.relative, 360 - helm.relative);
+      if (Math.min(late, 360 - late) < Math.min(off, edge) - 1e-9) continue;
       // Below 180 degrees off the wind, the wind is over the port side
       const onto = helm.relative < 180 ? 1 : 0;
-      const arrival = now + length[leg] / ground + (onto === side ? 0 : penalty);
+      const arrival = now + hours + (onto === side ? 0 : penalty);
       const target = onto * n + to;
       if (!(arrival < best[target]) || !clear(ix, iy, LEGS[k])) continue;
       best[target] = arrival;
@@ -438,7 +472,8 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
   while (cameFrom[states[0]] >= 0) states.unshift(cameFrom[states[0]]);
   const cells = states.map((state) => state % n);
 
-  // Describe each leg by the conditions at the moment the boat sets out on it
+  // Describe each leg by the wind at the moment the boat sets out on it, and
+  // the current as it is halfway along
   const points = { lat: [], lon: [], hours: [], speed: [], sog: [], along: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
   let sailed = 0, motorHours = 0;
   cells.forEach((at, i) => {
@@ -447,11 +482,10 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     points.hours.push(best[states[i]]);
     if (i === cells.length - 1) return;
     const row = Math.floor(at / nx), k = step.indexOf(cells[i + 1] - at);
-    const leg = row * count + k, now = hour0 + best[states[i]];
-    air.at(now, at);
-    if (sea) sea.at(now, at);
-    const tws = Math.hypot(air.u, air.v), twd = directionFrom(air.u, air.v);
-    helm.hold(polar.row(tws), twd, course[leg], east[leg], north[leg], sea ? sea.u : 0, sea ? sea.v : 0);
+    const leg = row * count + k, f = halfway(leg);
+    meet(hour0 + best[states[i]], at);
+    const { tws, from: twd } = met, u = met.u + met.du * f, v = met.v + met.dv * f;
+    helm.hold(met.speeds, twd, course[leg], east[leg], north[leg], u, v);
     const motoring = motorSpeed > helm.sailing;
     // Where the bow points, which across a current is not the course
     points.heading.push(Math.round(helm.heading) % 360);
@@ -463,7 +497,7 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     points.speed.push(helm.speed);
     points.sog.push(length[leg] / (best[states[i + 1]] - best[states[i]] || Infinity));
     // The current along the course: positive when it helps, negative against
-    points.along.push(sea ? sea.u * east[leg] + sea.v * north[leg] : 0);
+    points.along.push(u * east[leg] + v * north[leg]);
     sailed += length[leg];
     if (motoring) motorHours += best[states[i + 1]] - best[states[i]];
   });

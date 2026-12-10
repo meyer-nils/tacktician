@@ -51,15 +51,17 @@ and JavaScript modules with no build step.
 | [site/app.js](site/app.js) | The map and the controls |
 
 The router lays a grid of about 100,000 cells over the region around the direct
-line and runs A* over it. From each cell the boat can take one of 32 headings;
+line and runs A* over it. From each cell the boat can take one of 80 headings;
 a leg that crosses land, or that points closer to the wind than the boat can
-sail, is not an edge of the graph. The time a leg takes comes from the polar,
-the wind and the current at the moment the boat sets out on it, so the route
-follows the weather and the tide as they develop. A current along the course
-adds to the boat's speed or takes from it; across it, the boat points up into
-the current to hold its course, and its speed comes from the polar where it
-points. So a cross tide can make a beat impossible on one tack, and a current
-on the lee bow can lift the boat closer to the wind than it can point.
+sail, is not an edge of the graph, nor is one that the wind shifts into the
+no-go zone before it ends. The time a leg takes comes from the polar and the
+wind at the moment the boat sets out on it, and the current as it is halfway
+along, so the route follows the weather and the tide as they develop. A current
+along the course adds to the boat's speed or takes from it; across it, the boat
+points up into the current to hold its course, and its speed comes from the
+polar where it points. So a cross tide can make a beat impossible on one tack,
+and a current on the lee bow can lift the boat closer to the wind than it can
+point.
 
 The limits are real: the grid is coarse on a long passage (the cell size grows
 with the distance) and narrow channels may close up on it. The depth grid has a
