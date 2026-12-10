@@ -1,7 +1,7 @@
 // Land, from the water polygons of OpenFreeMap's vector tiles.
 
 const TILEJSON = "https://tiles.openfreemap.org/planet";
-const TILES_ACROSS = 3; // tiles spanning the longer side of the region
+const TILES_ACROSS = 6; // tiles spanning the longer side of the region, unless asked otherwise
 const MAX_ZOOM = 14; // the deepest zoom the tiles are served at
 
 export class LandError extends Error {}
@@ -115,8 +115,9 @@ function mercator(lat) {
 // the south: 1 on land, 0 afloat. Both axes are evenly spaced.
 //
 // The water is drawn onto a canvas with one pixel per cell, so a cell counts
-// as afloat when at least half of it is water.
-export async function landMask(lons, lats) {
+// as afloat when at least half of it is water. The coastline comes from tiles
+// at the zoom where `across` of them span the region: the more, the finer.
+export async function landMask(lons, lats, across = TILES_ACROSS) {
   const nx = lons.length, ny = lats.length;
   const dLon = (lons[nx - 1] - lons[0]) / (nx - 1), dLat = (lats[ny - 1] - lats[0]) / (ny - 1);
   const west = lons[0] - dLon / 2, east = lons[nx - 1] + dLon / 2;
@@ -124,7 +125,7 @@ export async function landMask(lons, lats) {
 
   // The zoom at which a few tiles span the region
   const span = Math.max((east - west) / 360, mercator(south) - mercator(north));
-  const z = Math.max(0, Math.min(MAX_ZOOM, Math.floor(Math.log2(TILES_ACROSS / span))));
+  const z = Math.max(0, Math.min(MAX_ZOOM, Math.floor(Math.log2(across / span))));
   const size = 2 ** z;
   const column = (lon) => Math.floor(((lon + 180) / 360) * size);
   const row = (lat) => Math.min(size - 1, Math.max(0, Math.floor(mercator(lat) * size)));

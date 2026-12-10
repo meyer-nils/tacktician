@@ -51,6 +51,7 @@ and JavaScript modules with no build step.
 | [site/land.js](site/land.js) | Land mask from the water polygons of [OpenFreeMap](https://openfreemap.org) vector tiles |
 | [site/depth.js](site/depth.js) | Water depth of the European seas from the [EMODnet](https://emodnet.ec.europa.eu/en/bathymetry) grid |
 | [site/router.js](site/router.js) | The search for the quickest route |
+| [site/coast.js](site/coast.js) | A close look at the stretches near the coast, to keep the route off land the grid missed |
 | [site/app.js](site/app.js) | The map and the controls |
 
 The router lays a grid of about 100,000 cells over the region around the direct
@@ -71,7 +72,11 @@ once the route is on show it is polished. Legs that run on in one direction are
 joined into straight stretches, and the tacks are moved, each a little at a
 time, while that brings the boat in sooner. Each stretch is timed in pieces of
 a cell, with the wind and current where and when each piece starts and ends.
-The polished route replaces the first if it is quicker.
+The polished route replaces the first if it is quicker. Then the stretches near
+the coast are looked at up close, on a fine grid of their own with the detailed
+coastline, since a cell of a long passage's grid can hide a cape or a spit. A
+stretch that runs aground there is planned again on that grid, with more room
+round it if the way round lies further off.
 
 The limits are real: the grid is coarse on a long passage (the cell size grows
 with the distance) and narrow channels may close up on it. The depth grid has a

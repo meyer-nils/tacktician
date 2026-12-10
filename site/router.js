@@ -346,12 +346,14 @@ export class Helm {
 // that is quicker than sailing, into the wind included. Each tack or gybe costs
 // `tackPenalty` seconds, which keeps the route from zigzagging for no gain.
 // `ashore` words what the cells marked in `land` are, for error messages.
+// A departure after the forecast ends is refused unless `late`, when it has
+// the forecast's last wind, as a passage running past the end does.
 //
 // Per-point arrays in the result describe the leg leaving that point. Its
 // `heading` is where the bow points, which across a current is not the course.
-export function plan({ start, end, depart, grid, land, wind, current = null, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land" }) {
+export function plan({ start, end, depart, grid, land, wind, current = null, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land", late = false }) {
   const hour0 = (depart - wind.start) / HOUR;
-  if (!(hour0 >= wind.hours[0] && hour0 <= wind.hours.at(-1))) {
+  if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
     throw new RouteError("The departure is outside the forecast.");
   }
   const { nx, ny, cell, shrink, lats, lons } = grid;
@@ -558,34 +560,8 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
       sailed += miles;
       if (motoring) motorHours += took;
     });
-    for (const key of ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
-
-    // Where the wind changes sides under sail, the boat tacks or gybes
-    const manoeuvres = [];
-    for (let i = 1; i < route.length - 1; i++) {
-      const before = points.twa[i - 1], after = points.twa[i];
-      if (before * after < 0 && !points.motoring[i] && !points.motoring[i - 1]) {
-        manoeuvres.push({ at: i, kind: Math.abs(before) + Math.abs(after) < 180 ? "tack" : "gybe" });
-      }
-    }
-
-    const total = times.at(-1), legs = points.tws.slice(0, -1);
-    return {
-      summary: {
-        depart,
-        arrive: depart + total * HOUR,
-        hours: total,
-        distance: sailed,
-        motorHours,
-        tacks: manoeuvres.filter(({ kind }) => kind === "tack").length,
-        gybes: manoeuvres.filter(({ kind }) => kind === "gybe").length,
-        wind: [Math.min(...legs), Math.max(...legs)],
-        cell,
-      },
-      bbox: grid.bbox,
-      points,
-      manoeuvres,
-    };
+    for (const key of LEG_KEYS) points[key].push(points[key].at(-1));
+    return finish(points, { depart, distance: sailed, motorHours, cell, bbox: grid.bbox });
   };
 
   // The route on the grid, which `polish` makes quicker if it can, or null
@@ -595,6 +571,58 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     return better && describe(...better);
   };
   return result;
+}
+
+// What the router says of each leg, kept at the point it leaves from
+const LEG_KEYS = ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"];
+
+// A route from its points: where it tacks and gybes, and its summary
+function finish(points, { depart, distance, motorHours, cell, bbox }) {
+  // Where the wind changes sides under sail, the boat tacks or gybes
+  const manoeuvres = [];
+  for (let i = 1; i < points.lat.length - 1; i++) {
+    const before = points.twa[i - 1], after = points.twa[i];
+    if (before * after < 0 && !points.motoring[i] && !points.motoring[i - 1]) {
+      manoeuvres.push({ at: i, kind: Math.abs(before) + Math.abs(after) < 180 ? "tack" : "gybe" });
+    }
+  }
+  const total = points.hours.at(-1), legs = points.tws.slice(0, -1);
+  return {
+    summary: {
+      depart,
+      arrive: depart + total * HOUR,
+      hours: total,
+      distance,
+      motorHours,
+      tacks: manoeuvres.filter(({ kind }) => kind === "tack").length,
+      gybes: manoeuvres.filter(({ kind }) => kind === "gybe").length,
+      wind: [Math.min(...legs), Math.max(...legs)],
+      cell,
+    },
+    bbox,
+    points,
+    manoeuvres,
+  };
+}
+
+// The route with its legs from point `a` to point `b` replaced by those of
+// `piece`, a route planned from about the one to about the other, setting out
+// when the route reaches `a`. The route keeps its own points `a` and `b`, and
+// what follows is put off, or brought forward, by the time the piece gains or
+// loses.
+export function splice(route, a, b, piece) {
+  const p = route.points, q = piece.points, last = q.lat.length - 1;
+  const start = p.hours[a], shift = start + q.hours[last] - p.hours[b];
+  const points = {};
+  for (const key of ["lat", "lon"]) points[key] = [...p[key].slice(0, a + 1), ...q[key].slice(1, last), ...p[key].slice(b)];
+  for (const key of LEG_KEYS) points[key] = [...p[key].slice(0, a), ...q[key].slice(0, last), ...p[key].slice(b)];
+  points.hours = [...p.hours.slice(0, a + 1), ...q.hours.slice(1, last).map((h) => start + h), ...p.hours.slice(b).map((h) => h + shift)];
+  let miles = 0, motorHours = 0;
+  for (let i = 0; i + 1 < points.lat.length; i++) {
+    miles += distance([points.lat[i], points.lon[i]], [points.lat[i + 1], points.lon[i + 1]]);
+    if (points.motoring[i]) motorHours += points.hours[i + 1] - points.hours[i];
+  }
+  return finish(points, { ...route.summary, distance: miles, motorHours, bbox: route.bbox });
 }
 
 const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];

@@ -1,4 +1,5 @@
 import { COVERAGE, DepthError, shallowMask } from "./depth.js";
+import { keepOffLand } from "./coast.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
@@ -480,7 +481,7 @@ async function loadFlowLand() {
   const lats = Float64Array.from({ length: ny }, (_, j) => bounds.getSouth() + ((bounds.getNorth() - bounds.getSouth()) * j) / (ny - 1));
   const ticket = ++state.flowLandRequest;
   try {
-    const mask = await landMask(lons, lats);
+    const mask = await landMask(lons, lats, 3); // on screen only, so a rough coast will do
     if (ticket !== state.flowLandRequest) return;
     state.flowLand = { bounds, lons, lats, mask };
     chartWind(true);
@@ -888,22 +889,59 @@ async function planWithin(request, margin, maxCells, lastTry) {
     found.summary.arrive > forecastRange()[1] &&
       `Forecast ends ${clock.format(new Date(forecastRange()[1]))}; its last wind is used after that.`,
   ].filter(Boolean).join(" ");
-  // Once a route is on show, straighten it and fine-tune its tacks off the
-  // grid, and show that if it is quicker, keeping the place on the timeline
-  const polish = async () => {
-    const better = await ask({ ask: "polish" });
-    if (!better || request !== state.request) return;
+  // Shows a better route in place of the one on show, keeping the place on
+  // the timeline
+  const replace = (better) => {
     const moment = state.hours;
     show(better);
     seek(moment);
+  };
+  // Once a route is on show, straighten it and fine-tune its tacks off the
+  // grid, and show that if it is quicker. Then look at its stretches near the
+  // coast up close, where the grid may have missed a cape, and plan again any
+  // that run aground. The status says which is under way, after the `notes`
+  // on the route, which it keeps when done.
+  const polish = async (shown, depth, notes) => {
+    const doing = (what) => request === state.request && status([notes, what].filter(Boolean).join(" "));
+    doing("Polishing the route…");
+    const better = await ask({ ask: "polish" });
+    if (request !== state.request) return;
+    if (better) replace((shown = better));
+    doing("Checking the coast up close…");
+    const masks = async (lons, lats) => {
+      const [fine, shallows] = await Promise.all([
+        landMask(lons, lats, 3).catch(() => null),
+        depth ? shallowMask(lons, lats, depth).catch(() => null) : null,
+      ]);
+      if (!fine) return null; // no close look without the coastline
+      shallows?.shallow.forEach((marked, cell) => marked && (fine[cell] = 1));
+      return fine;
+    };
+    // Planned by the router, which keeps the last route it planned to
+    // polish it: so nothing is asked for a request that has been overtaken
+    const stillWanted = () => {
+      if (request !== state.request) throw new Stopped();
+    };
+    const replan = async (start, end, depart, fineGrid, fineLand) => {
+      stillWanted();
+      // (a stretch past the end of the forecast has its last wind, as the route did)
+      const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty: Number($("penalty").value) || 0, late: true };
+      const piece = await ask({ ask: "plan", boat: state.boat.id, input });
+      stillWanted();
+      return (await ask({ ask: "polish" })) ?? piece;
+    };
+    const clear = await keepOffLand(shown, { grid, land, masks, replan });
+    if (request !== state.request) return;
+    if (clear !== shown) replace(clear);
+    status(notes);
   };
 
   let found = await route("on land");
   if (request !== state.request) return;
   show(found);
   refreshWind();
-  status(draft ? "Checking depth…" : [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
-  if (!draft) return polish();
+  if (draft) status("Checking depth…");
+  else return polish(found, 0, [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
 
   // Route again once the depth is known, keeping the place on the timeline
   const masks = await depth;
@@ -929,9 +967,8 @@ async function planWithin(request, margin, maxCells, lastTry) {
   const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
   const inland = found.points.lat.some((lat, i) =>
     lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
-  status([snapPins(found, grid, draft), inland && "No depth data on lakes and rivers.", note(found)]
+  return polish(found, draft, [snapPins(found, grid, draft), inland && "No depth data on lakes and rivers.", note(found)]
     .filter(Boolean).join(" "));
-  return polish();
 }
 
 
