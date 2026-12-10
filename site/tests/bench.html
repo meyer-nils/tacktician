@@ -26,9 +26,9 @@
 <body>
   <h1>Tacktician benchmark</h1>
   <p>
-    The router against the quickest passage known: exact in a steady wind and
-    current, on open water and round land, and from a fine isochrone router
-    where they shift. Each route is also sailed again through the same wind
+    The router, its route polished, against the quickest passage known: exact
+    in a steady wind and current, on open water and round land, and from a
+    fine isochrone router where they shift. Each route is also sailed again through the same wind
     and current, and checked for running aground. Takes under a minute.
   </p>
   <h2>Behind the best possible</h2>
@@ -40,8 +40,8 @@
   <h2>Scenarios</h2>
   <table>
     <thead><tr>
-      <th></th><th>scenario</th><th>hours</th><th>best</th><th>behind</th><th>sailed again</th>
-      <th>pinched</th><th>aground</th><th>manoeuvres</th><th>ms</th><th></th>
+      <th></th><th>scenario</th><th>hours</th><th>best</th><th>behind</th><th>before polishing</th><th>sailed again</th>
+      <th>pinched</th><th>aground</th><th>manoeuvres</th><th>ms</th><th>polish ms</th><th></th>
     </tr></thead>
     <tbody id="results"></tbody>
   </table>
@@ -81,9 +81,9 @@
         button.textContent = "Hide";
       };
       row.insertCell().append(button);
-      cells(row, [r.desc, r.hours.toFixed(3), r.reference.toFixed(3), signed(r.gap), signed(r.drift),
+      cells(row, [r.desc, r.hours.toFixed(3), r.reference.toFixed(3), signed(r.gap), signed(r.grid), signed(r.drift),
         r.pinched >= 0.5 ? `${r.pinched.toFixed(0)} min` : "", r.aground > 0 ? `${r.aground.toFixed(0)} min` : "",
-        r.manoeuvres, r.ms.toFixed(0)]);
+        r.manoeuvres, r.ms.toFixed(0), r.polished.toFixed(0)]);
       const note = row.insertCell();
       row.title = r.name;
       if (found.length && KNOWN[r.name]) {

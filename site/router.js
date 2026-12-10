@@ -303,7 +303,7 @@ export class Helm {
       speed = this.wholeAt(row, base + turn * (k - 1));
     }
     let short = speed * Math.sin(radians(off)) - set; // how far the boat falls short of cancelling it
-    for (; k - lag <= 90; k++) {
+    for (let crossed = false; k - lag <= 90; k++) {
       let there = this.wholeAt(row, base + turn * k);
       if (there <= 0) {
         // Inside the no-go zone: carry on from its far side
@@ -314,18 +314,18 @@ export class Helm {
         off = k - 1 - lag;
         speed = 0;
         short = -set;
+        // Through the eye of the wind onto the other tack, unless the course
+        // itself lay inside the no-go zone on this one
+        crossed ||= turn > 0 ? angle > 180 : angle < 180;
       }
       const next = k - lag, over = there * Math.sin(radians(next)) - set;
       if (over >= 0) {
-        let angle = off + ((next - off) * -short) / (over - short);
-        if (speed <= 0) {
-          // Out of the no-go zone, the boat can point no higher than here, not
-          // pinching to just cancel the current. If it would cancel it within
-          // this degree at full speed, it makes up a little more than it needs
-          // to; if well short of it, the course cannot be held.
-          if ((Math.asin(set / there) * 180) / Math.PI <= off) return 0;
-          angle = next;
-        }
+        // Just cancelling it within a degree of the no-go zone, the boat
+        // pinches and slows as the polar has it there; not, though, on the
+        // far side of the no-go zone, where it would be on the other tack
+        // with all but no way on
+        if (speed <= 0 && crossed) return 0;
+        const angle = off + ((next - off) * -short) / (over - short);
         if (this.steer(row, course, from, turn, angle) <= 0) return 0;
         return Math.max(this.speed * Math.cos(radians(angle)) + along, 0);
       }
@@ -470,63 +470,271 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
 
   const states = [found];
   while (cameFrom[states[0]] >= 0) states.unshift(cameFrom[states[0]]);
-  const cells = states.map((state) => state % n);
+  // The route as points of the grid, in cells east and north of its
+  // south-west corner, with the hours the boat passes them and its tack then
+  const corners = states.map((state) => [(state % n) % nx, Math.floor((state % n) / nx)]);
+  const hours = states.map((state) => best[state]);
+  const sides = states.map((state) => (state >= n ? 1 : 0));
+
+  // The length in nautical miles, compass course and its unit vector of a
+  // straight stretch between two points of the grid
+  const stretch = (a, b) => {
+    const middle = radians(lats[0] + ((a[1] + b[1]) * cell) / 120);
+    const x = (((b[0] - a[0]) * cell) / shrink) * Math.cos(middle), y = (b[1] - a[1]) * cell;
+    const miles = Math.hypot(x, y);
+    return [miles, ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360, x / miles, y / miles];
+  };
+
+  // Sails straight from `a` to `b`, setting out `hour` hours into the passage
+  // on tack `side`, in pieces no longer than a cell, each timed by the wind
+  // and current where and when it starts and ends. Gives the hours it takes,
+  // a tack or gybe included, or Infinity if the way is not clear, cannot be
+  // sailed or takes the boat past the hour `until`, and the tack the boat
+  // ends on. With a `trace`, adds where and when each piece starts to it.
+  const sail = (a, b, hour, side, until = Infinity, trace = null) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], span = Math.hypot(dx, dy);
+    if (span === 0) return [0, side];
+    // Clear of land and on the grid, looked at four times a cell
+    const looks = Math.ceil(span * 4);
+    for (let s = 0; s <= looks; s++) {
+      const x = Math.round(a[0] + (dx * s) / looks), y = Math.round(a[1] + (dy * s) / looks);
+      if (x < 0 || x >= nx || y < 0 || y >= ny || land[y * nx + x]) return [Infinity, side];
+    }
+    const pieces = Math.ceil(span);
+    let time = 0;
+    for (let p = 0; p < pieces; p++) {
+      const x = a[0] + (dx * p) / pieces, y = a[1] + (dy * p) / pieces, at = Math.round(y) * nx + Math.round(x);
+      // Each piece on its own course: a line straight on the grid turns a
+      // little with the latitude, which matters close to the wind
+      const [piece, bearing, e, n] = stretch([x, y], [a[0] + (dx * (p + 1)) / pieces, a[1] + (dy * (p + 1)) / pieces]);
+      if (trace) trace.push([x, y, hour + time]);
+      const ground = makeGood(hour + time, at, bearing, e, n);
+      if (ground <= 0) return [Infinity, side];
+      const onto = helm.relative < 180 ? 1 : 0;
+      if (side >= 0 && onto !== side) time += penalty;
+      side = onto;
+      // and as it ends, by when it would end so
+      if (hour + time + piece / ground > until) return [Infinity, side];
+      const end = Math.round(a[1] + (dy * (p + 1)) / pieces) * nx + Math.round(a[0] + (dx * (p + 1)) / pieces);
+      const later = makeGood(hour + time + piece / ground, end, bearing, e, n);
+      if (later <= 0) return [Infinity, side];
+      time += (piece / ground + piece / later) / 2;
+    }
+    return [time, side];
+  };
+  // The speed made good along `bearing` from cell `at`, `hour` hours into the passage
+  const makeGood = (hour, at, bearing, e, n) => {
+    air.at(hour0 + hour, at);
+    if (sea) sea.at(hour0 + hour, at);
+    return helm.hold(polar.row(Math.hypot(air.u, air.v)), directionFrom(air.u, air.v), bearing, e, n, sea ? sea.u : 0, sea ? sea.v : 0);
+  };
 
   // Describe each leg by the wind at the moment the boat sets out on it, and
   // the current as it is halfway along
-  const points = { lat: [], lon: [], hours: [], speed: [], sog: [], along: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
-  let sailed = 0, motorHours = 0;
-  cells.forEach((at, i) => {
-    points.lat.push(lats[Math.floor(at / nx)]);
-    points.lon.push(lons[at % nx]);
-    points.hours.push(best[states[i]]);
-    if (i === cells.length - 1) return;
-    const row = Math.floor(at / nx), k = step.indexOf(cells[i + 1] - at);
-    const leg = row * count + k, f = halfway(leg);
-    meet(hour0 + best[states[i]], at);
-    const { tws, from: twd } = met, u = met.u + met.du * f, v = met.v + met.dv * f;
-    helm.hold(met.speeds, twd, course[leg], east[leg], north[leg], u, v);
-    const motoring = motorSpeed > helm.sailing;
-    // Where the bow points, which across a current is not the course
-    points.heading.push(Math.round(helm.heading) % 360);
-    points.tws.push(tws);
-    points.twd.push(twd);
-    // Signed: positive with the wind over the port side
-    points.twa.push(((helm.heading - twd + 540) % 360) - 180);
-    points.motoring.push(motoring);
-    points.speed.push(helm.speed);
-    points.sog.push(length[leg] / (best[states[i + 1]] - best[states[i]] || Infinity));
-    // The current along the course: positive when it helps, negative against
-    points.along.push(u * east[leg] + v * north[leg]);
-    sailed += length[leg];
-    if (motoring) motorHours += best[states[i + 1]] - best[states[i]];
-  });
-  for (const key of ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
+  const describe = (route, times) => {
+    const points = { lat: [], lon: [], hours: [], speed: [], sog: [], along: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
+    let sailed = 0, motorHours = 0;
+    route.forEach(([x, y], i) => {
+      points.lat.push(lats[0] + (y * cell) / 60);
+      points.lon.push(lons[0] + (x * cell) / 60 / shrink);
+      points.hours.push(times[i]);
+      if (i === route.length - 1) return;
+      const [miles, bearing, e, n] = stretch(route[i], route[i + 1]), f = miles / longest / 2;
+      meet(hour0 + times[i], Math.round(y) * nx + Math.round(x));
+      const { tws, from: twd } = met, u = met.u + met.du * f, v = met.v + met.dv * f;
+      helm.hold(met.speeds, twd, bearing, e, n, u, v);
+      const motoring = motorSpeed > helm.sailing, took = times[i + 1] - times[i];
+      // Where the bow points, which across a current is not the course
+      points.heading.push(Math.round(helm.heading) % 360);
+      points.tws.push(tws);
+      points.twd.push(twd);
+      // Signed: positive with the wind over the port side
+      points.twa.push(((helm.heading - twd + 540) % 360) - 180);
+      points.motoring.push(motoring);
+      points.speed.push(helm.speed);
+      points.sog.push(miles / (took || Infinity));
+      // The current along the course: positive when it helps, negative against
+      points.along.push(u * e + v * n);
+      sailed += miles;
+      if (motoring) motorHours += took;
+    });
+    for (const key of ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
 
-  // Where the wind changes sides under sail, the boat tacks or gybes
-  const manoeuvres = [];
-  for (let i = 1; i < cells.length - 1; i++) {
-    const before = points.twa[i - 1], after = points.twa[i];
-    if (before * after < 0 && !points.motoring[i] && !points.motoring[i - 1]) {
-      manoeuvres.push({ at: i, kind: Math.abs(before) + Math.abs(after) < 180 ? "tack" : "gybe" });
+    // Where the wind changes sides under sail, the boat tacks or gybes
+    const manoeuvres = [];
+    for (let i = 1; i < route.length - 1; i++) {
+      const before = points.twa[i - 1], after = points.twa[i];
+      if (before * after < 0 && !points.motoring[i] && !points.motoring[i - 1]) {
+        manoeuvres.push({ at: i, kind: Math.abs(before) + Math.abs(after) < 180 ? "tack" : "gybe" });
+      }
     }
+
+    const total = times.at(-1), legs = points.tws.slice(0, -1);
+    return {
+      summary: {
+        depart,
+        arrive: depart + total * HOUR,
+        hours: total,
+        distance: sailed,
+        motorHours,
+        tacks: manoeuvres.filter(({ kind }) => kind === "tack").length,
+        gybes: manoeuvres.filter(({ kind }) => kind === "gybe").length,
+        wind: [Math.min(...legs), Math.max(...legs)],
+        cell,
+      },
+      bbox: grid.bbox,
+      points,
+      manoeuvres,
+    };
+  };
+
+  // The route on the grid, which `polish` makes quicker if it can, or null
+  const result = describe(corners, hours);
+  result.polish = () => {
+    const better = polish(corners, hours, sides, sail);
+    return better && describe(...better);
+  };
+  return result;
+}
+
+const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+
+// Straightens a route found on the grid and fine-tunes its corners: the
+// grid's headings come in steps, and the best ones lie between them.
+//
+// `corners` are the route's points, in cells east and north of the grid's
+// corner, `hours` when the boat passes each and `sides` its tack there.
+// `sail(a, b, hour, side, until, trace)` sails straight from `a` to `b`,
+// setting out `hour` hours into the passage on tack `side`: it gives the hours
+// that takes, Infinity if it cannot be done or not by the hour `until`, and
+// the tack the boat ends on, and with a `trace` adds where and when each piece
+// of the way starts. Returns the new route's points and their hours, or null
+// if it is no quicker.
+function polish(corners, hours, sides, sail) {
+  // The route as the grid has it, timed as the rest is: leg by leg, in
+  // pieces. A leg that cannot be sailed so keeps the time the search gave it.
+  const was = [hours[0]], wasOn = [sides[0]];
+  for (let j = 1; j < corners.length; j++) {
+    const [leg, side] = sail(corners[j - 1], corners[j], was[j - 1], wasOn[j - 1]);
+    const sailed = leg < Infinity;
+    was.push(was[j - 1] + (sailed ? leg : hours[j] - hours[j - 1]));
+    wasOn.push(sailed ? side : sides[j]);
   }
 
-  const hours = points.hours.at(-1), legs = points.tws.slice(0, -1);
-  return {
-    summary: {
-      depart,
-      arrive: depart + hours * HOUR,
-      hours,
-      distance: sailed,
-      motorHours,
-      tacks: manoeuvres.filter(({ kind }) => kind === "tack").length,
-      gybes: manoeuvres.filter(({ kind }) => kind === "gybe").length,
-      wind: [Math.min(...legs), Math.max(...legs)],
-      cell,
-    },
-    bbox: grid.bbox,
-    points,
-    manoeuvres,
+  // Pull the string: from each point kept, sail straight to the furthest
+  // later point that this reaches no later than the route did, as far ahead
+  // of it as the boat is by then, or else on along the route's own next leg.
+  // Past a point that cannot be reached at all, look a little further, and
+  // failing that keep the route's next leg as the search had it: `held` has
+  // the time and the tack after each such leg at the point it ends on.
+  let keep = [corners[0]], times = [hours[0]], tacks = [sides[0]], held = [null];
+  for (let i = 0; i < corners.length - 1;) {
+    const k = keep.length - 1, ahead = times[k] - was[i];
+    let next = null;
+    for (let j = i + 1; j < corners.length; j++) {
+      const until = j === i + 1 ? Infinity : was[j] + ahead + 1e-9;
+      const [straight, side] = sail(corners[i], corners[j], times[k], tacks[k], until);
+      if (times[k] + straight <= was[j] + ahead + 1e-9 || (j === i + 1 && straight < Infinity)) {
+        next = [j, times[k] + straight, side];
+      }
+      else if (next || j - i >= 8) break;
+    }
+    held.push(next ? null : [was[i + 1] - was[i], wasOn[i + 1]]);
+    next ??= [i + 1, times[k] + was[i + 1] - was[i], wasOn[i + 1]];
+    keep.push(corners[next[0]]);
+    times.push(next[1]);
+    tacks.push(next[2]);
+    i = next[0];
+  }
+
+  // Then move each corner a little at a time, each way, while that brings the
+  // boat to the next corner sooner
+  // The stretch to the `i`th point kept, sailed or as the search had it
+  const stage = (i, trace = null) => {
+    if (!held[i]) return sail(keep[i - 1], keep[i], times[i - 1], tacks[i - 1], Infinity, trace);
+    if (trace) trace.push([...keep[i - 1], times[i - 1]]);
+    return held[i];
   };
+  const retime = () => {
+    for (let i = 1; i < keep.length; i++) {
+      const [leg, side] = stage(i);
+      times[i] = times[i - 1] + leg;
+      tacks[i] = side;
+    }
+    return times.at(-1);
+  };
+  let arrival = retime();
+  for (let sweep = 0; sweep < 4; sweep++) {
+    // Moving a corner changes when the boat reaches those after it, which in
+    // a changing wind or tide can leave a later stretch unsailable: then the
+    // sweep is undone
+    const saved = [keep.slice(), times.slice(), tacks.slice(), held.slice()];
+    // Drop a corner the boat can sail straight past no slower
+    for (let i = 1; i < keep.length - 1; i++) {
+      if (held[i] || held[i + 1]) continue;
+      const [leg, side] = sail(keep[i - 1], keep[i + 1], times[i - 1], tacks[i - 1], times[i + 1] + 1e-9);
+      if (!(leg < Infinity)) continue;
+      for (const list of [keep, times, tacks, held]) list.splice(i, 1);
+      [times[i], tacks[i]] = [times[i - 1] + leg, side];
+      i--;
+    }
+    for (let i = 1; i < keep.length - 1; i++) {
+      if (held[i] || held[i + 1]) continue;
+      // Through `p` to the next corner: when the boat is at each, and on what tack
+      const via = (p, until = Infinity) => {
+        const [a, onA] = sail(keep[i - 1], p, times[i - 1], tacks[i - 1], until);
+        if (!(a < Infinity)) return null;
+        const [b, onB] = sail(p, keep[i + 1], times[i - 1] + a, onA, until);
+        return b < Infinity ? [times[i - 1] + a, onA, times[i - 1] + a + b, onB] : null;
+      };
+      const now = via(keep[i]);
+      if (!now) continue;
+      [times[i], tacks[i], times[i + 1], tacks[i + 1]] = now;
+      for (const step of [8, 4, 2, 1, 0.5, 0.25, 0.125]) {
+        for (let moved = true, round = 0; moved && round < 8; round++) {
+          moved = false;
+          // Each way, and along either leg: sliding a corner along one leg keeps
+          // that leg's angle to the wind, which may be the best there is,
+          // while it turns the other
+          const along = [keep[i - 1], keep[i + 1]].map(([x, y]) => {
+            const dx = keep[i][0] - x, dy = keep[i][1] - y, d = Math.hypot(dx, dy) || 1;
+            return [dx / d, dy / d];
+          });
+          for (const [dx, dy] of [...NUDGES, ...along, ...along.map(([x, y]) => [-x, -y])]) {
+            const p = [keep[i][0] + dx * step, keep[i][1] + dy * step], there = via(p, times[i + 1]);
+            if (!there || !(there[2] < times[i + 1] - 1e-9)) continue;
+            keep[i] = p;
+            [times[i], tacks[i], times[i + 1], tacks[i + 1]] = there;
+            moved = true;
+          }
+        }
+      }
+    }
+    const before = arrival;
+    arrival = retime();
+    if (!(arrival <= before)) {
+      [keep, times, tacks, held] = saved;
+      arrival = before;
+    }
+    if (!(before - arrival > 1e-5)) break;
+  }
+  // Quicker than the route as the search had it, and as it is when sailed so
+  if (!(arrival < Math.min(was.at(-1), hours.at(-1)) - 1e-6)) return null;
+
+  // The polished route, with a point at each corner and every few cells
+  // between, as many as the route on the grid has: enough to tell how the
+  // wind and boat change on the way, and few enough to draw at ease
+  const route = [], at = [];
+  for (let i = 1; i < keep.length; i++) {
+    const trace = [];
+    stage(i, trace);
+    trace.forEach(([x, y, hour], piece) => {
+      if (piece % REACH) return;
+      route.push([x, y]);
+      at.push(hour);
+    });
+  }
+  route.push(keep.at(-1));
+  at.push(times.at(-1));
+  return [route, at];
 }

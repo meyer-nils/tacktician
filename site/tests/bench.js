@@ -2,12 +2,16 @@
 // the quality of its routes and the honesty of its arrival times.
 //
 // Where the wind and the current are the same everywhere and at all times,
-// the quickest passage is known exactly. In open water the boat tacks or
-// gybes between its two best headings, with the current carrying it as it
-// goes. Around land, the quickest way runs straight from corner to corner of
-// the land, each stretch sailed as in open water; with no time lost in a tack,
-// the shortest such way through the corners is the quickest. Where the wind
-// and current shift, the reference is a time found once by a fine isochrone
+// the quickest passage is known exactly, reckoned flat. In open water the
+// boat tacks or gybes between its two best headings, with the current
+// carrying it as it goes. Around land, the quickest way runs straight from
+// corner to corner of the land, each stretch sailed as in open water; with
+// no time lost in a tack, the shortest such way through the corners is the
+// quickest. Reckoned flat at one latitude, though, a way that tacks far north
+// or south of the line comes out a little long, so the route's own way, each
+// piece sailed as quickly as it can be, is the reference where that is
+// quicker; and no piece may be sailed quicker than that. Where the wind and
+// current shift, the reference is a time found once by a fine isochrone
 // router (1 degree headings, 1 minute steps) on the same fields.
 //
 // Each route is then sailed again here, leg by leg in half-minute steps, with
@@ -29,12 +33,12 @@ export const KNOWN = {};
 // How far behind the reference a group may fall, on average and at worst, in
 // percent. Set from the results of December 2026, with a little room.
 export const BUDGET = {
-  "reach": { mean: 0.3, worst: 1 },
-  "beat": { mean: 2.5, worst: 8 },
-  "current": { mean: 1.5, worst: 5.5 },
-  "shifting": { mean: 0.5, worst: 1.5 },
-  "coastal": { mean: 1, worst: 2 },
-  "long": { mean: 1, worst: 2 },
+  "reach": { mean: 0.1, worst: 0.5 },
+  "beat": { mean: 0.3, worst: 1 },
+  "current": { mean: 0.3, worst: 0.6 },
+  "shifting": { mean: 0.3, worst: 1 },
+  "coastal": { mean: 0.4, worst: 0.8 },
+  "long": { mean: 0.2, worst: 0.3 },
 };
 
 const START = Date.UTC(2024, 5, 1);
@@ -407,30 +411,41 @@ export function replay(polar, sc, lat, lon, cell) {
   return { hours, pinched, aground, trouble };
 }
 
-// Routes one scenario and measures the route
+// Routes one scenario, polishes the route, and measures it
 export function measure(polar, sc) {
   const grid = makeGrid(sc.start, sc.end);
   const land = new Uint8Array(grid.nx * grid.ny);
   grid.lats.forEach((la, j) => grid.lons.forEach((lo, i) => (land[j * grid.nx + i] = ashore(sc.land, [la, lo]) ? 1 : 0)));
   const began = performance.now();
-  const route = plan({
+  const first = plan({
     start: sc.start, end: sc.end, depart: START, grid, land,
     wind: sc.wind, current: sc.current, polar, tackPenalty: 0,
   });
   const ms = performance.now() - began;
+  const route = first.polish?.() ?? first, polished = performance.now() - began - ms;
   const { lat, lon } = route.points, last = lat.length - 1;
   // From and to the cells the route starts and ends on, which the exact
   // answer must share to be fair at this scale
   const exact = sc.uniform && roundLand(polar, sc.steady, sc.land, [lat[0], lon[0]], [lat[last], lon[last]]);
-  const reference = exact ? exact.hours : ISOCHRONE[sc.name];
+  // The route's own way, each piece sailed as quickly as it can be
+  let own = Infinity;
+  if (sc.uniform) {
+    const time = quickest(polar, sc.steady);
+    own = lat.slice(1).reduce((sum, _, i) => sum + time(offset([lat[i], lon[i]], [lat[i + 1], lon[i + 1]])).hours, 0);
+  }
+  const reference = exact ? Math.min(exact.hours, own) : ISOCHRONE[sc.name];
   const sailed = replay(polar, sc, lat, lon, grid.cell);
   return {
     name: sc.name, group: sc.group, desc: sc.desc,
     hours: route.summary.hours, reference,
     gap: 100 * (route.summary.hours / reference - 1),
+    // Over its own way: below zero, some piece was sailed quicker than it can be
+    over: sc.uniform ? 100 * (route.summary.hours / own - 1) : 0,
+    // The route on the grid, before it is polished
+    grid: 100 * (first.summary.hours / reference - 1),
     replay: sailed.hours, drift: 100 * (sailed.hours / route.summary.hours - 1),
     pinched: 60 * sailed.pinched, aground: 60 * sailed.aground,
-    manoeuvres: route.manoeuvres.length, cell: grid.cell, ms,
+    manoeuvres: route.manoeuvres.length, cell: grid.cell, ms, polished,
     // For drawing: the route, the quickest way where it is known, and the
     // legs that went wrong when sailed again
     points: route.points, turns: route.manoeuvres, best: exact ? exact.path : null, trouble: sailed.trouble,
@@ -441,11 +456,11 @@ export function measure(polar, sc) {
 export function faults(r) {
   const found = [];
   // An arrival quicker than the best possible means the router's physics are
-  // too kind. The isochrone reference is itself a little slow; on a grid, a
-  // route may cut the corners of land by a little; and over a long passage
-  // the flat reckoning of the exact answer drifts a little from the grid's.
-  const slack = { shifting: 1, coastal: 1, long: 0.5 }[r.group] ?? 0.2;
+  // too kind. The isochrone reference is itself a little slow, and on a grid
+  // a route may cut the corners of land by a little.
+  const slack = { shifting: 1, coastal: 1 }[r.group] ?? 0.2;
   if (r.gap < -slack) found.push(`${r.gap.toFixed(1)}% quicker than possible`);
+  if (r.over < -0.05) found.push(`${r.over.toFixed(2)}% quicker than its own way can be sailed`);
   if (r.pinched > 1) found.push(`pinched for ${r.pinched.toFixed(0)} min`);
   if (r.aground > 0) found.push(`aground for ${r.aground.toFixed(0)} min`);
   // Sailed again, a route may come in a little early: the replay lets the

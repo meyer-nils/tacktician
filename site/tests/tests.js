@@ -139,6 +139,23 @@ const tests = {
     check(manoeuvres.every(({ kind }) => kind === "tack"), "gybed on a beat");
   },
 
+  "polishing finds the best angle to the wind between the grid's headings"() {
+    // A boat that points at 40 degrees, between the grid's headings of 38.7 and 45
+    const pointer = new Polar({
+      speeds: SPEEDS,
+      angles: ANGLES,
+      rows: ANGLES.map(() => SPEEDS.map(() => 6)),
+      beatAngle: SPEEDS.map(() => 40),
+      beatVmg: SPEEDS.map(() => 6 * Math.cos((40 * Math.PI) / 180)),
+      runAngle: SPEEDS.map(() => 180),
+      runVmg: SPEEDS.map(() => 6),
+    });
+    const end = [0.5, 0], first = route(end, steady(0), { polar: pointer }), best = first.polish();
+    check(best && best.summary.hours < first.summary.hours, "not made quicker");
+    near(best.summary.hours, distance(START, end) / (6 * Math.cos((40 * Math.PI) / 180)), 0.005, "duration");
+    check(best.points.twa.every((twa) => Math.abs(twa) >= 39), "pointed inside the no-go zone");
+  },
+
   "the engine goes straight upwind"() {
     const end = [0.5, 0], { summary, points } = route(end, steady(0), { motorSpeed: 7 });
     check(points.motoring.every(Boolean), "sailed part of the way");
