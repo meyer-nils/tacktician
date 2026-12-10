@@ -954,11 +954,23 @@ function show(route) {
       interactive: false,
     }).addTo(routeLayer);
   }
+  // A tack is a dot and a gybe a diamond, white on the route; a click on
+  // either is not a click on the map
   for (const { at, kind } of route.manoeuvres) {
-    L.circleMarker(line[at], {
-      radius: 4, color: "#16202b", weight: 1.5, fillColor: "#fff", fillOpacity: 1,
-      bubblingMouseEvents: false, // a click on a tack is not a click on the map
-    }).bindTooltip(kind === "tack" ? "Tack" : "Gybe").addTo(routeLayer);
+    const mark = kind === "tack"
+      ? L.circleMarker(line[at], {
+        radius: 4, color: "#16202b", weight: 1.5, fillColor: "#fff", fillOpacity: 1,
+        bubblingMouseEvents: false,
+      })
+      : L.marker(line[at], {
+        icon: L.divIcon({
+          className: "gybe",
+          html: '<svg width="14" height="14" viewBox="-7 -7 14 14">' +
+            '<rect x="-4" y="-4" width="8" height="8" transform="rotate(45)" fill="#fff" stroke="#16202b" stroke-width="1.5"/></svg>',
+          iconSize: [14, 14],
+        }),
+      });
+    mark.bindTooltip(kind === "tack" ? "Tack" : "Gybe").addTo(routeLayer);
   }
 
   // The boat that the timeline moves along the track

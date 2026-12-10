@@ -392,6 +392,7 @@ details[open] > summary { margin-bottom: 8px; }
 .marker-pin.end { background: var(--ink); }
 
 .boat svg { display: block; overflow: visible; }
+.gybe svg { display: block; }
 
 .place { display: flex; gap: 6px; }
 .place button {

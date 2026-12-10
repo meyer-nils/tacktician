@@ -41,6 +41,10 @@ export function plot(sc, r) {
   const place = (X, Y) => [lat0 + ((HEIGHT / 2 - Y) / scale + cy) / 60, lon0 + ((X - WIDTH / 2) / scale + cx) / (60 * shrink)];
 
   const at = route.map(screen), bar = scaleBar(scale);
+  // A tack as a dot and a gybe as a diamond, as the map has them
+  const turn = (kind, x, y) => kind === "tack"
+    ? `<circle cx="${x}" cy="${y}" r="4" fill="#fff" stroke="${ROUTE}" stroke-width="2"/>`
+    : `<rect x="${x - 4}" y="${y - 4}" width="8" height="8" transform="rotate(45 ${x} ${y})" fill="#fff" stroke="${ROUTE}" stroke-width="2"/>`;
   const arrowhead = (name, color) =>
     `<marker id="${id}-${name}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">` +
     `<path d="M0,0 L8,4 L0,8 z" fill="${color}"/></marker>`;
@@ -53,7 +57,7 @@ export function plot(sc, r) {
       ${r.best ? `<polyline points="${points(r.best.map(screen))}" fill="none" stroke="${MUTED}" stroke-width="2" stroke-dasharray="6 4"/>` : ""}
       <polyline points="${points(at)}" fill="none" stroke="${ROUTE}" stroke-width="2" stroke-linejoin="round"/>
       ${r.trouble.map(([i]) => `<line x1="${at[i][0]}" y1="${at[i][1]}" x2="${at[i + 1][0]}" y2="${at[i + 1][1]}" stroke="${DANGER}" stroke-width="4" stroke-linecap="round"/>`).join("")}
-      ${r.turns.map(({ at: i }) => `<circle cx="${at[i][0]}" cy="${at[i][1]}" r="4" fill="#fff" stroke="${ROUTE}" stroke-width="2"/>`).join("")}
+      ${r.turns.map(({ at: i, kind }) => turn(kind, ...at[i])).join("")}
       ${[["A", sc.start], ["B", sc.end]].map(([label, point]) => {
         const [x, y] = screen(point);
         return `<circle cx="${x}" cy="${y}" r="9" fill="${INK}" stroke="#fff" stroke-width="2"/>` +
@@ -75,7 +79,8 @@ export function plot(sc, r) {
   const legend = [
     [swatch(`<line x1="2" x2="26" y1="6" y2="6" stroke="${ROUTE}" stroke-width="2"/>`), "Route"],
     r.best && [swatch(`<line x1="2" x2="26" y1="6" y2="6" stroke="${MUTED}" stroke-width="2" stroke-dasharray="6 4"/>`), "Quickest possible, with one tack where many would do as well"],
-    r.turns.length && [swatch(`<circle cx="14" cy="6" r="4" fill="#fff" stroke="${ROUTE}" stroke-width="2"/>`), "Tack or gybe"],
+    r.turns.some(({ kind }) => kind === "tack") && [swatch(turn("tack", 14, 6)), "Tack"],
+    r.turns.some(({ kind }) => kind === "gybe") && [swatch(turn("gybe", 14, 6)), "Gybe"],
     r.trouble.length && [swatch(`<line x1="3" x2="25" y1="6" y2="6" stroke="${DANGER}" stroke-width="4" stroke-linecap="round"/>`), "Pinched or aground when sailed again"],
     [swatch(`<line x1="2" x2="24" y1="6" y2="6" stroke="${WIND}" stroke-width="1.5" marker-end="url(#${id}-wind)"/>`), "Wind, where it blows"],
     sc.current && [swatch(`<line x1="2" x2="24" y1="6" y2="6" stroke="${CURRENT}" stroke-width="1.5" marker-end="url(#${id}-current)"/>`), "Current"],
