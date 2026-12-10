@@ -77,7 +77,11 @@ Serve the site with any static file server and open <http://127.0.0.1:8000>:
 python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
-The tests run in the browser, at <http://127.0.0.1:8000/tests/>.
+The tests run in the browser, at <http://127.0.0.1:8000/tests/>. A benchmark
+at <http://127.0.0.1:8000/tests/bench.html> checks the quality of the routes:
+it plans about a hundred passages on open water and compares them with the
+quickest possible, then sails each route again through the same wind and
+current to check that it can be sailed in the time the router gives.
 
 `boats.json` is the full ORC database. The site loads a compact extract of it,
 which this rebuilds:

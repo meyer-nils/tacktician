@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tacktician benchmark</title>
+  <style>
+    body { font: 14px/1.6 system-ui, sans-serif; margin: 2rem; }
+    table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: 0.1rem 0.75rem; text-align: right; }
+    th:first-child, td:first-child, td:last-child { text-align: left; }
+    tbody tr:nth-child(odd) { background: #f4f4f4; }
+    .pass { color: #1a7f5a; }
+    .fail { color: #b42318; }
+    .known { color: #9a6700; }
+  </style>
+</head>
+<body>
+  <h1>Tacktician benchmark</h1>
+  <p>
+    The router on open water, against the quickest passage known: exact in a
+    steady wind and current, from a fine isochrone router where they shift.
+    Each route is also sailed again through the same wind and current. Takes
+    about half a minute.
+  </p>
+  <h2>Behind the best possible</h2>
+  <table>
+    <thead><tr><th>group</th><th>scenarios</th><th>mean</th><th>worst</th><th>budget</th></tr></thead>
+    <tbody id="groups"></tbody>
+  </table>
+  <p id="total">Running…</p>
+  <h2>Scenarios</h2>
+  <table>
+    <thead><tr>
+      <th>scenario</th><th>hours</th><th>best</th><th>behind</th><th>sailed again</th>
+      <th>pinched</th><th>manoeuvres</th><th>ms</th><th></th>
+    </tr></thead>
+    <tbody id="results"></tbody>
+  </table>
+  <script type="module">
+    import { Boats } from "../polar.js";
+    import { BOAT, KNOWN, faults, groups, measure, scenarios } from "./bench.js";
+
+    const $ = (id) => document.getElementById(id);
+    const signed = (x) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`;
+    const cells = (row, values) => values.forEach((value) => row.insertCell().textContent = value);
+
+    const polar = (await Boats.load("../data/")).polar(BOAT);
+    const results = [];
+    let failed = 0, known = 0;
+    for (const sc of scenarios()) {
+      await new Promise((resolve) => setTimeout(resolve)); // let the page draw
+      const r = measure(polar, sc), found = faults(r);
+      results.push(r);
+      const row = $("results").insertRow();
+      cells(row, [r.desc, r.hours.toFixed(3), r.reference.toFixed(3), signed(r.gap), signed(r.drift),
+        r.pinched >= 0.5 ? `${r.pinched.toFixed(0)} min` : "", r.manoeuvres, r.ms.toFixed(0)]);
+      const note = row.insertCell();
+      row.title = r.name;
+      if (found.length && KNOWN[r.name]) {
+        known++;
+        note.className = "known";
+        note.textContent = `known: ${KNOWN[r.name]} (${found.join("; ")})`;
+      } else if (found.length) {
+        failed++;
+        note.className = "fail";
+        note.textContent = found.join("; ");
+      } else if (KNOWN[r.name]) {
+        note.className = "pass";
+        note.textContent = "no longer fails: take it off the known list";
+      }
+    }
+    for (const g of groups(results)) {
+      const row = $("groups").insertRow();
+      cells(row, [g.group, g.count, signed(g.mean), signed(g.worst), `${g.budget.mean}%, ${g.budget.worst}%`]);
+      row.className = g.ok ? "pass" : "fail";
+      if (!g.ok) failed++;
+    }
+    $("total").className = failed ? "fail" : "pass";
+    $("total").textContent = (failed ? `${failed} failed` : "All passed") + (known ? `, ${known} known` : "");
+    document.title = failed ? "FAILED" : "PASSED";
+  </script>
+</body>
+</html>
