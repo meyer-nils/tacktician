@@ -1,4 +1,4 @@
-import { COVERAGE, DepthError, shallowMask } from "./depth.js";
+import { chartTile, DepthError, shallowMask } from "./depth.js";
 import { keepOffLand } from "./coast.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
@@ -15,10 +15,12 @@ const PLAYBACK_SECONDS = 12;
 
 const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
 
-// The tool keeps to the seas the depth data covers
+// The map and the routes keep away from the poles, where the map's projection
+// ends, and to one turn round the globe
+const LIMITS = [-180, -85, 180, 85]; // west, south, east, north
 function covered(point) {
-  const [west, south, east, north] = COVERAGE;
-  return Boolean(point) && point[0] >= south && point[0] <= north && point[1] >= west && point[1] <= east;
+  const [west, south, east, north] = LIMITS;
+  return Array.isArray(point) && point[0] >= south && point[0] <= north && point[1] >= west && point[1] <= east;
 }
 
 const state = {
@@ -100,7 +102,7 @@ function remember() {
 const map = L.map("map", {
   zoomControl: false,
   minZoom: 4,
-  maxBounds: [[COVERAGE[1], COVERAGE[0]], [Math.min(COVERAGE[3], 85), COVERAGE[2]]],
+  maxBounds: [[LIMITS[1], LIMITS[0]], [LIMITS[3], LIMITS[2]]],
   maxBoundsViscosity: 1,
 }).setView(state.start, 10);
 L.control.zoom({ position: "topright" }).addTo(map);
@@ -116,7 +118,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>',
     'weather data by <a href="https://open-meteo.com">Open-Meteo.com</a>',
-    'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>',
+    'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>, <a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI</a>',
   ].join(" · "),
 }).addTo(map);
 
@@ -131,13 +133,26 @@ const seamarks = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.p
   pane: "seamarks",
   attribution: '© <a href="https://www.openseamap.org">OpenSeaMap</a> contributors',
 });
-// EMODnet's own depth chart, from tiles it has drawn in advance
-const depthLayer = L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_multicolour/web_mercator/{z}/{x}/{y}.png", {
-  maxZoom: 18,
-  maxNativeZoom: 12, // its grid is no finer than that
-  pane: "depth",
-  opacity: 0.55,
-});
+// The colours of EMODnet's chart and the depths in metres they stand for, as
+// the legend shows them; below 2000 m the chart darkens on to navy at 3500 m
+const DEPTH_COLORS = ["#ff666a", "#f90018", "#ffff0d", "#d8fb00", "#6afb00", "#0000f6", "#0b17fa"];
+const DEPTH_STEPS = [0, 10, 50, 150, 450, 1000, 2000];
+const DEEPEST = ["#00003e", 3500];
+
+// The depth chart: EMODnet's own, from tiles it has drawn in advance, and
+// below it, showing where EMODnet has no data, NOAA's grid painted in the same
+// colours. The pane fades both together, so they do not add up where both are.
+map.getPane("depth").style.opacity = 0.55;
+const NoaaChart = L.TileLayer.extend({ getTileUrl: (tile) => chartTile(tile, [...DEPTH_COLORS, DEEPEST[0]], [...DEPTH_STEPS, DEEPEST[1]]) });
+const depthLayer = L.layerGroup([
+  new NoaaChart("", { maxZoom: 18, maxNativeZoom: 10, pane: "depth", zIndex: 1 }),
+  L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_multicolour/web_mercator/{z}/{x}/{y}.png", {
+    maxZoom: 18,
+    maxNativeZoom: 12, // its grid is no finer than that
+    pane: "depth",
+    zIndex: 2,
+  }),
+]);
 
 seamarks.addTo(map);
 if (saved.depth) depthLayer.addTo(map);
@@ -203,11 +218,11 @@ function snapPins(found, grid, deep) {
 }
 
 
-// Moves a pin, unless that would take it out of the covered seas
+// Moves a pin, unless that would take it too near a pole
 function place(which, latlng) {
   if (!covered([latlng.lat, latlng.lng])) {
     markers[which].setLatLng(state[which]);
-    status("Only European seas are covered.", true);
+    status("Too near the pole to plan.", true);
     return false;
   }
   state[which] = [latlng.lat, latlng.lng];
@@ -719,10 +734,6 @@ requestAnimationFrame(drawFlow);
 
 // ------------------------------------------------------------------ depth
 
-// The colours of EMODnet's chart and the depths in metres they stand for
-const DEPTH_COLORS = ["#ff666a", "#f90018", "#ffff0d", "#d8fb00", "#6afb00", "#0000f6", "#0b17fa"];
-const DEPTH_STEPS = [0, 10, 50, 150, 450, 1000, 2000];
-
 const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
 
 const depthLegend = L.control({ position: "topright" });
@@ -765,7 +776,6 @@ function status(text, isError = false, retry = false) {
 // how many cells: wider each time nothing is found, for the way round a cape
 // or a whole peninsula
 const SEARCHES = [[0.5, 100_000], [1.5, 200_000], [4, 300_000]];
-const LIMITS = [COVERAGE[0], COVERAGE[1], COVERAGE[2], Math.min(COVERAGE[3], 85)];
 
 // The router works in a worker of its own, so that the map and its animation
 // carry on while it searches. A newer request stops a search under way, whose

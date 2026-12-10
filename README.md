@@ -33,11 +33,12 @@ The route is planned again whenever something changes. Two options shape it:
   zigzagging for no gain.
 - **Depth:** the least depth of water to sail in; left empty, any.
 
-The map is limited to the European seas, where depth data is available.
+Routes can be planned anywhere between 85° S and 85° N. The depth comes from a
+fine grid in the European seas and a coarser one everywhere else.
 
 The animation on the map shows the wind, or with the switch at the top right
-the currents. A second switch adds a depth chart of the European seas; sea
-marks from OpenSeaMap are always shown.
+the currents. A second switch adds a depth chart; sea marks from OpenSeaMap
+are always shown.
 
 ## How it works
 
@@ -49,7 +50,7 @@ and JavaScript modules with no build step.
 | [site/polar.js](site/polar.js) | Boat speed for any wind speed and angle, from the ORC velocity prediction |
 | [site/wind.js](site/wind.js) | Wind and current forecasts from Open-Meteo |
 | [site/land.js](site/land.js) | Land mask from the water polygons of [OpenFreeMap](https://openfreemap.org) vector tiles |
-| [site/depth.js](site/depth.js) | Water depth of the European seas from the [EMODnet](https://emodnet.ec.europa.eu/en/bathymetry) grid |
+| [site/depth.js](site/depth.js) | Water depth from the [EMODnet](https://emodnet.ec.europa.eu/en/bathymetry) grid in the European seas and [NOAA's](https://www.ncei.noaa.gov/products/etopo-global-relief-model) global mosaic elsewhere |
 | [site/router.js](site/router.js) | The search for the quickest route |
 | [site/coast.js](site/coast.js) | A close look at the stretches near the coast, to keep the route off land the grid missed |
 | [site/app.js](site/app.js) | The map and the controls |
@@ -79,9 +80,12 @@ stretch that runs aground there is planned again on that grid, with more room
 round it if the way round lies further off.
 
 The limits are real: the grid is coarse on a long passage (the cell size grows
-with the distance) and narrow channels may close up on it. The depth grid has a
-point about every 115 m, so it shows shoals and shelving coasts but not single
-rocks, and it does not know the tide. The current forecast comes from an ocean
+with the distance) and narrow channels may close up on it. The depth grid of
+the European seas has a point about every 115 m, so it shows shoals and
+shelving coasts but not single rocks. Elsewhere the grid is ETOPO 2022, with a
+point about every 450 m (finer along the coasts of the United States), so a
+reef or a bank narrower than that can be missed. Neither knows the tide. A
+route cannot cross the 180th meridian. The current forecast comes from an ocean
 model with cells several kilometres wide, so it misses the strongest streams
 in narrow races and around headlands. Waves and traffic are not considered at
 all.
@@ -123,7 +127,10 @@ extract the site loads keeps that notice in `site/data/LICENSE-orc-data.txt`.
 **Sea marks:** © OpenSeaMap contributors, https://www.openseamap.org
 
 **Depth:** EMODnet Digital Bathymetry, EMODnet Bathymetry Consortium,
-https://emodnet.ec.europa.eu/en/bathymetry (CC BY 4.0)
+https://emodnet.ec.europa.eu/en/bathymetry (CC BY 4.0); outside its grid, NOAA
+National Centers for Environmental Information, ETOPO 2022 and the DEM global
+mosaic, https://www.ncei.noaa.gov/products/etopo-global-relief-model (public
+domain)
 
 **Coastline:** OpenFreeMap © OpenMapTiles, data from © OpenStreetMap
 contributors (ODbL), https://openfreemap.org
