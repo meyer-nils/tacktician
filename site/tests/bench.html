@@ -7,8 +7,17 @@
     body { font: 14px/1.6 system-ui, sans-serif; margin: 2rem; }
     table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
     th, td { padding: 0.1rem 0.75rem; text-align: right; }
-    th:first-child, td:first-child, td:last-child { text-align: left; }
-    tbody tr:nth-child(odd) { background: #f4f4f4; }
+    th:first-child, td:first-child, td:last-child, #results td:nth-child(2) { text-align: left; }
+    tbody tr.odd { background: #f4f4f4; }
+    button { font: inherit; padding: 0 0.6rem; border: 1px solid #c9d1d9; border-radius: 6px; background: #fff; cursor: pointer; }
+    .plot { margin: 0.75rem 0 1.5rem; max-width: 720px; text-align: left; }
+    .plot svg { display: block; width: 100%; height: auto; border-radius: 8px; }
+    .plot figcaption { margin-bottom: 0.4rem; }
+    .plot .time { display: flex; gap: 0.75rem; align-items: center; margin-top: 0.5rem; }
+    .plot .time input { flex: 1; }
+    .plot .now { margin: 0.25rem 0; color: #16202b; min-height: 1.6em; }
+    .plot .legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; padding: 0; margin: 0; list-style: none; color: #16202b; }
+    .plot .legend svg { display: inline; width: auto; vertical-align: middle; }
     .pass { color: #1a7f5a; }
     .fail { color: #b42318; }
     .known { color: #9a6700; }
@@ -17,10 +26,10 @@
 <body>
   <h1>Tacktician benchmark</h1>
   <p>
-    The router on open water, against the quickest passage known: exact in a
-    steady wind and current, from a fine isochrone router where they shift.
-    Each route is also sailed again through the same wind and current. Takes
-    under a minute.
+    The router against the quickest passage known: exact in a steady wind and
+    current, on open water and round land, and from a fine isochrone router
+    where they shift. Each route is also sailed again through the same wind
+    and current, and checked for running aground. Takes under a minute.
   </p>
   <h2>Behind the best possible</h2>
   <table>
@@ -31,14 +40,15 @@
   <h2>Scenarios</h2>
   <table>
     <thead><tr>
-      <th>scenario</th><th>hours</th><th>best</th><th>behind</th><th>sailed again</th>
-      <th>pinched</th><th>manoeuvres</th><th>ms</th><th></th>
+      <th></th><th>scenario</th><th>hours</th><th>best</th><th>behind</th><th>sailed again</th>
+      <th>pinched</th><th>aground</th><th>manoeuvres</th><th>ms</th><th></th>
     </tr></thead>
     <tbody id="results"></tbody>
   </table>
   <script type="module">
     import { Boats } from "../polar.js";
     import { BOAT, KNOWN, faults, groups, measure, scenarios } from "./bench.js";
+    import { plot } from "./plot.js";
 
     const $ = (id) => document.getElementById(id);
     const signed = (x) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`;
@@ -52,8 +62,28 @@
       const r = measure(polar, sc), found = faults(r);
       results.push(r);
       const row = $("results").insertRow();
+      if (results.length % 2) row.className = "odd";
+      // Draws the scenario in a row of its own below, or takes it away again
+      const button = document.createElement("button");
+      button.textContent = "Show";
+      button.onclick = () => {
+        if (row.nextElementSibling?.classList.contains("detail")) {
+          row.nextElementSibling.remove();
+          button.textContent = "Show";
+          return;
+        }
+        const detail = document.createElement("tr");
+        detail.className = "detail";
+        const cell = detail.insertCell();
+        cell.colSpan = row.cells.length;
+        cell.append(plot(sc, r));
+        row.after(detail);
+        button.textContent = "Hide";
+      };
+      row.insertCell().append(button);
       cells(row, [r.desc, r.hours.toFixed(3), r.reference.toFixed(3), signed(r.gap), signed(r.drift),
-        r.pinched >= 0.5 ? `${r.pinched.toFixed(0)} min` : "", r.manoeuvres, r.ms.toFixed(0)]);
+        r.pinched >= 0.5 ? `${r.pinched.toFixed(0)} min` : "", r.aground > 0 ? `${r.aground.toFixed(0)} min` : "",
+        r.manoeuvres, r.ms.toFixed(0)]);
       const note = row.insertCell();
       row.title = r.name;
       if (found.length && KNOWN[r.name]) {
