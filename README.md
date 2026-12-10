@@ -23,6 +23,9 @@ and all.
   forecasts.
 - **Play the passage back** on the timeline, with the wind as it shifts and the
   boat's point of sail on its polar diagram.
+- **Download it as GPX**: a route with a waypoint at each tack and gybe for a
+  chartplotter, and a track of the whole passage with the time due at each
+  point.
 
 The route is planned again whenever something changes. Two options shape it:
 

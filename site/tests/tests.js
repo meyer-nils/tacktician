@@ -4,6 +4,7 @@
 import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
 import { distance, Helm, makeGrid, plan, RouteError } from "../router.js";
+import { toGpx } from "../gpx.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -154,6 +155,16 @@ const tests = {
     check(best && best.summary.hours < first.summary.hours, "not made quicker");
     near(best.summary.hours, distance(START, end) / (6 * Math.cos((40 * Math.PI) / 180)), 0.005, "duration");
     check(best.points.twa.every((twa) => Math.abs(twa) >= 39), "pointed inside the no-go zone");
+  },
+
+  "a route goes out as GPX, its tacks as waypoints"() {
+    const found = route([0.5, 0], steady(0)), gpx = toGpx(found, { boat: "First & 40" });
+    const names = [...gpx.matchAll(/<rtept[^>]*><time>[^<]*<\/time><name>([^<]*)<\/name>/g)].map(([, name]) => name);
+    check(names[0] === "A" && names.at(-1) === "B", `waypoints ${names.join(", ")}`);
+    check(names.length === found.manoeuvres.length + 2 && names[1] === "Tack 1", `waypoints ${names.join(", ")}`);
+    check((gpx.match(/<trkpt /g) ?? []).length === found.points.lat.length, "a point of the route missing from the track");
+    check(gpx.includes(`<time>${new Date(DEPART).toISOString().replace(".000", "")}</time></trkpt>`), "the track does not start at the departure");
+    check(gpx.includes("First &#38; 40") && !gpx.includes("First & 40"), "the boat's name is not escaped");
   },
 
   "the engine goes straight upwind"() {

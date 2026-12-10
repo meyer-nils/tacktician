@@ -1,4 +1,5 @@
 import { COVERAGE, DepthError, shallowMask } from "./depth.js";
+import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { distance, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
@@ -446,6 +447,17 @@ $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
 
 for (const id of ["depart", "penalty", "draft"]) $(id).onchange = () => plan();
+
+// The route on show as a GPX file, named for its departure
+$("gpx").onclick = () => {
+  if (!state.route) return;
+  const text = toGpx(state.route, { boat: [state.boat.type, state.boat.name].filter(Boolean).join(" · ") });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/gpx+xml" }));
+  link.download = `tacktician-${new Date(state.route.summary.depart).toISOString().slice(0, 16).replace(/[T:]/g, "-")}.gpx`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href));
+};
 
 // ------------------------------------------------------------------- wind
 
