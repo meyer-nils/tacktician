@@ -16,7 +16,10 @@ and all.
 
 ## Use it
 
-- **Set the passage** by clicking the map or dragging the pins A and B.
+- **Set the passage** by clicking the map, dragging the pins A and B, or
+  searching for a marina, bay or island by name.
+- **Add waypoints**, up to five, with the + beside B: the route passes through
+  each, leg after leg.
 - **Pick a boat** from about 7,400 ORC certificates by type, name or sail number.
 - **Pick a departure** within the next seven days; the wind and the currents,
   tides included, come from the live [Open-Meteo](https://open-meteo.com)

@@ -58,7 +58,7 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
   padding: 3px 0;
 }
 .waypoint .pin { align-self: center; }
-.waypoint .pin + span { flex: none; width: 34px; } /* so that both names start in line */
+.waypoint .pin + span { flex: none; width: 34px; } /* so that the names start in line */
 .waypoint input {
   flex: 1;
   min-width: 0;
@@ -91,13 +91,14 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
 }
 .pin.start { background: #1a7f5a; }
 .pin.end { background: var(--ink); }
+.pin.via { background: #6b7785; }
 
-#swap {
+.waypoint .side {
   position: absolute;
-  top: 9px;
-  right: 0;
-  width: 30px;
-  height: 30px;
+  top: 1px;
+  right: -42px;
+  width: 28px;
+  height: 28px;
   font-size: 15px;
   color: var(--muted);
   cursor: pointer;
@@ -105,7 +106,7 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-#swap:hover { color: var(--ink); }
+.waypoint .side:hover { color: var(--ink); }
 
 .field { display: block; margin-bottom: 12px; }
 .field > span {
@@ -419,6 +420,7 @@ details[open] > summary { margin-bottom: 8px; }
 }
 .marker-pin.start { background: #1a7f5a; }
 .marker-pin.end { background: var(--ink); }
+.marker-pin.via { background: #6b7785; }
 
 .boat svg { display: block; overflow: visible; }
 .gybe svg { display: block; }
@@ -476,3 +478,6 @@ details[open] > summary { margin-bottom: 8px; }
 }
 
 .place-list { top: 28px; right: -44px; }
+
+/* Legs still to be planned, between their pins */
+.leaflet-overlay-pane path.to-plan { stroke-dasharray: 2 8; }

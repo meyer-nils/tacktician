@@ -3,7 +3,7 @@ import { keepOffLand } from "./coast.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
-import { distance, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
+import { distance, join, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
 import { fetchWind, forecastRange, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,11 +23,21 @@ function covered(point) {
   return Array.isArray(point) && point[0] >= south && point[0] <= north && point[1] >= west && point[1] <= east;
 }
 
+// The places the route goes through, from its start to its end, each with
+// the name of the place searched for that its pin stands on, if any: as left
+// on the last visit, in the form of now or the one before waypoints came
+const MAX_VIAS = 5; // waypoints between the start and the end
+const aStop = (at, name) => covered(at) && { at: [at[0], at[1]], name: String(name ?? "") };
+let stops = Array.isArray(saved.stops) ? saved.stops.map((one) => aStop(one?.at, one?.name)) : [];
+if (stops.length < 2 || stops.length > MAX_VIAS + 2 || !stops.every(Boolean)) {
+  stops = [
+    aStop(saved.start, saved.names?.start) || aStop([44.8263, 13.8321]), // Pula
+    aStop(saved.end, saved.names?.end) || aStop([44.6545, 14.2999]), // Unije
+  ];
+}
+
 const state = {
-  start: covered(saved.start) ? saved.start : [44.8263, 13.8321], // Pula
-  end: covered(saved.end) ? saved.end : [44.6545, 14.2999], // Unije
-  // The names of the places searched for that the pins stand on, if any
-  names: { start: covered(saved.start) ? String(saved.names?.start ?? "") : "", end: covered(saved.end) ? String(saved.names?.end ?? "") : "" },
+  stops,
   boats: null,
   boat: null,
   route: null,
@@ -93,7 +103,7 @@ function debounce(fn, wait) {
 
 function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
-    start: state.start, end: state.end, names: state.names, boat: state.boat && state.boat.id,
+    stops: state.stops, boat: state.boat && state.boat.id,
     flow: state.flowKind,
     depth: map.hasLayer(depthLayer),
   }));
@@ -106,7 +116,7 @@ const map = L.map("map", {
   minZoom: 4,
   maxBounds: [[LIMITS[1], LIMITS[0]], [LIMITS[3], LIMITS[2]]],
   maxBoundsViscosity: 1,
-}).setView(state.start, 10);
+}).setView(state.stops[0].at, 10);
 L.control.zoom({ position: "topright" }).addTo(map);
 // A quiet reminder in the credits line at the foot of the map
 map.attributionControl.setPrefix(
@@ -189,10 +199,12 @@ function pin(kind, letter) {
   });
 }
 
-const markers = {
-  start: L.marker(state.start, { icon: pin("start", "A"), draggable: true, zIndexOffset: 500 }),
-  end: L.marker(state.end, { icon: pin("end", "B"), draggable: true, zIndexOffset: 500 }),
-};
+// What a stop is called: A where the route starts, B where it ends, and the
+// waypoints between by their number
+const letter = (i) => (i === 0 ? "A" : i === state.stops.length - 1 ? "B" : String(i));
+const role = (i) => (i === 0 ? "start" : i === state.stops.length - 1 ? "end" : "via");
+let markers = [], fields = []; // the pin on the map and the search field of each stop
+const toPlan = L.layerGroup().addTo(map); // legs still to be planned
 
 // Which water cells of a grid lie on lakes or rivers, where the depth is
 // unknown. The depth grid reads high ground both for the surface of a lake and
@@ -206,50 +218,122 @@ function lakes(grid, land, inland) {
 }
 
 // A pin the route could not start or end on, being ashore or in water too
-// shallow, is moved to where the route does; returns what was said about it
-function snapPins(found, grid, deep) {
+// shallow, is moved to where the route does; returns what was said about it.
+// `ends` are the stops the route starts and ends on; a stop left out stays.
+function snapPins(found, grid, deep, ends) {
   const notes = [];
-  for (const [which, at, name] of [["start", 0, "A"], ["end", found.points.lat.length - 1, "B"]]) {
+  for (const [which, at] of [[ends[0], 0], [ends[1], found.points.lat.length - 1]]) {
+    if (which === null) continue;
     const to = [found.points.lat[at], found.points.lon[at]];
-    const away = distance(state[which], to);
+    const away = distance(state.stops[which].at, to);
     // On a coarse grid, as for a long passage, the cell is too rough a place
     if (away <= Math.max(grid.cell, 0.05) || grid.cell > 0.25) continue;
-    place(which, L.latLng(to), state.names[which]); // (still the place searched for)
-    notes.push(`Moved ${name} ${away.toFixed(2)} nm to ${deep ? `${deep} m of water` : "open water"}.`);
+    place(which, L.latLng(to), state.stops[which].name); // (still the place searched for)
+    notes.push(`Moved ${letter(which)} ${away.toFixed(2)} nm to ${deep ? `${deep} m of water` : "open water"}.`);
   }
   return notes.join(" ");
 }
 
-
 // What stands beside a pin: the name of the place it was searched to, or
 // else where it is
-const label = (which) => ($(`${which}-label`).value = state.names[which] || coordinates(state[which]));
+const label = (which) => (fields[which].field.value = state.stops[which].name || coordinates(state.stops[which].at));
 
 // Moves a pin, unless that would take it too near a pole: to a place searched
 // for, if given its `name`
 function place(which, latlng, name = "") {
   if (!covered([latlng.lat, latlng.lng])) {
-    markers[which].setLatLng(state[which]);
+    markers[which].setLatLng(state.stops[which].at);
     status("Too near the pole to plan.", true);
     return false;
   }
-  state[which] = [latlng.lat, latlng.lng];
+  state.stops[which] = { at: [latlng.lat, latlng.lng], name };
   markers[which].setLatLng(latlng);
-  state.names[which] = name;
   label(which);
   remember();
   return true;
 }
 
-for (const which of ["start", "end"]) {
-  markers[which].addTo(map);
-  markers[which].on("dragend", () => {
-    if (!place(which, markers[which].getLatLng())) return;
-    state.framing = "never"; // the view stays where the pin was dragged to
-    plan();
-  });
-  label(which);
+// The stops in the panel, each a row with its search field, and their pins on
+// the map: drawn afresh whenever a stop is added or taken away, or they swap
+function listStops() {
+  markers.forEach((marker) => marker.remove());
+  const side = (text, title, onclick) => {
+    const button = document.createElement("button");
+    Object.assign(button, { type: "button", className: "side", textContent: text, title, onclick });
+    button.setAttribute("aria-label", title);
+    return button;
+  };
+  const last = state.stops.length - 1;
+  markers = [];
+  fields = [];
+  $("stops").replaceChildren(...state.stops.map((one, which) => {
+    const row = document.createElement("div"), badge = document.createElement("span"), name = document.createElement("span");
+    const field = document.createElement("input"), list = document.createElement("ul");
+    row.className = "waypoint combo";
+    badge.className = `pin ${role(which)}`;
+    badge.textContent = letter(which);
+    name.textContent = which === 0 ? "Start" : which === last ? "End" : "Via";
+    Object.assign(field, { type: "text", autocomplete: "off", spellcheck: false, title: "Search a marina, bay or island" });
+    field.setAttribute("aria-label", `${name.textContent}: search a marina, bay or island`);
+    Object.assign(list, { className: "place-list", hidden: true });
+    // A click on what stands beside a pin searches for a place to put it;
+    // left without choosing one, the pin and what stands beside it stay
+    field.addEventListener("input", () => searchPlaces(which));
+    field.addEventListener("focus", () => field.select());
+    field.addEventListener("blur", () => {
+      list.hidden = true;
+      if (fields[which]?.field === field) label(which);
+    });
+    field.addEventListener("keydown", (event) => event.key === "Escape" && field.blur());
+    row.append(badge, name, field, list);
+    // Beside the rows: the swap at the start, the way to take a waypoint
+    // away, and at the end the way to add one
+    if (which === 0) {
+      row.append(side("⇅", "Swap start and end", () => {
+        state.stops.reverse();
+        changeStops();
+      }));
+    } else if (which < last) {
+      row.append(side("×", "Remove this waypoint", () => {
+        state.stops.splice(which, 1);
+        changeStops();
+      }));
+    } else if (state.stops.length < MAX_VIAS + 2) {
+      row.append(side("+", "Add a waypoint", () => addVia()));
+    }
+    fields.push({ field, list });
+
+    const marker = L.marker(one.at, { icon: pin(role(which), letter(which)), draggable: true, zIndexOffset: 500 }).addTo(map);
+    marker.on("dragend", () => {
+      if (!place(which, marker.getLatLng())) return;
+      state.framing = "never"; // the view stays where the pin was dragged to
+      plan();
+    });
+    markers.push(marker);
+    return row;
+  }));
+  state.stops.forEach((_, which) => label(which));
 }
+
+// After the stops changed in number or order: shown, kept, and planned
+function changeStops() {
+  listStops();
+  remember();
+  plan();
+}
+
+// Adds a waypoint before the end: at a point given, or else halfway along
+// the last leg, to be dragged or searched to where it should be
+function addVia(latlng = null, name = "") {
+  if (state.stops.length >= MAX_VIAS + 2) return;
+  const [from, to] = state.stops.slice(-2).map(({ at }) => at);
+  const at = latlng ? [latlng.lat, latlng.lng] : [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+  if (!covered(at)) return;
+  state.stops.splice(-1, 0, { at, name });
+  changeStops();
+  if (!latlng) fields.at(-2).field.focus();
+}
+listStops();
 
 // A click on the map offers to move a pin there. While that offer is open, a
 // click elsewhere on the map, or Escape, only closes it. The map closes an
@@ -259,21 +343,27 @@ let offerWasOpen = false;
 map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen())));
 map.on("click", (event) => offerWasOpen || offer(event.latlng));
 
-// Offers to move a pin to a point of the map
+// Offers to move a pin to a point of the map, or to add a waypoint there
 function offer(latlng) {
   const choice = document.createElement("div");
   choice.className = "place";
-  for (const [which, label] of [["start", "Start here"], ["end", "End here"]]) {
-    const button = document.createElement("button");
-    button.textContent = label;
-    button.onclick = () => {
+  const button = (text, act) => {
+    const one = document.createElement("button");
+    one.textContent = text;
+    one.onclick = () => {
       map.closePopup();
-      if (!place(which, latlng)) return;
-      state.framing = "always"; // show the whole new passage
-      plan();
+      act();
     };
-    choice.append(button);
-  }
+    choice.append(one);
+  };
+  const move = (which) => () => {
+    if (!place(which, latlng)) return;
+    state.framing = "always"; // show the whole new passage
+    plan();
+  };
+  button("Start here", move(0));
+  if (state.stops.length < MAX_VIAS + 2) button("Via here", () => addVia(latlng));
+  button("End here", move(state.stops.length - 1));
   L.popup({ closeButton: false }).setLatLng(latlng).setContent(choice).openOn(map);
 }
 
@@ -290,7 +380,7 @@ const kind = ({ osm_key: key, osm_value: value }) => KINDS[`${key}:${value}`] ??
 const harbours = (properties) => ["Marina", "Harbour"].includes(kind(properties));
 let placeSearch = 0;
 const searchPlaces = debounce(async (which) => {
-  const field = $(`${which}-label`), list = $(`${which}-list`), words = field.value.trim(), ticket = ++placeSearch;
+  const { field, list } = fields[which], words = field.value.trim(), ticket = ++placeSearch;
   if (words.length < 3 || document.activeElement !== field) return (list.hidden = true);
   // Places near what the map shows come first
   const { lat, lng } = map.getCenter();
@@ -340,19 +430,6 @@ const searchPlaces = debounce(async (which) => {
   }
   list.hidden = false;
 }, 300);
-// A click on what stands beside a pin searches for a place to put it; left
-// without choosing one, the pin and what stands beside it stay
-for (const which of ["start", "end"]) {
-  const field = $(`${which}-label`);
-  field.addEventListener("input", () => searchPlaces(which));
-  field.addEventListener("focus", () => field.select());
-  field.addEventListener("blur", () => {
-    $(`${which}-list`).hidden = true;
-    label(which);
-  });
-  field.addEventListener("keydown", (event) => event.key === "Escape" && field.blur());
-}
-
 // The map's controls sit just below the folded panel on a small screen; its
 // height changes with the messages shown, so it is followed
 new ResizeObserver(() => {
@@ -371,13 +448,6 @@ $("more").onclick = () => {
   const open = $("panel").classList.toggle("open");
   $("more").setAttribute("aria-expanded", open);
   $("more").textContent = open ? "Show less" : "Boat, departure and route";
-};
-
-$("swap").onclick = () => {
-  const [a, b] = [state.start, state.end], { start, end } = state.names;
-  place("start", L.latLng(b), end);
-  place("end", L.latLng(a), start);
-  plan();
 };
 
 function frame(bounds) {
@@ -917,36 +987,62 @@ async function plan() {
   state.framing = "";
   state.planFraming = framing;
   stop();
-  status("Planning…");
+  toPlan.clearLayers();
+  // Leg by leg from stop to stop, each setting out when the one before
+  // arrives: what is said of a leg is kept, and all of it shown at the end
+  const count = state.stops.length - 1, legs = [], said = [];
+  const naming = (k) => (count > 1 ? `${letter(k)} to ${letter(k + 1)}: ` : "");
+  let k = 0;
+  status(`${naming(0)}Planning…`);
   try {
-    for (const [attempt, [margin, maxCells]] of SEARCHES.entries()) {
-      try {
-        await planWithin(request, margin, maxCells, attempt === SEARCHES.length - 1);
-        break;
-      } catch (error) {
-        if (!(error instanceof NoRouteError) || attempt === SEARCHES.length - 1) throw error;
-        if (request !== state.request) return;
-        status("Searching a wider area…");
+    for (let depart = departTime(); k < count; k++) {
+      const leg = {
+        k, depart, legs,
+        // What the leg has to say: while it is at work, or at its end
+        say(text, isError = false) {
+          if (text.endsWith("…")) return status(naming(k) + text);
+          said[k] = text && { text: naming(k) + text, isError };
+        },
+      };
+      for (const [attempt, [margin, maxCells]] of SEARCHES.entries()) {
+        try {
+          await planWithin(request, margin, maxCells, attempt === SEARCHES.length - 1, leg);
+          break;
+        } catch (error) {
+          if (!(error instanceof NoRouteError) || attempt === SEARCHES.length - 1) throw error;
+          if (request !== state.request) return;
+          status(`${naming(k)}Searching a wider area…`);
+        }
       }
+      if (request !== state.request || !legs[k]) return;
+      depart = legs[k].summary.arrive;
     }
+    toPlan.clearLayers();
+    const all = said.filter(Boolean);
+    status(all.map(({ text }) => text).join(" "), all.some(({ isError }) => isError));
   } catch (error) {
     if (request !== state.request) return;
     clear();
+    toPlan.clearLayers();
     refreshWind();
     const known = [RouteError, WeatherError, LandError].some((kind) => error instanceof kind);
     if (!known) console.error(error);
     // A service that failed may answer next time; a route that cannot be found will not
     // (a message that already says when to try again needs no link to do it)
-    status(known ? error.message : "Something went wrong.", true,
+    status(known ? naming(k) + error.message : "Something went wrong.", true,
       !(error instanceof RouteError) && !/Try again/.test(error.message));
-  } finally {
   }
 }
 
-// Plans within one region and shows the route, or throws if there is none
-async function planWithin(request, margin, maxCells, lastTry) {
-  const pins = { start: state.start, end: state.end }; // as placed, before any is moved to water
-  const grid = makeGrid(state.start, state.end, { margin, maxCells, within: LIMITS });
+// Plans one leg of the route within one region and shows the route with it,
+// or throws if there is none. The `leg` is the `k`th, from stop `k` to the
+// next, setting out at `depart`; the `legs` before it are planned, and it
+// has its own `say` on the status.
+async function planWithin(request, margin, maxCells, lastTry, leg) {
+  const { k } = leg, status = leg.say;
+  // (as placed, before any is moved to water)
+  const pins = { start: state.stops[k].at, end: state.stops[k + 1].at };
+  const grid = makeGrid(pins.start, pins.end, { margin, maxCells, within: LIMITS });
   // A little more forecast than the region, so that nudging a pin reuses it,
   // and more forecast points over a large region
   const [west, south, east, north] = grid.bbox;
@@ -973,7 +1069,8 @@ async function planWithin(request, margin, maxCells, lastTry) {
     input: {
       start: pins.start,
       end: pins.end,
-      depart: departTime(),
+      depart: leg.depart,
+      late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
       grid,
       land,
       wind,
@@ -991,14 +1088,23 @@ async function planWithin(request, margin, maxCells, lastTry) {
   // Shows a better route in place of the one on show, keeping the place on
   // the timeline
   const replace = (better) => {
-    const moment = state.hours;
-    show(better);
-    seek(moment);
+    const first = k === 0 && !leg.legs[0], moment = state.hours; // a new route starts at its start
+    leg.legs[k] = better;
+    show(leg.legs.length > 1 ? join(leg.legs) : better);
+    if (first) refreshWind();
+    else seek(moment);
+    // The legs still to come, as dots from pin to pin
+    toPlan.clearLayers();
+    const rest = state.stops.slice(k + 1).map(({ at }) => at);
+    if (rest.length > 1) L.polyline(rest, { className: "to-plan", color: "#1b2733", weight: 3, interactive: false }).addTo(toPlan);
   };
   // The steps after a route is on show each make it a little better, and the
   // status says which is under way, after the notes on the route.
   let notes = "";
   const doing = (what) => request === state.request && status([notes, what].filter(Boolean).join(" "));
+  // Only the start of the whole route is moved to where a leg starts: a
+  // waypoint was put where the leg before it ends
+  const ends = [k === 0 ? 0 : null, k + 1];
   // Straightens the route on show and fine-tunes its tacks off the grid, and
   // shows that if it is quicker
   const polish = async (shown) => {
@@ -1042,10 +1148,9 @@ async function planWithin(request, margin, maxCells, lastTry) {
 
   let found = await route("on land");
   if (request !== state.request) return;
-  show(found);
-  refreshWind();
+  replace(found);
   if (!draft) {
-    notes = [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" ");
+    notes = [snapPins(found, grid, 0, ends), note(found)].filter(Boolean).join(" ");
     found = await polish(found);
     doing("Checking the coast up close…");
     await closeLook(found, null);
@@ -1073,7 +1178,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
   const describe = (shown, last = false) => {
     const inland = shown.points.lat.some((lat, i) =>
       lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
-    return [last && snapPins(shown, grid, draft), inland && "No depth data on lakes and rivers.", note(shown)].filter(Boolean).join(" ");
+    return [last && snapPins(shown, grid, draft, ends), inland && "No depth data on lakes and rivers.", note(shown)].filter(Boolean).join(" ");
   };
   // Without a route that keeps the depth: a wider region may hold a way round
   // the shallows; failing that, the route without depth stays on show, with
@@ -1352,7 +1457,7 @@ $("time").oninput = () => {
 
 (async function start() {
   fitDeparture();
-  frame(L.latLngBounds([state.start, state.end]));
+  frame(L.latLngBounds(state.stops.map(({ at }) => at)));
   try {
     state.boats = await Boats.load();
   } catch {
