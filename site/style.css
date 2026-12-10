@@ -199,15 +199,14 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #boat-list li small, .place-list li small { display: block; color: var(--muted); }
 #boat-list li.empty, .place-list li.empty { color: var(--muted); cursor: default; }
 
-details { margin-bottom: 12px; }
-summary {
+#polar-box { margin-bottom: 12px; }
+#polar-box h2 {
+  margin: 0 0 8px;
   padding: 4px 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
-  cursor: pointer;
 }
-details[open] > summary { margin-bottom: 8px; }
 
 
 
