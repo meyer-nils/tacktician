@@ -63,6 +63,13 @@ polar where it points. So a cross tide can make a beat impossible on one tack,
 and a current on the lee bow can lift the boat closer to the wind than it can
 point.
 
+The grid's headings only come close to the boat's best angle to the wind, so
+once the route is on show it is polished. Legs that run on in one direction are
+joined into straight stretches, and the tacks are moved, each a little at a
+time, while that brings the boat in sooner. Each stretch is timed in pieces of
+a cell, with the wind and current where and when each piece starts and ends.
+The polished route replaces the first if it is quicker.
+
 The limits are real: the grid is coarse on a long passage (the cell size grows
 with the distance) and narrow channels may close up on it. The depth grid has a
 point about every 115 m, so it shows shoals and shelving coasts but not single

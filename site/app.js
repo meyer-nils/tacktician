@@ -1,7 +1,7 @@
 import { COVERAGE, DepthError, shallowMask } from "./depth.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
-import { distance, makeGrid, NoRouteError, plan as planRoute, RouteError, waters } from "./router.js";
+import { distance, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
 import { fetchWind, forecastRange, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
@@ -754,8 +754,53 @@ function status(text, isError = false, retry = false) {
 const SEARCHES = [[0.5, 100_000], [1.5, 200_000], [4, 300_000]];
 const LIMITS = [COVERAGE[0], COVERAGE[1], COVERAGE[2], Math.min(COVERAGE[3], 85)];
 
+// The router works in a worker of its own, so that the map and its animation
+// carry on while it searches. A newer request stops a search under way, whose
+// answer would only be thrown away.
+let router = null, asked = 0;
+const waiting = new Map(); // what to do with each answer still to come, by question
+
+// Stopped: what a question gets when the search it waits on is stopped
+class Stopped extends Error {}
+
+function startRouter() {
+  router = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  router.onmessage = ({ data: { id, route, error } }) => {
+    const answer = waiting.get(id);
+    waiting.delete(id);
+    if (!answer) return;
+    if (!error) return answer.resolve(route);
+    const Kind = { NoRouteError, RouteError }[error.kind] ?? Error;
+    answer.reject(new Kind(error.message));
+  };
+  router.onerror = (event) => {
+    for (const { reject } of waiting.values()) reject(new Error(event.message));
+    waiting.clear();
+  };
+}
+startRouter();
+
+// Asks the router to `plan` a route or `polish` the last one
+function ask(question) {
+  return new Promise((resolve, reject) => {
+    const id = ++asked;
+    waiting.set(id, { resolve, reject });
+    router.postMessage({ id, ...question });
+  });
+}
+
+// Stops the search under way, if any, and has a fresh router ready
+function stopRouter() {
+  if (!waiting.size) return;
+  router.terminate();
+  for (const { reject } of waiting.values()) reject(new Stopped());
+  waiting.clear();
+  startRouter();
+}
+
 async function plan() {
   if (!state.boat) return;
+  stopRouter();
   const request = ++state.request;
   // A placed pin sets how the view follows this route; anything else, as needed
   const framing = state.framing;
@@ -810,17 +855,20 @@ async function planWithin(request, margin, maxCells, lastTry) {
   if (request !== state.request) return; // a newer request is on its way
   state.routeWind = wind;
   state.routeCurrent = current;
-  const route = (ashore) => planRoute({ // `ashore` says what a pin was in, for errors
-    start: state.start,
-    end: state.end,
-    depart: departTime(),
-    grid,
-    land,
-    wind,
-    current,
-    polar: state.boat.polar,
-    tackPenalty: Number($("penalty").value) || 0,
-    ashore,
+  const route = (ashore) => ask({ // `ashore` says what a pin was in, for errors
+    ask: "plan",
+    boat: state.boat.id,
+    input: {
+      start: state.start,
+      end: state.end,
+      depart: departTime(),
+      grid,
+      land,
+      wind,
+      current,
+      tackPenalty: Number($("penalty").value) || 0,
+      ashore,
+    },
   });
   // A passage longer than the forecast sails on in its last wind
   const note = (found) => [
@@ -828,11 +876,22 @@ async function planWithin(request, margin, maxCells, lastTry) {
     found.summary.arrive > forecastRange()[1] &&
       `Forecast ends ${clock.format(new Date(forecastRange()[1]))}; its last wind is used after that.`,
   ].filter(Boolean).join(" ");
-  let found = route("on land");
+  // Once a route is on show, straighten it and fine-tune its tacks off the
+  // grid, and show that if it is quicker, keeping the place on the timeline
+  const polish = async () => {
+    const better = await ask({ ask: "polish" });
+    if (!better || request !== state.request) return;
+    const moment = state.hours;
+    show(better);
+    seek(moment);
+  };
+
+  let found = await route("on land");
+  if (request !== state.request) return;
   show(found);
   refreshWind();
   status(draft ? "Checking depth…" : [snapPins(found, grid, 0), note(found)].filter(Boolean).join(" "));
-  if (!draft) return;
+  if (!draft) return polish();
 
   // Route again once the depth is known, keeping the place on the timeline
   const masks = await depth;
@@ -841,7 +900,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
   const lake = lakes(grid, land, masks.inland);
   masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
   try {
-    found = route(`on land or in under ${draft} m of water`);
+    found = await route(`on land or in under ${draft} m of water`);
   } catch (error) {
     // A wider region may hold a way round the shallows; failing that, keep
     // the route without depth on show, and say what the depth ruled out
@@ -849,6 +908,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
     if (!(error instanceof RouteError)) throw error;
     return status(`${error.message} Shown without the depth limit.`, true);
   }
+  if (request !== state.request) return;
   const moment = state.hours;
   show(found);
   seek(moment);
@@ -859,6 +919,7 @@ async function planWithin(request, margin, maxCells, lastTry) {
     lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((found.points.lon[i] - lons[0]) / dLon)]);
   status([snapPins(found, grid, draft), inland && "No depth data on lakes and rivers.", note(found)]
     .filter(Boolean).join(" "));
+  return polish();
 }
 
 
