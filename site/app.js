@@ -1,5 +1,5 @@
 import { chartTile, DepthError, shallowMask } from "./depth.js";
-import { aground, keepOffLand } from "./coast.js";
+import { keepOffLand } from "./coast.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
@@ -214,7 +214,7 @@ function snapPins(found, grid, deep) {
     const away = distance(state[which], to);
     // On a coarse grid, as for a long passage, the cell is too rough a place
     if (away <= Math.max(grid.cell, 0.05) || grid.cell > 0.25) continue;
-    place(which, L.latLng(to));
+    place(which, L.latLng(to), state.names[which]); // (still the place searched for)
     notes.push(`Moved ${name} ${away.toFixed(2)} nm to ${deep ? `${deep} m of water` : "open water"}.`);
   }
   return notes.join(" ");
@@ -945,6 +945,7 @@ async function plan() {
 
 // Plans within one region and shows the route, or throws if there is none
 async function planWithin(request, margin, maxCells, lastTry) {
+  const pins = { start: state.start, end: state.end }; // as placed, before any is moved to water
   const grid = makeGrid(state.start, state.end, { margin, maxCells, within: LIMITS });
   // A little more forecast than the region, so that nudging a pin reuses it,
   // and more forecast points over a large region
@@ -970,8 +971,8 @@ async function planWithin(request, margin, maxCells, lastTry) {
     ask: "plan",
     boat: state.boat.id,
     input: {
-      start: state.start,
-      end: state.end,
+      start: pins.start,
+      end: pins.end,
       depart: departTime(),
       grid,
       land,
@@ -1064,48 +1065,58 @@ async function planWithin(request, margin, maxCells, lastTry) {
   // connect the two points, only not water deep enough
   const tooShallow = (error) =>
     (error instanceof NoRouteError ? `No water at least ${draft} m deep connects A and B.` : error.message);
+  // Lakes and rivers have no depth data, so there the minimum depth is not kept
+  // (a pin in water too shallow is only moved at the end, to where the route
+  // with the best depths to be had starts or ends: the first depths are
+  // coarse, and may call a channel shallow that the finer ones show deep)
+  const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
+  const describe = (shown, last = false) => {
+    const inland = shown.points.lat.some((lat, i) =>
+      lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
+    return [last && snapPins(shown, grid, draft), inland && "No depth data on lakes and rivers.", note(shown)].filter(Boolean).join(" ");
+  };
+  // Without a route that keeps the depth: a wider region may hold a way round
+  // the shallows; failing that, the route without depth stays on show, with
+  // what the depth ruled out
+  const giveUp = (error) => {
+    if (error instanceof NoRouteError && !lastTry) throw error;
+    status(`${tooShallow(error)} Shown without the depth limit.`, true);
+  };
+  let refused = null; // what kept a route from being found with NOAA's depths
   try {
     found = await route(ashore);
   } catch (error) {
-    // A wider region may hold a way round the shallows; failing that, keep
-    // the route without depth on show, and say what the depth ruled out
-    if (error instanceof NoRouteError && !lastTry) throw error;
     if (!(error instanceof RouteError)) throw error;
-    return status(`${tooShallow(error)} Shown without the depth limit.`, true);
+    refused = error; // the finer depths may yet show a way
   }
   if (request !== state.request) return;
-  replace(found);
+  if (!refused) {
+    replace(found);
+    notes = describe(found);
+    found = await polish(found);
+    doing("Checking the coast up close…");
+    found = await closeLook(found, "noaa");
+  }
 
-  // Lakes and rivers have no depth data, so there the minimum depth is not kept
-  const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
-  const describe = (shown) => {
-    const inland = shown.points.lat.some((lat, i) =>
-      lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
-    return [snapPins(shown, grid, draft), inland && "No depth data on lakes and rivers.", note(shown)].filter(Boolean).join(" ");
-  };
-  notes = describe(found);
-  found = await polish(found);
-  doing("Checking the coast up close…");
-  found = await closeLook(found, "noaa");
-
-  // Last, where EMODnet has finer depths, the route is held against those:
-  // searched again if it crosses shallows they show on the grid, with their
-  // word taken over NOAA's wherever they have one, and its stretches near the
-  // coast looked at once more with them
-  doing("Refining depth…");
+  // Last, where EMODnet has finer depths, the route is searched again with
+  // those, their word taken over NOAA's wherever they have one: they may show
+  // shallows NOAA's missed, or deep water where NOAA's had none. Then its
+  // stretches near the coast are looked at once more with them.
+  doing(refused ? "Checking depth…" : "Refining depth…");
   let finer;
   try {
     finer = await shallowMask(grid.lons, grid.lats, draft, "emodnet");
   } catch (error) {
     if (!(error instanceof DepthError)) throw error;
     if (request !== state.request) return;
-    return status([notes, "Finer depth data unavailable: checked against the coarser."].filter(Boolean).join(" "));
+    if (refused) return giveUp(refused);
+    return status([describe(found, true), "Finer depth data unavailable: checked against the coarser."].filter(Boolean).join(" "));
   }
   if (request !== state.request) return;
-  if (!finer) return status(notes); // none here
-  const more = finer.shallow.map((marked, cell) => (marked && !land[cell] ? 1 : 0));
-  if (aground(found, 0, found.points.lat.length - 1, grid, more)) {
-    land.forEach((_, cell) => (land[cell] = dry[cell] || (finer.known[cell] ? finer.shallow[cell] : masks.shallow[cell])));
+  if (!finer) return refused ? giveUp(refused) : status(describe(found, true)); // none here
+  const best = land.map((_, cell) => dry[cell] || (finer.known[cell] ? finer.shallow[cell] : masks.shallow[cell]));
+  if (best.some((marked, cell) => marked !== land[cell])) {
+    land.set(best);
     try {
       found = await route(ashore);
       if (request !== state.request) return;
@@ -1114,14 +1125,17 @@ async function planWithin(request, margin, maxCells, lastTry) {
       found = await polish(found);
       doing("Refining depth…");
     } catch (error) {
-      // No way round those shallows here: the route stays as it was
       if (!(error instanceof RouteError)) throw error;
       if (request !== state.request) return;
-      return status([notes, `${tooShallow(error)} Shown with the coarser depth data.`].filter(Boolean).join(" "), true);
+      if (refused) return giveUp(error);
+      // No way round those shallows here: the route stays as it was
+      return status([describe(found, true), `${tooShallow(error)} Shown with the coarser depth data.`].filter(Boolean).join(" "), true);
     }
+  } else if (refused) {
+    return giveUp(refused);
   }
   await closeLook(found, "best");
-  status(notes);
+  status(describe(found, true));
 }
 
 function clear() {
