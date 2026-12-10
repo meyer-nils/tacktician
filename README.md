@@ -56,8 +56,10 @@ a leg that crosses land, or that points closer to the wind than the boat can
 sail, is not an edge of the graph. The time a leg takes comes from the polar,
 the wind and the current at the moment the boat sets out on it, so the route
 follows the weather and the tide as they develop. A current along the course
-adds to the boat's speed or takes from it; one across it makes the boat steer
-into it, which costs speed.
+adds to the boat's speed or takes from it; across it, the boat points up into
+the current to hold its course, and its speed comes from the polar where it
+points. So a cross tide can make a beat impossible on one tack, and a current
+on the lee bow can lift the boat closer to the wind than it can point.
 
 The limits are real: the grid is coarse on a long passage (the cell size grows
 with the distance) and narrow channels may close up on it. The depth grid has a

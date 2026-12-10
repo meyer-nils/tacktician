@@ -195,15 +195,140 @@ function chooseEnds(grid, land, start, end, ashore) {
   return best;
 }
 
-// Speed made good along a course, given the boat's speed through the water
-// and a current `u`, `v` in knots, the course being the unit vector `east`,
-// `north`. The boat steers into the part of the current across its course,
-// which costs it speed, and the part along it adds or takes away. Zero if it
-// cannot make way.
-export function overGround(speed, u, v, east, north) {
-  const along = u * east + v * north, across = u * north - v * east;
-  if (Math.abs(across) >= speed) return 0;
-  return Math.max(Math.sqrt(speed * speed - across * across) + along, 0);
+// Holding a course over the ground through a current.
+//
+// The boat points up into the part of the current that would set it off the
+// course, by as much as it takes to cancel it, and the part along the course
+// adds or takes away. How fast it sails depends on where it points, not on the
+// course over the ground: across a current, a course close to the wind may need
+// the boat to point inside the no-go zone and so cannot be held, while a
+// current on the lee bow lets the boat make good a course closer to the wind
+// than it can point.
+export class Helm {
+  // With a `motorSpeed` in knots the boat motors whenever that is quicker
+  constructor(polar, motorSpeed = 0) {
+    this.table = polar.table;
+    this.motorSpeed = motorSpeed;
+    // For each row of the polar, once needed: the fastest the boat goes, and
+    // the first whole degree off the wind it can sail
+    this.tops = new Float64Array(polar.rows).fill(-1);
+    this.edges = new Int16Array(polar.rows);
+    this.speed = 0; // through the water, in knots
+    this.sailing = 0; // the same under sail alone
+    this.heading = 0; // where the bow points, in degrees
+    this.relative = 0; // the heading clockwise of the wind, in degrees
+  }
+
+  // The fastest the boat goes in the polar row starting at `row`
+  fastest(row) {
+    return this.tops[this.learn(row)];
+  }
+
+  // The index of the polar row starting at `row` in `tops` and `edges`
+  learn(row) {
+    const at = row / 360;
+    if (this.tops[at] < 0) {
+      let top = this.motorSpeed, edge = 0;
+      for (let a = 0; a < 360; a++) top = Math.max(top, this.table[row + a]);
+      while (edge < 180 && this.wholeAt(row, edge) <= 0) edge++;
+      this.tops[at] = top;
+      this.edges[at] = edge;
+    }
+    return at;
+  }
+
+  // The speed under sail at `angle` degrees clockwise of the wind, from 0 to
+  // 360: linear between whole degrees of the polar row starting at `row`, so
+  // that within a degree of the no-go zone the boat slows to nothing
+  sailingAt(row, angle) {
+    const whole = Math.floor(angle) % 360, f = angle - Math.floor(angle);
+    return this.table[row + whole] * (1 - f) + this.table[row + (whole === 359 ? 0 : whole + 1)] * f;
+  }
+
+  // The speed through the water at a whole number of degrees off the wind
+  wholeAt(row, angle) {
+    return Math.max(this.table[row + (angle < 0 ? angle + 360 : angle >= 360 ? angle - 360 : angle)], this.motorSpeed);
+  }
+
+  // The boat points `off` degrees to starboard of `course`, or with `turn`
+  // -1 to port: sets what describes it, and returns its speed in the water
+  steer(row, course, from, turn, off) {
+    this.heading = (((course + turn * off) % 360) + 360) % 360;
+    this.relative = (((this.heading - from) % 360) + 360) % 360;
+    this.sailing = this.sailingAt(row, this.relative);
+    this.speed = Math.max(this.sailing, this.motorSpeed);
+    return this.speed;
+  }
+
+  // The speed made good along `course`, from 0 to 360 degrees, whose unit
+  // vector is `east`, `north`, with the wind from `from` degrees, from 0 to
+  // 360, and the boat's speeds in the polar row starting at `row`, through a
+  // current `u`, `v` in knots. Zero if the course cannot be held. Sets
+  // `speed`, `sailing`, `heading` and `relative` for the course held.
+  hold(row, from, course, east, north, u = 0, v = 0) {
+    const along = u * east + v * north, across = u * north - v * east;
+    const ahead = course < from ? course - from + 360 : course - from; // the course off the wind
+    if (across === 0) {
+      const sailing = this.sailingAt(row, ahead), speed = Math.max(sailing, this.motorSpeed);
+      if (speed <= 0) return 0;
+      this.sailing = sailing;
+      this.speed = speed;
+      this.heading = course;
+      this.relative = ahead;
+      return Math.max(speed + along, 0);
+    }
+    const at = this.learn(row), top = this.tops[at], edge = this.edges[at], set = Math.abs(across);
+    if (set >= top) return 0; // the current is too strong to cross
+
+    // The current sets the boat to starboard of the course when `across` is
+    // positive, so the boat points to port of it, and the other way round.
+    // Turning off the course into the current, the first angle at which the
+    // boat cancels it is the quickest: at every angle that just cancels it,
+    // the speed along the course falls as the angle grows. The speed is linear
+    // between whole degrees off the wind, so step from one to the next: the
+    // `k`th, `base + turn * k` off the wind, is `k - lag` off the course.
+    const turn = across > 0 ? -1 : 1, base = turn > 0 ? Math.floor(ahead) : Math.ceil(ahead);
+    const lag = turn * (ahead - base);
+    // Nearer the course than this, even the boat's top speed would not do
+    let k = Math.max(Math.ceil((Math.asin(set / top) * 180) / Math.PI + lag), 1);
+    let off = 0, speed = Math.max(this.sailingAt(row, ahead), this.motorSpeed);
+    if (k > 1) {
+      off = k - 1 - lag;
+      speed = this.wholeAt(row, base + turn * (k - 1));
+    }
+    let short = speed * Math.sin(radians(off)) - set; // how far the boat falls short of cancelling it
+    for (; k - lag <= 90; k++) {
+      let there = this.wholeAt(row, base + turn * k);
+      if (there <= 0) {
+        // Inside the no-go zone: carry on from its far side
+        const angle = (((base + turn * k) % 360) + 360) % 360;
+        k += turn > 0 ? (edge - angle + 360) % 360 : (angle - (360 - edge) + 360) % 360;
+        if (k - lag > 90) break;
+        there = this.wholeAt(row, base + turn * k);
+        off = k - 1 - lag;
+        speed = 0;
+        short = -set;
+      }
+      const next = k - lag, over = there * Math.sin(radians(next)) - set;
+      if (over >= 0) {
+        let angle = off + ((next - off) * -short) / (over - short);
+        if (speed <= 0) {
+          // Out of the no-go zone, the boat can point no higher than here, not
+          // pinching to just cancel the current. If it would cancel it within
+          // this degree at full speed, it makes up a little more than it needs
+          // to; if well short of it, the course cannot be held.
+          if ((Math.asin(set / there) * 180) / Math.PI <= off) return 0;
+          angle = next;
+        }
+        if (this.steer(row, course, from, turn, angle) <= 0) return 0;
+        return Math.max(this.speed * Math.cos(radians(angle)) + along, 0);
+      }
+      off = next;
+      speed = there;
+      short = over;
+    }
+    return 0;
+  }
 }
 
 // Plan the quickest passage from `start` to `end`, both `[lat, lon]`.
@@ -216,7 +341,8 @@ export function overGround(speed, u, v, east, north) {
 // `tackPenalty` seconds, which keeps the route from zigzagging for no gain.
 // `ashore` words what the cells marked in `land` are, for error messages.
 //
-// Per-point arrays in the result describe the leg leaving that point.
+// Per-point arrays in the result describe the leg leaving that point. Its
+// `heading` is where the bow points, which across a current is not the course.
 export function plan({ start, end, depart, grid, land, wind, current = null, polar, motorSpeed = 0, tackPenalty = 30, ashore = "on land" }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && hour0 <= wind.hours.at(-1))) {
@@ -230,7 +356,7 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
   // The length and compass course of every leg. The courses bend a little
   // with latitude, so they are worked out per row of the grid.
   const count = LEGS.length;
-  const length = new Float64Array(ny * count), course = new Int16Array(ny * count);
+  const length = new Float64Array(ny * count), course = new Float64Array(ny * count);
   const east = new Float64Array(ny * count), north = new Float64Array(ny * count); // unit vector of each course
   const step = LEGS.map(({ dx, dy }) => dy * nx + dx);
   for (let row = 0; row < ny; row++) {
@@ -238,7 +364,7 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
       const middle = radians(lats[row] + (dy * cell) / 120);
       const x = ((dx * cell) / shrink) * Math.cos(middle), y = dy * cell;
       length[row * count + k] = Math.hypot(x, y);
-      course[row * count + k] = (Math.round((Math.atan2(x, y) * 180) / Math.PI) + 360) % 360;
+      course[row * count + k] = ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
       east[row * count + k] = x / length[row * count + k];
       north[row * count + k] = y / length[row * count + k];
     });
@@ -256,6 +382,7 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
   // A* over (cell, tack). The time still needed at the boat's top speed never
   // overestimates, so the route found is the quickest one on this grid.
   const air = new GridWind(wind, lats, lons), sea = current && new GridWind(current, lats, lons);
+  const helm = new Helm(polar, motorSpeed);
   const top = Math.max(polar.maxSpeed(wind.strongest), motorSpeed, 0.1) + (current?.strongest ?? 0);
   const goalX = goal % nx, goalY = Math.floor(goal / nx);
   const narrow = (cell / shrink) * Math.cos(radians(Math.max(Math.abs(lats[0]), Math.abs(lats[ny - 1]))));
@@ -281,23 +408,26 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     }
     const ix = here % nx, iy = (here - ix) / nx;
     air.at(hour0 + now, here);
-    const from = Math.round(directionFrom(air.u, air.v));
+    const from = directionFrom(air.u, air.v);
     const speeds = polar.row(Math.hypot(air.u, air.v));
     if (sea) sea.at(hour0 + now, here);
+    const u = sea ? sea.u : 0, v = sea ? sea.v : 0;
+    // No leg from here is quicker than at top speed with all the current behind
+    const fastest = helm.fastest(speeds) + Math.hypot(u, v);
     for (let k = 0; k < count; k++) {
-      // The course relative to the wind; below 180 the wind is over the port side
-      const relative = (course[iy * count + k] - from + 360) % 360;
-      const speed = Math.max(polar.table[speeds + relative], motorSpeed);
-      if (speed <= 0) continue; // inside the no-go zone
-      const ground = sea ? overGround(speed, sea.u, sea.v, east[iy * count + k], north[iy * count + k]) : speed;
-      if (ground <= 0) continue; // the current is too strong to make way here
-      const onto = relative < 180 ? 1 : 0;
-      const arrival = now + length[iy * count + k] / ground + (onto === side ? 0 : penalty);
-      const target = onto * n + here + step[k];
+      const leg = iy * count + k, soonest = now + length[leg] / fastest, to = here + step[k];
+      if (!(soonest < best[to]) && !(soonest < best[n + to])) continue;
+      // Nothing made good: inside the no-go zone, or against too strong a current
+      const ground = helm.hold(speeds, from, course[leg], east[leg], north[leg], u, v);
+      if (ground <= 0) continue;
+      // Below 180 degrees off the wind, the wind is over the port side
+      const onto = helm.relative < 180 ? 1 : 0;
+      const arrival = now + length[leg] / ground + (onto === side ? 0 : penalty);
+      const target = onto * n + to;
       if (!(arrival < best[target]) || !clear(ix, iy, LEGS[k])) continue;
       best[target] = arrival;
       cameFrom[target] = state;
-      queue.push(arrival + remaining(here + step[k]), arrival, target);
+      queue.push(arrival + remaining(to), arrival, target);
     }
   }
   if (found < 0) {
@@ -317,23 +447,25 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
     points.hours.push(best[states[i]]);
     if (i === cells.length - 1) return;
     const row = Math.floor(at / nx), k = step.indexOf(cells[i + 1] - at);
-    air.at(hour0 + best[states[i]], at);
+    const leg = row * count + k, now = hour0 + best[states[i]];
+    air.at(now, at);
+    if (sea) sea.at(now, at);
     const tws = Math.hypot(air.u, air.v), twd = directionFrom(air.u, air.v);
-    const heading = course[row * count + k];
-    const sailing = polar.table[polar.row(tws) + ((heading - Math.round(twd) + 360) % 360)];
-    points.heading.push(heading);
+    helm.hold(polar.row(tws), twd, course[leg], east[leg], north[leg], sea ? sea.u : 0, sea ? sea.v : 0);
+    const motoring = motorSpeed > helm.sailing;
+    // Where the bow points, which across a current is not the course
+    points.heading.push(Math.round(helm.heading) % 360);
     points.tws.push(tws);
     points.twd.push(twd);
     // Signed: positive with the wind over the port side
-    points.twa.push(((heading - twd + 540) % 360) - 180);
-    points.motoring.push(motorSpeed > sailing);
-    points.speed.push(Math.max(sailing, motorSpeed));
-    points.sog.push(length[row * count + k] / (best[states[i + 1]] - best[states[i]] || Infinity));
+    points.twa.push(((helm.heading - twd + 540) % 360) - 180);
+    points.motoring.push(motoring);
+    points.speed.push(helm.speed);
+    points.sog.push(length[leg] / (best[states[i + 1]] - best[states[i]] || Infinity));
     // The current along the course: positive when it helps, negative against
-    if (sea) sea.at(hour0 + best[states[i]], at);
-    points.along.push(sea ? sea.u * east[row * count + k] + sea.v * north[row * count + k] : 0);
-    sailed += length[row * count + k];
-    if (motorSpeed > sailing) motorHours += best[states[i + 1]] - best[states[i]];
+    points.along.push(sea ? sea.u * east[leg] + sea.v * north[leg] : 0);
+    sailed += length[leg];
+    if (motoring) motorHours += best[states[i + 1]] - best[states[i]];
   });
   for (const key of ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"]) points[key].push(points[key].at(-1));
 

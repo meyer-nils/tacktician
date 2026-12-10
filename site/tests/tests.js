@@ -3,7 +3,7 @@
 
 import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
-import { distance, makeGrid, overGround, plan, RouteError } from "../router.js";
+import { distance, Helm, makeGrid, plan, RouteError } from "../router.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -81,11 +81,46 @@ const tests = {
   },
 
   "a current along the course speeds the boat up, one across slows it"() {
-    // 6 knots through the water on a course due east
-    near(overGround(6, 2, 0, 1, 0), 8, 1e-9, "fair current");
-    near(overGround(6, -2, 0, 1, 0), 4, 1e-9, "foul current");
-    near(overGround(6, 0, 2, 1, 0), Math.sqrt(32), 1e-9, "cross current");
-    check(overGround(1, 0, 2, 1, 0) === 0, "made way across a current stronger than the boat");
+    // 6 knots through the water on a course due east, the wind from the north
+    const helm = new Helm(polar), row = polar.row(12);
+    const east = (u, v) => helm.hold(row, 0, 90, 1, 0, u, v);
+    near(east(2, 0), 8, 1e-9, "fair current");
+    near(east(-2, 0), 4, 1e-9, "foul current");
+    near(east(0, 2), Math.sqrt(32), 1e-5, "cross current");
+    // Pointing south of east into a current that sets north
+    near(helm.heading, 90 + (Math.asin(2 / 6) * 180) / Math.PI, 1e-5, "heading");
+    check(east(0, 7) === 0, "made way across a current stronger than the boat");
+  },
+
+  "the boat's speed comes from where it points, not from its course"() {
+    // Close-hauled at 45 degrees with the wind from the north
+    const helm = new Helm(polar), row = polar.row(12), rad = Math.PI / 180;
+    const [e, n] = [Math.sin(45 * rad), Math.cos(45 * rad)];
+    // A current setting east would need the boat to point inside the no-go zone
+    check(helm.hold(row, 0, 45, e, n, 1, 0) === 0, "held a course that needs pointing too high");
+    // One setting west lifts the boat: it makes good 40 degrees off the wind
+    const [e40, n40] = [Math.sin(40 * rad), Math.cos(40 * rad)];
+    const made = helm.hold(row, 0, 40, e40, n40, -1, 0);
+    check(made > 0 && helm.heading >= 45, `made ${made} knots pointing ${helm.heading} degrees`);
+    // The boat's own velocity plus the current lies along the course
+    const x = 6 * Math.sin(helm.heading * rad) - 1, y = 6 * Math.cos(helm.heading * rad);
+    near(Math.atan2(x, y) / rad, 40, 1e-4, "course made good");
+    near(Math.hypot(x, y), made, 1e-4, "speed made good");
+  },
+
+  "a beat into a foul current is no quicker than it can be"() {
+    // Tacking at 45 degrees makes good 6 cos 45 knots to windward, less the current
+    const end = [0.5, 0], { summary } = route(end, steady(0), { current: steady(0, 1.5) });
+    const least = distance(START, end) / (6 * Math.SQRT1_2 - 1.5);
+    check(summary.hours >= least * 0.999, `${summary.hours} hours, quicker than ${least}`);
+    // The 32 headings of the grid miss the best course made good, 57 degrees,
+    // by up to 6 degrees here, which costs much more than in still water
+    near(summary.hours, least, 0.2, "duration");
+  },
+
+  "a beat across a current points no closer than the boat can"() {
+    const { points } = route([0.5, 0], steady(0), { current: steady(270, 1.5) });
+    check(points.twa.every((twa) => Math.abs(twa) >= 44.5), "pointed inside the no-go zone");
   },
 
   "a reach is quicker with a fair current"() {

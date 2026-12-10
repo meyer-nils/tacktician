@@ -1013,7 +1013,7 @@ function seek(hours) {
     `${p.speed[i].toFixed(1)} kn` +
     // Over the ground, when a current makes a difference worth showing
     (Math.abs(p.sog[i] - p.speed[i]) >= 0.1 ? ` (${p.sog[i].toFixed(1)} over ground)` : "") +
-    ` · course ${String(p.heading[i]).padStart(3, "0")}° · ` +
+    ` · heading ${String(p.heading[i]).padStart(3, "0")}° · ` +
     `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}` +
     (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
 
