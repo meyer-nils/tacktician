@@ -232,6 +232,10 @@ function pin(kind, letter) {
 // waypoints between by their number
 const letter = (i) => (i === 0 ? "A" : i === state.stops.length - 1 ? "B" : String(i));
 const role = (i) => (i === 0 ? "start" : i === state.stops.length - 1 ? "end" : "via");
+// What the status says a leg is, before what it says of it: only with waypoints
+const naming = (k) => (state.stops.length > 2 ? `${letter(k)} to ${letter(k + 1)}: ` : "");
+// The legs of a route as the one route they make
+const whole = (legs) => (legs.length > 1 ? join(legs) : legs[0]);
 let markers = [], fields = []; // the pin on the map and the search field of each stop
 const toPlan = L.layerGroup().addTo(map); // legs still to be planned
 
@@ -1179,7 +1183,6 @@ async function plan() {
   // Leg by leg from stop to stop, each setting out when the one before
   // arrives: what is said of a leg is kept, and all of it shown at the end
   const count = state.stops.length - 1, legs = [], said = [], contexts = [];
-  const naming = (k) => (count > 1 ? `${letter(k)} to ${letter(k + 1)}: ` : "");
   let k = 0;
   status(`${naming(0)}Planning…`);
   try {
@@ -1293,7 +1296,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   const replace = (better) => {
     const first = k === 0 && !leg.legs[0], moment = state.hours; // a new route starts at its start
     leg.legs[k] = better;
-    show(leg.legs.length > 1 ? join(leg.legs) : better);
+    show(whole(leg.legs));
     if (first) refreshWind();
     else seek(moment);
     // The legs still to come, as dots from pin to pin
@@ -1734,7 +1737,7 @@ async function runOptimize() {
       if (!live()) return;
       run.done++;
       if (legs) {
-        const route = legs.length > 1 ? join(legs) : legs[0];
+        const route = whole(legs);
         if (value === chosen) run.chosen = route;
         else run.options.push(drawDeparture(route, legs, value));
         markQuickest(run);
@@ -1783,13 +1786,10 @@ addEventListener("pointerdown", (event) => (pointer = event.pointerType), true);
 // does, and a second on the same route what a click does.
 function drawDeparture(route, legs, value) {
   const run = state.departures, s = route.summary;
-  const [line, track] = thinLine(route, departLayer);
+  const [line, reach] = thinLine(route, departLayer);
   const option = { route, legs, value, line };
   const style = () => (run.quickest === option ? QUICKEST : FAN_QUIET);
   option.quieten = () => line.setStyle(style());
-  // Pointed at or tapped through a wide line that does not show, as an
-  // ensemble's
-  const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(departLayer);
   reach.bindTooltip(() =>
     `Leaves ${shortClock.format(new Date(s.depart))} · arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)}` +
     (s.motorHours > 0 ? ` · ${span(s.motorHours)} under motor` : "") +
@@ -1852,8 +1852,9 @@ function showFan() {
 }
 
 // A thin line along a route, in `layer`, that darkens where several run
-// together and is dashed where the boat motors. Gives the line, and its
-// points.
+// together and is dashed where the boat motors. Gives the line, and a wide
+// one over it that does not show, to be pointed at or tapped through, since
+// the thin one is hard to hit; a click on it is not a click on the map.
 const FAN_QUIET = { color: "#1b2733", weight: 2, opacity: 0.3 };
 function thinLine(route, layer) {
   const p = route.points;
@@ -1868,17 +1869,15 @@ function thinLine(route, layer) {
       ...(motoring ? { dashArray: "5 5", lineCap: "butt" } : {}),
     }).addTo(line);
   }
-  return [line, track];
+  const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(layer);
+  return [line, reach];
 }
 
 // A route of the ensemble on the map: a thin line, and a small boat that sails
 // it with the timeline
 function drawMember(member) {
   const p = member.points, s = member.summary;
-  const [line, track] = thinLine(member, fanLayer);
-  // Pointed at or tapped through a wide line that does not show, since the
-  // thin one is hard to hit; a click on it is not a click on the map
-  const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(fanLayer);
+  const [line, reach] = thinLine(member, fanLayer);
   reach.bindTooltip(`Arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)} · ${s.distance.toFixed(1)} nm`, { sticky: true });
   member.quieten = () => line.setStyle(FAN_QUIET);
   reach.on("mouseover click", () => {
@@ -1902,19 +1901,23 @@ function drawMember(member) {
   member.boatShape = member.boat.getElement().querySelector("g");
 }
 
+// The route the router plans for `input`, polished if that makes it quicker
+async function planPolished(input) {
+  const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
+  return (await ask({ ask: "polish" })) ?? found;
+}
+
 // A leg of a finished plan routed again, from its `context`: between the same
 // points and through the same water, setting out at `depart` after the leg
 // `before`, if any, under engine if that ended so, in `wind`
 async function routeLeg(context, depart, before, wind) {
   const { route, grid, land, current, tackPenalty, motorSpeed, motorWind } = context;
   const p = route.points, end = p.lat.length - 1;
-  const input = {
+  return planPolished({
     start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
     depart, grid, land, wind, current, tackPenalty, motorSpeed, motorWind, late: true,
     motoring: Boolean(before?.points.motoring.at(-1)),
-  };
-  const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
-  return (await ask({ ask: "polish" })) ?? found;
+  });
 }
 
 // The legs of a finished plan routed again, setting out at `depart`: each in
@@ -1945,14 +1948,12 @@ async function lookClose(route, { grid, land, wind, current, tackPenalty, motorS
     return fine;
   };
   // Planned by the router, which keeps the last route it planned to polish
-  // it: so nothing is asked for a request that has been overtaken
-  const replan = async (start, end, depart, fineGrid, fineLand, motoring) => {
+  // it: so nothing is asked for a request that has been overtaken while the
+  // masks were on their way (one overtaken while asking is stopped)
+  const replan = (start, end, depart, fineGrid, fineLand, motoring) => {
     stillWanted();
     // (a stretch past the end of the forecast has its last wind, as the route did)
-    const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty, motorSpeed, motorWind, motoring, late: true };
-    const piece = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
-    stillWanted();
-    return (await ask({ ask: "polish" })) ?? piece;
+    return planPolished({ start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty, motorSpeed, motorWind, motoring, late: true });
   };
   const clear = await keepOffLand(route, { grid, land, masks, replan });
   stillWanted();
@@ -1977,12 +1978,11 @@ async function takeDeparture({ value, legs: found }) {
   $("depart").value = value;
   showDeparture();
   state.planFraming = ""; // (the view moves only if the route would not fit)
-  const legs = found.slice(), count = legs.length;
-  const naming = (k) => (count > 1 ? `${letter(k)} to ${letter(k + 1)}: ` : "");
-  show(count > 1 ? join(legs) : legs[0]);
+  const legs = found.slice();
+  show(whole(legs));
   refreshWind();
   try {
-    for (let k = 0; k < count; k++) {
+    for (let k = 0; k < legs.length; k++) {
       const context = planned.legs[k], before = legs[k - 1], was = legs[k];
       if (before && was.summary.depart !== before.summary.arrive) {
         status(`${naming(k)}Planning…`);
@@ -1996,7 +1996,7 @@ async function takeDeparture({ value, legs: found }) {
       }
       if (legs[k] !== was) {
         const moment = state.hours;
-        show(count > 1 ? join(legs) : legs[0]);
+        show(whole(legs));
         seek(moment);
       }
     }
@@ -2050,7 +2050,7 @@ async function runEnsemble() {
       }
       if (!live()) return;
       if (legs) {
-        const member = legs.length > 1 ? join(legs) : legs[0];
+        const member = whole(legs);
         fan.routes.push(member);
         drawMember(member);
         seek(state.hours);
