@@ -595,6 +595,8 @@ const departTime = () => firstDeparture + Number($("depart").value) * HOUR;
 
 function showDeparture() {
   $("depart-label").textContent = clock.format(new Date(departTime()));
+  // (the handle's centre stops half its width short of either end of the bar)
+  $("depart").style.setProperty("--played", `calc(8px + (100% - 16px) * ${Number($("depart").value) / (Number($("depart").max) || 1)})`);
   $("earlier").disabled = $("soonest").disabled = $("depart").value === $("depart").min;
   $("later").disabled = $("depart").value === $("depart").max;
 }

@@ -141,7 +141,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   background: none;
   border: 0;
 }
-#soonest:disabled { color: var(--muted); cursor: default; opacity: 0.6; }
+#soonest:disabled { cursor: default; opacity: 0.4; }
 .when { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
 .when strong { flex: 1; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; text-align: center; }
 .when button {
@@ -162,7 +162,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    with the passage, across the room kept for the swap button, so that a
    small screen shows them with the panel folded. */
 #model { width: calc(100% + 44px); margin: 10px 0 0; }
-.chips { display: flex; flex-wrap: wrap; gap: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chips button {
   padding: 4px 9px;
   font: inherit;
@@ -170,12 +170,13 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   color: inherit;
   white-space: nowrap;
   cursor: pointer;
-  background: none;
+  background: var(--wash);
   border: 0;
   border-radius: 999px;
 }
 .chips button:hover:enabled:not([aria-checked="true"]) { background: var(--line); }
-.chips button:disabled { color: var(--muted); cursor: default; opacity: 0.45; }
+/* (one that cannot be chosen is no button: plain and faint) */
+.chips button:disabled { color: var(--muted); cursor: default; background: none; opacity: 0.45; }
 .chips button[aria-checked="true"] { font-weight: 600; color: #fff; background: var(--accent); }
 #days span { position: absolute; padding-left: 3px; border-left: 1px solid var(--line); }
 
@@ -280,7 +281,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border: 0;
 }
 #ensemble:hover:enabled { text-decoration: underline; }
-#ensemble:disabled { color: var(--muted); cursor: default; opacity: 0.6; }
+#ensemble:disabled { cursor: default; opacity: 0.4; }
 #ensemble svg path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 #ensemble svg circle { fill: currentColor; }
 #ensemble-note { font-size: 12px; color: var(--muted); }
@@ -339,7 +340,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   font-size: 14px;
   color: #fff;
   cursor: pointer;
-  background: var(--ink);
+  background: var(--accent);
   border: 0;
   border-radius: 50%;
 }
@@ -401,9 +402,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #time, #depart { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
 #time:focus, #depart:focus { box-shadow: none; }
 
-/* The timeline draws its own bar: played, still to come, and in stripes the
-   part of the passage beyond the forecast */
-#time {
+/* Both sliders draw their own bar, thin under a small handle: the part
+   before the handle in the accent colour, and on the timeline, in stripes,
+   the part of the passage beyond the forecast */
+#time, #depart {
   --played: 8px;
   --known: 100%;
   --bar:
@@ -412,9 +414,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   appearance: none;
   background: transparent;
 }
-#time::-webkit-slider-runnable-track { height: 6px; background: var(--bar); border-radius: 3px; }
-#time::-moz-range-track { height: 6px; background: var(--bar); border-radius: 3px; }
-#time::-webkit-slider-thumb {
+#time::-webkit-slider-runnable-track, #depart::-webkit-slider-runnable-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-moz-range-track, #depart::-moz-range-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-webkit-slider-thumb, #depart::-webkit-slider-thumb {
   width: 16px;
   height: 16px;
   margin-top: -5px;
@@ -424,7 +426,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-radius: 50%;
   box-shadow: 0 1px 3px rgba(22, 32, 43, 0.4);
 }
-#time::-moz-range-thumb {
+#time::-moz-range-thumb, #depart::-moz-range-thumb {
   width: 12px;
   height: 12px;
   background: var(--accent);
@@ -448,6 +450,12 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 /* Muted on each tile, not on the layer as a whole: a filter on the layer
    leaves thin gaps between the tiles when the screen is scaled by a fraction */
 .basemap img { filter: saturate(0.55) brightness(1.04); }
+/* The zoom buttons, in the look of the panels */
+.leaflet-bar, .leaflet-touch .leaflet-bar { overflow: hidden; border: 0; border-radius: 10px; box-shadow: var(--shadow); }
+.leaflet-bar a, .leaflet-touch .leaflet-bar a { color: var(--ink); background: var(--surface); border-bottom-color: var(--line); }
+.leaflet-bar a:hover { color: var(--accent); background: var(--surface); }
+.leaflet-bar a.leaflet-disabled { color: var(--muted); background: var(--surface); opacity: 0.5; }
+
 .map-legend {
   padding: 8px 10px;
   font-size: 11px;
