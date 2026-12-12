@@ -97,6 +97,17 @@ const shortClock = new Intl.DateTimeFormat(undefined, {
   weekday: "short", hour: "2-digit", minute: "2-digit",
 });
 
+// The small pictures on the buttons, drawn as lines of one weight
+const icon = (path, solid = false) =>
+  `<svg class="icon${solid ? " solid" : ""}" width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="${path}"/></svg>`;
+const ICONS = {
+  swap: icon("M4 10.5v-9M1.5 4 4 1.5 6.5 4M8 1.5v9M5.5 8 8 10.5 10.5 8"),
+  add: icon("M6 2v8M2 6h8"),
+  remove: icon("M2.5 2.5l7 7M9.5 2.5l-7 7"),
+  play: icon("M3.8 2v8L10.2 6z", true),
+  pause: icon("M3.5 2.2v7.6M8.5 2.2v7.6", true),
+};
+
 function debounce(fn, wait) {
   let timer;
   return (...args) => {
@@ -270,7 +281,7 @@ function listStops() {
   markers.forEach((marker) => marker.remove());
   const side = (text, title, onclick) => {
     const button = document.createElement("button");
-    Object.assign(button, { type: "button", className: "side", textContent: text, title, onclick });
+    Object.assign(button, { type: "button", className: "side", innerHTML: text, title, onclick });
     button.setAttribute("aria-label", title);
     return button;
   };
@@ -300,17 +311,17 @@ function listStops() {
     // Beside the rows: the swap at the start, the way to take a waypoint
     // away, and at the end the way to add one
     if (which === 0) {
-      row.append(side("⇅", "Swap start and end", () => {
+      row.append(side(ICONS.swap, "Swap start and end", () => {
         state.stops.reverse();
         changeStops();
       }));
     } else if (which < last) {
-      row.append(side("×", "Remove this waypoint", () => {
+      row.append(side(ICONS.remove, "Remove this waypoint", () => {
         state.stops.splice(which, 1);
         changeStops();
       }));
     } else if (state.stops.length < MAX_VIAS + 2) {
-      row.append(side("+", "Add a waypoint", () => addVia()));
+      row.append(side(ICONS.add, "Add a waypoint", () => addVia()));
     }
     fields.push({ field, list });
 
@@ -1579,10 +1590,11 @@ function whereAt(route, hours) {
 
 // The button is there for a finished plan with a model that has an ensemble
 function fitEnsemble() {
-  const button = $("ensemble"), model = useModel(), busy = Boolean(state.fan?.busy);
+  const button = $("ensemble"), model = useModel(), fan = state.fan, busy = Boolean(fan?.busy);
   button.disabled = !state.planned || !model.ensemble;
   button.classList.toggle("busy", busy);
-  button.lastChild.textContent = busy ? "Stop" : "Ensemble";
+  // Under way it counts its routes, and stops at a click
+  button.querySelector("span").textContent = busy ? `${fan.routes.length + fan.failed} of ${fan.total} · Stop` : "Ensemble";
   button.title = !model.ensemble
     ? `${model.name} has no ensemble. Auto, ECMWF, GFS and ICON have one.`
     : `Route ${ENSEMBLE_SIZE} forecasts of the ensemble, to see how sure this route is`;
@@ -1617,9 +1629,8 @@ function showFan() {
 
   const model = MODELS.find(({ id }) => id === useModel().ensemble)?.name ?? "";
   const lost = fan.failed ? `; ${fan.failed} found no way` : "";
-  $("ensemble-note").textContent = fan.error ?? (fan.busy
-    ? `${fan.routes.length + fan.failed} of ${fan.total}…`
-    : `${fan.routes.length} routes of the ${model} ensemble${lost}`);
+  $("ensemble-note").textContent = fan.error ?? (fan.busy ? "" : `${fan.routes.length} routes of the ${model} ensemble${lost}`);
+  fitEnsemble();
   $("ensemble-note").classList.toggle("error", Boolean(fan.error));
   drawTrace();
 }
@@ -1772,7 +1783,7 @@ function seek(hours) {
 
 function stop() {
   state.playing = false;
-  $("play").textContent = "▶";
+  $("play").innerHTML = ICONS.play;
   $("play").setAttribute("aria-label", "Play");
 }
 
@@ -1781,7 +1792,7 @@ $("play").onclick = () => {
   const total = state.route.summary.hours;
   if (state.hours >= total) seek(0);
   state.playing = true;
-  $("play").textContent = "❚❚";
+  $("play").innerHTML = ICONS.pause;
   $("play").setAttribute("aria-label", "Pause");
   let last = performance.now();
   const tick = (now) => {

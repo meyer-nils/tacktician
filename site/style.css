@@ -76,6 +76,11 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
 .waypoint input, #boat { padding-right: 28px; background: var(--surface) var(--magnifier) no-repeat right 9px center / 12px; }
 .waypoint input:hover, .waypoint input:focus, #boat:hover, #boat:focus { background-image: var(--magnifier-clear); }
 
+/* The small pictures on the buttons: lines of one weight, in the button's colour */
+.icon { display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.icon.solid { fill: currentColor; stroke-width: 2; }
+.waypoint .side, .when button, #play { display: grid; place-items: center; padding: 0; }
+
 .pin {
   display: grid;
   flex: none;
@@ -261,32 +266,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #stats dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
 #stats dd { margin: 0; font-size: 15px; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 #stats dd small { font-size: 12px; font-weight: 400; color: var(--muted); }
-/* The ensemble is asked for by a quiet link under the figures, like the
-   other small actions, with what it found beside it */
-#ensemble-row { display: flex; gap: 10px; align-items: baseline; margin: 0 0 12px; }
-#ensemble {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  align-items: center;
-  padding: 0;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent);
-  cursor: pointer;
-  background: none;
-  border: 0;
-}
-#ensemble:hover:enabled { text-decoration: underline; }
-#ensemble:disabled { cursor: default; opacity: 0.4; }
-#ensemble svg path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-#ensemble svg circle { fill: currentColor; }
-#ensemble-note { font-size: 12px; color: var(--muted); }
-#ensemble-note.error { color: var(--danger); }
-/* When the ensemble's routes arrive: a key, a dot for each along a line from
-   the first arrival to the last, and those two times at its ends */
-#arrivals { margin: 0 0 14px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #arrivals i { display: inline-block; width: 7px; height: 7px; background: #1b2733; border-radius: 50%; opacity: 0.4; }
 #arrivals i.own { background: var(--accent); opacity: 1; }
 #arrivals small { font-size: inherit; }
@@ -305,6 +284,13 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 }
 .legend i { height: 6px; border-radius: 3px; }
 .legend small { grid-column: 1 / -1; color: var(--muted); text-align: center; }
+/* What the ensemble found, or what kept it from it, and when its routes
+   arrive: a key, a dot for each along a line from the first arrival to the
+   last, and those two times at its ends */
+#ensemble-note { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+#ensemble-note:empty { display: none; }
+#ensemble-note.error { color: var(--danger); }
+#arrivals { margin: 6px 0 2px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 #polar { display: block; width: 100%; }
 .credit { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
@@ -367,10 +353,12 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #trace.depth .zero { visibility: visible; stroke: var(--danger); stroke-dasharray: 4 3; }
 /* Over the chart: the switch for what it and the map show, then the range
    of that over the passage */
-#trace-head { position: absolute; top: -7px; right: 52px; left: -6px; display: flex; gap: 8px; align-items: center; }
+#trace-head { position: absolute; top: -7px; right: 0; left: -6px; display: flex; gap: 8px; align-items: center; }
 #show { flex: none; flex-wrap: nowrap; }
 #show button { padding: 2px 7px; font-size: 11px; }
 #trace-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -378,12 +366,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The route as a file, opposite the label */
-#gpx {
-  position: absolute;
-  top: -4px;
-  right: 0;
+/* The actions on the route, at the far end from the switch: its ensemble,
+   and the route as a file */
+#gpx, #ensemble {
   display: flex;
+  flex: none;
   gap: 3px;
   align-items: center;
   padding: 0;
@@ -391,12 +378,16 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   font-size: 11px;
   font-weight: 600;
   color: var(--accent);
+  white-space: nowrap;
   cursor: pointer;
   background: none;
   border: 0;
 }
 #gpx svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-#gpx:hover { text-decoration: underline; }
+#ensemble svg path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+#ensemble svg circle { fill: currentColor; }
+#gpx:hover, #ensemble:hover:enabled { text-decoration: underline; }
+#ensemble:disabled { cursor: default; opacity: 0.4; }
 #time, #depart { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
 #time:focus, #depart:focus { box-shadow: none; }
 
@@ -529,8 +520,19 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
     border: 0;
     border-top: 1px solid var(--line);
   }
-  #more::after { margin-left: 6px; content: "▾"; }
-  #panel.open #more::after { content: "▴"; }
+  /* (an arrowhead of the same lines as the icons, down to open and up to fold) */
+  #more::after {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-left: 8px;
+    vertical-align: 3px;
+    content: "";
+    border: solid currentColor;
+    border-width: 0 1.6px 1.6px 0;
+    transform: rotate(45deg);
+  }
+  #panel.open #more::after { vertical-align: 0; transform: rotate(-135deg); }
   /* The map's buttons and switches stay top right, just below the folded
      panel, so that what opens under them (the depth legend) leaves them in
      place; the open panel covers them */
@@ -541,6 +543,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   header h1 { margin-bottom: 10px; }
   #timeline { right: 8px; left: 8px; }
   #now { display: none; }
+  /* Over the chart there is room for the switch and the two actions as
+     pictures alone; the ensemble under way still counts its routes */
+  #trace-label, #gpx span, #ensemble:not(.busy) span { display: none; }
+  #gpx, #ensemble { padding: 6px 4px; margin: -6px -2px; }
 }
 
 .place-list { top: 34px; right: -44px; }
