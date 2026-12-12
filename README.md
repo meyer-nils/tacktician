@@ -16,7 +16,8 @@ hard limits, so the route can actually be sailed, tacks and all.
 - **Set the passage** by clicking the map, dragging the pins, or searching for a
   marina, bay or island beside A or B. The + adds up to five waypoints.
 - **Pick a boat** from about 7,400 ORC certificates, and a departure within the
-  next seven days.
+  next seven days. **Best departure** tries leaving every three hours, up to twelve
+  earlier or later, and takes the quickest passage.
 - **Choose the wind model:** Open-Meteo's own choice, ECMWF, GFS, ICON or UKMO
   anywhere, and AROME, HARMONIE or MET Nordic where they reach the whole
   passage, for the two days they run.

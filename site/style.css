@@ -352,9 +352,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The actions on the route, at the far end from the switch: its ensemble,
+/* The actions on the route, at the far end from the switch: its best
+   departure, its ensemble,
    and the route as a file */
-#gpx, #ensemble {
+#gpx, #ensemble, #optimize {
   display: flex;
   flex: none;
   gap: 3px;
@@ -370,9 +371,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border: 0;
 }
 #gpx svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-#ensemble svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-#gpx:hover, #ensemble:hover:enabled { text-decoration: underline; }
-#ensemble:disabled { cursor: default; opacity: 0.4; }
+#ensemble svg, #optimize svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#gpx:hover, #ensemble:hover:enabled, #optimize:hover:enabled { text-decoration: underline; }
+#ensemble:disabled, #optimize:disabled { cursor: default; opacity: 0.4; }
 #time, #depart, #pace { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
 #time:focus, #depart:focus, #pace:focus { box-shadow: none; }
 
@@ -546,15 +547,15 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   #now { display: none; }
   /* Over the chart there is room for the switch and the two actions as
      pictures alone; the ensemble under way still counts its routes */
-  #trace-label, #gpx span, #ensemble:not(.busy) span { display: none; }
+  #trace-label, #gpx span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
   /* The two pictures are large enough for a finger, which may land a little
      above or beside them; the switch slides sideways where the screen is
      too narrow for all of it */
   #show { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   #show::-webkit-scrollbar { display: none; }
-  #gpx, #ensemble { padding: 11px 7px 7px; margin: -11px 0 -7px; }
-  #ensemble { margin-left: auto; }
-  #gpx svg, #ensemble svg { width: 20px; height: 20px; }
+  #gpx, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
+  #optimize { margin-left: auto; }
+  #gpx svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }
 }
 
 .place-list { top: 34px; right: -44px; }

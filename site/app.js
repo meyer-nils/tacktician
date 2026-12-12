@@ -58,6 +58,8 @@ const state = {
   windRequests: { wind: 0, current: 0 },
   planned: null, // the finished plan, leg by leg, for the ensemble to route again
   fan: null, // the ensemble's routes of the route on show
+  optimizing: null, // the search for the best departure under way: how many tried, of how many
+  said: ["", false], // what the finished plan had to say, and whether it is an error
 };
 
 // ---------------------------------------------------------------- helpers
@@ -1205,7 +1207,8 @@ async function plan() {
     state.planned = { legs: legs.map((route, at) => ({ route, ...contexts[at] })) };
     fitEnsemble();
     const all = said.filter(Boolean);
-    status(all.map(({ text }) => text).join(" "), all.some(({ isError }) => isError));
+    state.said = [all.map(({ text }) => text).join(" "), all.some(({ isError }) => isError)];
+    status(...state.said);
   } catch (error) {
     if (request !== state.request) return;
     clear();
@@ -1667,10 +1670,89 @@ function fitEnsemble() {
     : fan && !busy && !fan.error
       ? `${fan.routes.length} routes of the ${named} ensemble${fan.failed ? `; ${fan.failed} found no way` : ""}. The dots on the timeline are their arrivals.`
       : `Route ${ENSEMBLE_SIZE} forecasts of the ${named} ensemble, to see how sure this route is`;
+  fitOptimize();
 }
+
+// ------------------------------------------------------ the best departure
+
+// The departures tried for the quickest passage: so many hours apart, up to
+// so many before and after the one chosen
+const OPTIMIZE_STEP = 3, OPTIMIZE_REACH = 12;
+
+// The button is there for a finished plan; under way it counts the
+// departures tried, and stops at a click
+function fitOptimize() {
+  const run = state.optimizing;
+  $("optimize").disabled = !state.planned;
+  $("optimize").classList.toggle("busy", Boolean(run));
+  $("optimize").querySelector("span").textContent = run ? `${run.done} of ${run.total} · Stop` : "Best departure";
+}
+
+function stopOptimize() {
+  if (!state.optimizing) return;
+  state.optimizing = null;
+  stopRouter();
+  fitOptimize();
+}
+
+// Routes the finished plan again for departures around the one chosen, and
+// takes the one with the quickest passage, if it is another: the slider goes
+// there and the route is planned anew. A new plan, the ensemble or the button
+// again stops it.
+async function runOptimize() {
+  const planned = state.planned, slider = $("depart"), chosen = Number(slider.value);
+  if (!planned) return;
+  // (the ensemble would get this one's answers from the router, and it its)
+  if (state.fan?.busy) {
+    state.fan.busy = false;
+    stopRouter();
+  }
+  const values = [];
+  for (let value = chosen - OPTIMIZE_REACH; value <= chosen + OPTIMIZE_REACH; value += OPTIMIZE_STEP) {
+    if (value >= Number(slider.min) && value <= Number(slider.max)) values.push(value);
+  }
+  const run = state.optimizing = { done: 0, total: values.length };
+  fitOptimize();
+  const took = new Map(); // departure -> hours on passage
+  try {
+    for (const value of values) {
+      try {
+        const legs = await routeAgain(planned, firstDeparture + value * HOUR);
+        took.set(value, legs.reduce((hours, { summary }) => hours + summary.hours, 0));
+      } catch (error) {
+        if (!(error instanceof RouteError)) throw error; // (no way through then)
+      }
+      if (state.optimizing !== run) return;
+      run.done++;
+      fitOptimize();
+    }
+  } catch (error) {
+    if (!(error instanceof Stopped)) console.error(error);
+    return;
+  } finally {
+    if (state.optimizing === run) {
+      state.optimizing = null;
+      fitOptimize();
+    }
+  }
+  const now = took.get(chosen) ?? Infinity;
+  const [best, hours] = [...took].reduce((a, b) => (b[1] < a[1] ? b : a), [chosen, now]);
+  // What came of it, after what the plan itself had to say
+  const note = (text) => status([state.said[0], text].filter(Boolean).join(" "), state.said[1]);
+  const reach = `within ${OPTIMIZE_REACH} hours`;
+  // A minute or less is no gain to move the departure for
+  if (best === chosen || !(now - hours > 1 / 60)) return note(`No departure ${reach} makes a quicker passage.`);
+  slider.value = best;
+  showDeparture();
+  await plan();
+  if (state.planned) note(`The quickest passage ${reach}${now < Infinity ? `, ${span(now - hours)} quicker` : ""}.`);
+}
+
+$("optimize").onclick = () => (state.optimizing ? stopOptimize() : runOptimize());
 
 function clearFan() {
   state.planned = null;
+  state.optimizing = null;
   state.fan = null;
   fanLayer.clearLayers();
   $("arrival-marks").replaceChildren();
@@ -1740,6 +1822,25 @@ function drawMember(member) {
   member.boatShape = member.boat.getElement().querySelector("g");
 }
 
+// The legs of a finished plan routed again, between the same points and
+// through the same water, setting out at `depart`: each in its own forecast,
+// or in what `changed` makes of it
+async function routeAgain(planned, depart, changed = (wind) => wind) {
+  const legs = [];
+  for (const { route, grid, land, wind, current, tackPenalty, motorSpeed, motorWind } of planned.legs) {
+    const p = route.points, end = p.lat.length - 1;
+    const input = {
+      start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
+      depart, grid, land, wind: changed(wind), current, tackPenalty, motorSpeed, motorWind, late: true,
+      motoring: legs.length > 0 && Boolean(legs.at(-1).points.motoring.at(-1)),
+    };
+    const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
+    legs.push((await ask({ ask: "polish" })) ?? found);
+    depart = legs.at(-1).summary.arrive;
+  }
+  return legs;
+}
+
 // Routes the finished plan again, leg by leg between the same points and
 // through the same water, in its own forecast changed by as much as each
 // forecast of the ensemble differs from the unperturbed one, and shows each
@@ -1747,6 +1848,7 @@ function drawMember(member) {
 async function runEnsemble() {
   const planned = state.planned, shown = state.route;
   if (!planned || !shown) return;
+  stopOptimize(); // (the two would get each other's answers from the router)
   const fan = state.fan = { routes: [], failed: 0, total: ENSEMBLE_SIZE, busy: true, error: null };
   fanLayer.clearLayers();
   fitEnsemble();
@@ -1768,27 +1870,15 @@ async function runEnsemble() {
     // Each is the forecast the route was planned with, changed by as much as
     // one forecast of the ensemble differs from its unperturbed one
     for (const difference of winds) {
-      const legs = [];
+      let legs = null;
       try {
-        let depart = shown.summary.depart;
-        for (const { route, grid, land, wind, current, tackPenalty, motorSpeed, motorWind } of planned.legs) {
-          const p = route.points, end = p.lat.length - 1;
-          const input = {
-            start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
-            depart, grid, land, wind: perturbed(wind, difference), current, tackPenalty, motorSpeed, motorWind, late: true,
-            motoring: legs.length > 0 && Boolean(legs.at(-1).points.motoring.at(-1)),
-          };
-          const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
-          const better = (await ask({ ask: "polish" })) ?? found;
-          legs.push(better);
-          depart = better.summary.arrive;
-        }
+        legs = await routeAgain(planned, shown.summary.depart, (wind) => perturbed(wind, difference));
       } catch (error) {
         if (!(error instanceof RouteError)) throw error;
         fan.failed++; // no way through in this forecast
       }
       if (!live()) return;
-      if (legs.length === planned.legs.length) {
+      if (legs) {
         const member = legs.length > 1 ? join(legs) : legs[0];
         fan.routes.push(member);
         drawMember(member);
