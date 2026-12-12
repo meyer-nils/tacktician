@@ -145,6 +145,34 @@ function paintRule(colors, steps) {
   });
 }
 
+// The depth of the water in metres at each of some `[lat, lon]` points, from
+// NOAA's mosaic: nil on land, and null where it has no data
+export async function depthsAt(points) {
+  const query = new URLSearchParams({
+    geometry: JSON.stringify({
+      points: points.map(([lat, lon]) => [Number(lon.toFixed(5)), Number(lat.toFixed(5))]),
+      spatialReference: { wkid: 4326 },
+    }),
+    geometryType: "esriGeometryMultipoint",
+    returnFirstValueOnly: true,
+    f: "json",
+  });
+  let samples;
+  try {
+    const response = await fetch(`${NOAA.replace(/exportImage$/, "getSamples")}?${query}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    ({ samples } = await response.json());
+  } catch {
+    // (told below)
+  }
+  if (!Array.isArray(samples)) throw new DepthError("Could not load the depth data.");
+  const depths = new Array(points.length).fill(null);
+  for (const { locationId, value } of samples) {
+    const elevation = Number(value);
+    if (value !== "NoData" && Number.isFinite(elevation)) depths[locationId] = Math.max(-elevation, 0);
+  }
+  return depths;
+}
+
 // Which cells of the grid `lats` x `lons` are shallower than `minimum` metres
 // anywhere inside them, as `readMask` gives them: the land along the coast is
 // marked too, inland water and land are not. Both axes are evenly spaced.

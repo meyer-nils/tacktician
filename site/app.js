@@ -1,4 +1,4 @@
-import { chartTile, DepthError, shallowMask } from "./depth.js";
+import { chartTile, depthsAt, DepthError, shallowMask } from "./depth.js";
 import { keepOffLand } from "./coast.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
@@ -44,15 +44,17 @@ const state = {
   hours: 0,
   playing: false,
   request: 0,
-  view: null, // the forecast over the view, of the kind the animation shows
+  views: { wind: null, current: null }, // the forecasts over the view, of each kind once shown
   routeWind: null, // the forecast the route on show was planned with
   routeCurrent: null, // and the currents
-  flowKind: saved.flow === "current" ? "current" : "wind", // what the animation shows
+  // What the map and the chart over the timeline show: by default the wind as
+  // particles alone and no chart, or the wind, the current or the depth in full
+  show: ["wind", "current", "depth"].includes(saved.show) ? saved.show : "default",
   flowLand: null, // the land in view, to keep the currents off it
   flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
   planFraming: "", // the same for the route being planned
-  windRequest: 0,
+  windRequests: { wind: 0, current: 0 },
   planned: null, // the finished plan, leg by leg, for the ensemble to route again
   fan: null, // the ensemble's routes of the route on show
 };
@@ -106,9 +108,8 @@ function debounce(fn, wait) {
 function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
     stops: state.stops, boat: state.boat && state.boat.id,
-    flow: state.flowKind,
+    show: state.show,
     model: useModel().id,
-    depth: map.hasLayer(depthLayer),
   }));
 }
 
@@ -138,8 +139,9 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   ].join(" · "),
 }).addTo(map);
 
-// Above the base map: our depth shading, then OpenSeaMap's buoys and lights
-for (const [name, level] of [["depth", 250], ["seamarks", 260], ["wind", 300]]) {
+// Above the base map: our shading by depth or by the strength of the wind or
+// the current, then OpenSeaMap's buoys and lights, then the animation
+for (const [name, level] of [["depth", 250], ["shade", 255], ["seamarks", 260], ["wind", 300]]) {
   const pane = map.createPane(name);
   pane.style.zIndex = level;
   pane.style.pointerEvents = "none";
@@ -171,25 +173,28 @@ const depthLayer = L.layerGroup([
 ]);
 
 seamarks.addTo(map);
-if (saved.depth) depthLayer.addTo(map);
+if (state.show === "depth") depthLayer.addTo(map);
 
-// The animation shows the wind or the currents, one at a time; these layers
-// only say which, the drawing is done by hand below
-const flowLayers = {
-  wind: L.layerGroup(),
-  current: L.layerGroup(),
-};
-flowLayers[state.flowKind].addTo(map);
-L.control.layers({ "Wind": flowLayers.wind, "Current": flowLayers.current }, { "Depth": depthLayer },
-  { position: "topright", collapsed: false }).addTo(map);
-map.on("baselayerchange", ({ layer }) => {
-  state.flowKind = layer === flowLayers.current ? "current" : "wind";
-  drawTrace();
-  state.view = null;
-  remember();
-  chartWind();
-  loadFlow();
-});
+// One switch, on the timeline, says what the map and the chart over the
+// timeline show: the wind or the current, as particles that move with it over
+// a shading by its strength, or the depth. By default the map has the wind's
+// particles alone, and there is no chart.
+const flowKind = () => ({ default: "wind", wind: "wind", current: "current" })[state.show] ?? null; // what the particles follow
+const needs = (kind) => flowKind() === kind;
+for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current", "Current"], ["depth", "Depth"]]) {
+  const chip = document.createElement("button");
+  Object.assign(chip, { type: "button", textContent: text });
+  chip.setAttribute("role", "radio");
+  chip.setAttribute("aria-checked", state.show === value);
+  chip.onclick = () => {
+    if (state.show === value) return;
+    state.show = value;
+    for (const other of $("show").children) other.setAttribute("aria-checked", other === chip);
+    remember();
+    showWeather();
+  };
+  $("show").append(chip);
+}
 
 // The ensemble's routes lie under the route itself
 map.createPane("fan").style.zIndex = 390;
@@ -636,10 +641,8 @@ function chooseModel(id) {
   for (const chip of $("models").children) chip.setAttribute("aria-checked", chip.value === id);
   remember();
   fitDeparture();
-  if (state.flowKind === "wind") {
-    state.view = null;
-    loadFlow();
-  }
+  state.views.wind = null;
+  loadFlow();
   return true;
 }
 
@@ -694,7 +697,7 @@ function departure() {
 // Currents only run on water, but the forecast for the view is coarse and
 // smears them over the coast; a land mask of the view keeps them off it
 async function loadFlowLand() {
-  if (state.flowKind !== "current") return;
+  if (!needs("current")) return;
   const bounds = map.getBounds().pad(0.1), size = map.getSize();
   const nx = Math.ceil(size.x / (FLOW_STEP / 2)), ny = Math.ceil(size.y / (FLOW_STEP / 2));
   const lons = Float64Array.from({ length: nx }, (_, i) => bounds.getWest() + ((bounds.getEast() - bounds.getWest()) * i) / (nx - 1));
@@ -720,24 +723,26 @@ function ashore(at) {
   return Boolean(mask[j * lons.length + i]);
 }
 
-async function loadFlow() {
+// Fetches the forecasts the map shows, where the ones held do not do for the view
+function loadFlow() {
   loadFlowLand();
-  const bounds = map.getBounds(), kind = state.flowKind;
+  for (const kind of ["wind", "current"]) if (needs(kind)) loadView(kind);
+}
+
+async function loadView(kind) {
+  const bounds = map.getBounds();
   const view = L.latLngBounds(
     [Math.max(bounds.getSouth(), -85), Math.max(bounds.getWest(), -180)],
     [Math.min(bounds.getNorth(), 85), Math.min(bounds.getEast(), 180)],
   );
-  const have = state.view;
+  const have = state.views[kind];
   const width = (box) => box.getEast() - box.getWest();
-  if (have && have.kind === kind && have.bounds.contains(view) && width(have.bounds) < 10 * width(view)) {
-    return chartWind(true);
-  }
-  const area = view.pad(0.4), ticket = ++state.windRequest;
+  if (have && have.bounds.contains(view) && width(have.bounds) < 10 * width(view)) return chartWind(true);
+  const area = view.pad(0.4), ticket = ++state.windRequests[kind];
   try {
     const field = await fetchWind([area.getWest(), area.getSouth(), area.getEast(), area.getNorth()], 7, kind);
-    if (ticket !== state.windRequest) return; // a newer request is on its way
-    state.view = {
-      kind,
+    if (ticket !== state.windRequests[kind]) return; // a newer request is on its way
+    state.views[kind] = {
       field,
       bounds: L.latLngBounds([field.lats[0], field.lons[0]], [field.lats.at(-1), field.lons.at(-1)]),
     };
@@ -746,7 +751,7 @@ async function loadFlow() {
     // The map is usable without the animation, and the route reports its own
     // errors. The forecast service allows only so many requests a minute, so
     // try again.
-    setTimeout(() => ticket === state.windRequest && loadFlow(), 65000);
+    setTimeout(() => ticket === state.windRequests[kind] && needs(kind) && loadView(kind), 65000);
   }
 }
 
@@ -815,31 +820,95 @@ function placeFlow() {
 // across the screen, which the particles then read as they move. The trails
 // drawn so far are wiped unless the view is the same as before.
 function chartWind(keepTrails = false) {
-  if (!keepTrails) placeFlow();
+  if (!keepTrails || !flowKind()) placeFlow();
+  drawShade();
+  flow.u = flow.v = null;
+  if (!flowKind()) return;
   const size = map.getSize();
   flow.columns = Math.ceil(size.x / FLOW_STEP) + 1;
   flow.rows = Math.ceil(size.y / FLOW_STEP) + 1;
   flow.u = new Float32Array(flow.columns * flow.rows).fill(NaN);
   flow.v = new Float32Array(flow.columns * flow.rows).fill(NaN);
-
-  // The forecast for the view is coarse when zoomed out; the one the route
-  // was planned with is finer. Where the route's reaches it is shown instead,
-  // blended in over a margin along its edges, so that the wind drawn around
-  // the route is the wind the router used.
-  const water = state.flowKind === "current";
-  const routed = water ? state.routeCurrent : state.routeWind;
-  const wide = state.view && windAt(state.view.field), near = routed && windAt(routed);
+  const read = reader(flowKind());
   for (let row = 0; row < flow.rows; row++) {
     for (let column = 0; column < flow.columns; column++) {
       const at = map.containerPointToLatLng([column * FLOW_STEP, row * FLOW_STEP]);
-      if (water && ashore(at)) continue;
-      const coarse = wide?.(at.lng, at.lat), fine = near?.(at.lng, at.lat);
-      const share = coarse ? (fine?.[2] ?? 0) : 1;
-      if (!coarse && !fine) continue;
-      flow.u[row * flow.columns + column] = (fine?.[0] ?? 0) * share + (coarse?.[0] ?? 0) * (1 - share);
-      flow.v[row * flow.columns + column] = (fine?.[1] ?? 0) * share + (coarse?.[1] ?? 0) * (1 - share);
+      const here = read(at.lng, at.lat);
+      if (!here) continue;
+      flow.u[row * flow.columns + column] = here[0];
+      flow.v[row * flow.columns + column] = here[1];
     }
   }
+}
+
+// A reading of the wind or the current on the map at the moment on the
+// timeline: called with a position, it gives the two components in knots, or
+// nothing where none is known or, for a current, ashore.
+//
+// The forecast for the view is coarse when zoomed out; the one the route
+// was planned with is finer. Where the route's reaches it is used instead,
+// blended in over a margin along its edges, so that what is shown around the
+// route is what the router used.
+function reader(kind) {
+  const water = kind === "current";
+  const routed = water ? state.routeCurrent : state.routeWind, view = state.views[kind];
+  const wide = view && windAt(view.field), near = routed && windAt(routed);
+  return (lng, lat) => {
+    if (water && ashore({ lat, lng })) return null;
+    const coarse = wide?.(lng, lat), fine = near?.(lng, lat);
+    if (!coarse && !fine) return null;
+    const share = coarse ? (fine?.[2] ?? 0) : 1;
+    return [
+      (fine?.[0] ?? 0) * share + (coarse?.[0] ?? 0) * (1 - share),
+      (fine?.[1] ?? 0) * share + (coarse?.[1] ?? 0) * (1 - share),
+    ];
+  };
+}
+
+// The shading by strength: its colours from calm to strong, and the knots
+// each stands for, of wind and of current
+const SHADE_COLORS = ["#a9d3ea", "#6fc3a0", "#b9d657", "#f3d24b", "#f09a3e", "#e0533c", "#a3277c"];
+const SHADE_STEPS = { wind: [0, 5, 10, 15, 20, 25, 30], current: [0, 0.25, 0.5, 1, 1.5, 2, 3] };
+const SHADE_STEP = 12; // pixels of map to each point shaded
+const SHADE_RGB = SHADE_COLORS.map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+map.getPane("shade").style.opacity = 0.4;
+const shadeCanvas = L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("shade"));
+
+// Shades the map by the strength of the wind or the current at the moment on
+// the timeline: a small picture, one pixel to each point worked out, which
+// the browser stretches smoothly over the view
+function drawShade() {
+  const kind = state.show;
+  shadeCanvas.hidden = !(kind in SHADE_STEPS);
+  if (shadeCanvas.hidden) return;
+  const size = map.getSize();
+  const columns = Math.ceil(size.x / SHADE_STEP) + 1, rows = Math.ceil(size.y / SHADE_STEP) + 1;
+  if (shadeCanvas.width !== columns || shadeCanvas.height !== rows) {
+    shadeCanvas.width = columns;
+    shadeCanvas.height = rows;
+    shadeCanvas.style.width = `${columns * SHADE_STEP}px`;
+    shadeCanvas.style.height = `${rows * SHADE_STEP}px`;
+  }
+  // (a pixel stands for the point at its middle)
+  L.DomUtil.setPosition(shadeCanvas, map.containerPointToLayerPoint([-SHADE_STEP / 2, -SHADE_STEP / 2]));
+  const context = shadeCanvas.getContext("2d"), image = context.createImageData(columns, rows);
+  const read = reader(kind), steps = SHADE_STEPS[kind];
+  // On this map a column has one longitude and a row one latitude
+  const lons = Array.from({ length: columns }, (_, column) => map.containerPointToLatLng([column * SHADE_STEP, 0]).lng);
+  const lats = Array.from({ length: rows }, (_, row) => map.containerPointToLatLng([0, row * SHADE_STEP]).lat);
+  for (let row = 0, pixel = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++, pixel += 4) {
+      const here = read(lons[column], lats[row]);
+      if (!here) continue;
+      const knots = Math.hypot(here[0], here[1]);
+      let i = 0;
+      while (i < steps.length - 2 && knots >= steps[i + 1]) i++;
+      const f = Math.min((knots - steps[i]) / (steps[i + 1] - steps[i]), 1);
+      for (let c = 0; c < 3; c++) image.data[pixel + c] = SHADE_RGB[i][c] + (SHADE_RGB[i + 1][c] - SHADE_RGB[i][c]) * f;
+      image.data[pixel + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
 }
 
 // A reading of a forecast field at the moment on the timeline: called with a
@@ -899,7 +968,7 @@ function drawFlow(now) {
   context.lineWidth = 1.4;
   context.lineCap = "round";
 
-  const { speed, shades, strong, least } = FLOWS[state.flowKind];
+  const { speed, shades, strong, least } = FLOWS[flowKind()];
   const strokes = shades.map(() => []);
   for (const particle of flow.particles) {
     if ((particle.age += beat) >= FLOW_LIFE) {
@@ -941,24 +1010,34 @@ requestAnimationFrame(drawFlow);
 
 const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
 
-const depthLegend = L.control({ position: "topright" });
-depthLegend.onAdd = () => {
-  // A bar running down, shallow at the top, as depth runs on a chart
-  const box = L.DomUtil.create("div", "depth-legend");
-  L.DomUtil.create("small", "", box).textContent = "depth, m";
+// What the shading stands for: a bar running down, from the top shallow, as
+// depth runs on a chart, or calm
+const legend = L.control({ position: "topright" });
+legend.onAdd = () => {
+  const depth = state.show === "depth";
+  const box = L.DomUtil.create("div", "map-legend");
+  L.DomUtil.create("small", "", box).textContent = depth ? "depth, m" : `${state.show}, kn`;
   const scale = L.DomUtil.create("div", "scale", box);
-  L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${DEPTH_COLORS.join(",")})`;
+  L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${(depth ? DEPTH_COLORS : SHADE_COLORS).join(",")})`;
   const ticks = L.DomUtil.create("div", "ticks", scale);
-  for (const step of DEPTH_STEPS) L.DomUtil.create("span", "", ticks).textContent = step;
+  for (const step of depth ? DEPTH_STEPS : SHADE_STEPS[state.show]) L.DomUtil.create("span", "", ticks).textContent = step;
   return box;
 };
-const showLegend = () => (map.hasLayer(depthLayer) ? depthLegend.addTo(map) : depthLegend.remove());
-
-map.on("overlayadd overlayremove", () => {
-  showLegend();
-  remember();
-});
+function showLegend() {
+  legend.remove();
+  if (state.show !== "default") legend.addTo(map);
+}
 showLegend();
+
+// Shows what the switch on the timeline asks for
+function showWeather() {
+  if (state.show === "depth") depthLayer.addTo(map);
+  else depthLayer.remove();
+  showLegend();
+  drawTrace();
+  chartWind();
+  loadFlow();
+}
 
 // ------------------------------------------------------------------ route
 
@@ -1390,56 +1469,94 @@ function show(route) {
   seek(0);
 }
 
-// The small chart above the timeline: the wind over the passage, or with the
-// currents shown on the map, the current along the course, above the line
-// where it helps and below where it is against
+// The depth of the water along a route, at points evenly spread over its
+// time: asked for once, with the chart drawn again when it comes
+const profiles = new WeakMap(); // route -> depths in metres, or null while or where there are none
+const PROFILE_POINTS = 120;
+function profile(route) {
+  if (!profiles.has(route)) {
+    profiles.set(route, null);
+    const total = route.summary.hours;
+    const points = Array.from({ length: PROFILE_POINTS + 1 }, (_, i) => whereAt(route, (i / PROFILE_POINTS) * total))
+      .map(({ lat, lon }) => [lat, lon]);
+    depthsAt(points).then(
+      (depths) => profiles.set(route, depths),
+      () => profiles.set(route, false),
+    ).then(() => state.route === route && drawTrace());
+  }
+  return profiles.get(route);
+}
+
+// The small chart above the timeline, of what the switch beside it says: the
+// wind over the passage; the current along the course, above the line where
+// it helps and below where it is against; or the sea bed under the route,
+// with the least depth to sail in as a line
 function drawTrace() {
   const route = state.route;
   if (!route) return;
-  const p = route.points, total = route.summary.hours, current = state.flowKind === "current";
-  const values = current ? p.along : p.tws;
-  const x = (i) => ((p.hours[i] / total) * 1000).toFixed(1);
+  const p = route.points, total = route.summary.hours, kind = state.show;
   const trace = $("trace"), svg = trace.querySelector("svg");
-  trace.classList.toggle("current", current);
+  trace.className = kind;
+  const knots = (value) => value.toFixed(kind === "current" ? 1 : 0);
+  const range = (values) => [...new Set([Math.min(...values), Math.max(...values)].map(knots))].join("–");
+
+  // Where each value falls along the chart, of a thousand
+  let xs = p.hours.map((hours) => (hours / total) * 1000), values, y = () => 0, base = 100, floor = (value) => value, label = "";
   // With an ensemble, the range of the wind its routes meet at each moment
   const band = [];
-  if (!current && state.fan?.routes.length) {
-    for (let i = 0; i <= 100; i++) {
-      const hours = (i / 100) * total;
-      const met = [whereAt(route, hours).tws, ...state.fan.routes.filter((member) => member.summary.hours >= hours)
-        .map((member) => whereAt(member, hours).tws)];
-      band.push([Math.min(...met), Math.max(...met)]);
+  if (kind === "default") {
+    values = []; // no chart
+  } else if (kind === "wind") {
+    values = p.tws;
+    if (state.fan?.routes.length) {
+      for (let i = 0; i <= 100; i++) {
+        const hours = (i / 100) * total;
+        const met = [whereAt(route, hours).tws, ...state.fan.routes.filter((member) => member.summary.hours >= hours)
+          .map((member) => whereAt(member, hours).tws)];
+        band.push([Math.min(...met), Math.max(...met)]);
+      }
     }
-  }
-
-  let y, base;
-  if (current) {
-    const most = Math.max(...values.map(Math.abs), 0.2);
+    const most = Math.max(...values, ...band.map(([, high]) => high), 1);
+    y = (value) => 100 - (value / most) * 92;
+    label = `${range(values.slice(0, -1))} kn`;
+  } else if (kind === "current") {
+    values = p.along;
+    const most = Math.max(...values.map(Math.abs), 0.2), legs = values.slice(0, -1);
     base = 50;
     y = (value) => 50 - (value / most) * 46;
+    floor = (value) => Math.max(value, 0);
+    label = `+${knots(Math.max(...legs, 0))} with, −${knots(-Math.min(...legs, 0))} against, kn`;
   } else {
-    const most = Math.max(...values, ...band.map(([, high]) => high), 1);
-    base = 100;
-    y = (value) => 100 - (value / most) * 92;
+    // The sea bed, deeper further down; very deep water runs off the foot
+    // of the chart, so that the shallows keep their shape
+    const depths = profile(route), draft = minDepth();
+    values = depths || [0, 0];
+    xs = values.map((_, i) => (i / (values.length - 1)) * 1000);
+    const known = values.filter((depth) => depth !== null);
+    const most = Math.max(Math.min(Math.max(...known, 1), Math.max(50, 10 * draft)), draft * 1.5);
+    y = (value) => 4 + (Math.min(value ?? 0, most) / most) * 96;
+    label = depths ? (known.length ? `${range(known)} m` : "no depth data") : depths === false ? "depth unavailable" : "loading…";
+    svg.querySelector(".zero").setAttribute("y1", y(draft));
+    svg.querySelector(".zero").setAttribute("y2", y(draft));
+    svg.querySelector(".zero").style.display = draft && depths ? "" : "none";
+    if (!depths) values = [];
   }
+  const at = (value, i) => `${xs[i].toFixed(1)},${y(value).toFixed(1)}`;
+  // The area between the line and the base, split where it crosses it
+  const area = (keep) => (values.length ? `M0,${base}` + values.map((value, i) => `L${at(keep(value), i)}`).join("") + `L1000,${base}Z` : "");
+  svg.querySelector(".line").setAttribute("d", values.map((value, i) => `${i ? "L" : "M"}${at(value, i)}`).join(""));
+  svg.querySelector(".with").setAttribute("d", area(floor));
+  svg.querySelector(".against").setAttribute("d", kind === "current" ? area((value) => Math.min(value, 0)) : "");
   svg.querySelector(".band").setAttribute("d", band.length
     ? band.map(([, high], i) => `${i ? "L" : "M"}${(i / (band.length - 1)) * 1000},${y(high).toFixed(1)}`).join("") +
       band.map(([low], i) => `L${(i / (band.length - 1)) * 1000},${y(low).toFixed(1)}`).reverse().join("") + "Z"
     : "");
-  const line = values.map((value, i) => `${i ? "L" : "M"}${x(i)},${y(value).toFixed(1)}`).join("");
-  // The area between the line and the base, split where it crosses it
-  const area = (keep) => `M0,${base}` +
-    values.map((value, i) => `L${x(i)},${y(keep(value)).toFixed(1)}`).join("") + `L1000,${base}Z`;
-  svg.querySelector(".line").setAttribute("d", line);
-  svg.querySelector(".with").setAttribute("d", area((value) => (current ? Math.max(value, 0) : value)));
-  svg.querySelector(".against").setAttribute("d", current ? area((value) => Math.min(value, 0)) : "");
-  svg.querySelector(".zero").setAttribute("y1", base);
-  svg.querySelector(".zero").setAttribute("y2", base);
-
-  const legs = values.slice(0, -1), knots = (value) => value.toFixed(current ? 1 : 0);
-  $("trace-label").textContent = current
-    ? `current, kn: up to +${knots(Math.max(...legs, 0))} with, −${knots(-Math.min(...legs, 0))} against`
-    : `wind, kn: ${[...new Set([Math.min(...legs), Math.max(...legs)].map(knots))].join("–")}`;
+  if (kind !== "depth") {
+    svg.querySelector(".zero").setAttribute("y1", base);
+    svg.querySelector(".zero").setAttribute("y2", base);
+    svg.querySelector(".zero").style.display = "";
+  }
+  $("trace-label").textContent = label;
 }
 
 // --------------------------------------------------------------- ensemble
