@@ -9,7 +9,7 @@ import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS,
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 
-// Slow to fast boat speed, and the lightest to the strongest polar curve
+// Slow to fast boat speed
 const SPEED_RAMP = ["#a5d8c8", "#3aa99a", "#1f77a8", "#1b2a6b"];
 const PLAYBACK_SECONDS = 12;
 
@@ -469,7 +469,7 @@ new ResizeObserver(() => {
 $("more").onclick = () => {
   const open = $("panel").classList.toggle("open");
   $("more").setAttribute("aria-expanded", open);
-  $("more").textContent = open ? "Show less" : "Boat, departure and route";
+  $("more").textContent = open ? "Show less" : "Departure, boat and route";
 };
 
 function frame(bounds) {
@@ -533,7 +533,9 @@ function drawPolar(curves) {
   add("text", { x: cx + radius, y: 10, "text-anchor": "end" }, "starboard");
 
   curves.forEach((curve, i) => {
-    const color = ramp(SPEED_RAMP, i / (curves.length - 1));
+    // (in the colour that wind has in the shading of the map, a little
+    // darker, to stand as a thin line on white)
+    const color = ramp(POLAR_COLORS, Math.min(curve.tws / SHADE_STEPS.wind.at(-1), 1));
     const d = [1, -1].map((side) => curve.angles
       .map((angle, j) => (j ? "L" : "M") + point(side * angle, curve.speeds[j]).map((v) => v.toFixed(1)))
       .join("")).join("");
@@ -879,11 +881,15 @@ function reader(kind) {
 }
 
 // The shading by strength: its colours from calm to strong, and the knots
-// each stands for, of wind and of current
+// each stands for, of wind and of current. The wind's steps are even, and the
+// polar diagram draws each curve in the colour of its wind.
 const SHADE_COLORS = ["#a9d3ea", "#6fc3a0", "#b9d657", "#f3d24b", "#f09a3e", "#e0533c", "#a3277c"];
 const SHADE_STEPS = { wind: [0, 5, 10, 15, 20, 25, 30], current: [0, 0.25, 0.5, 1, 1.5, 2, 3] };
 const SHADE_STEP = 12; // pixels of map to each point shaded
 const SHADE_RGB = SHADE_COLORS.map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+// (the shading's colours a quarter of the way to the ink, for the polar diagram)
+const POLAR_COLORS = SHADE_RGB.map((rgb) =>
+  `#${rgb.map((value, c) => Math.round(value * 0.75 + [0x16, 0x20, 0x2b][c] * 0.25).toString(16).padStart(2, "0")).join("")}`);
 map.getPane("shade").style.opacity = 0.4;
 const shadeCanvas = L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("shade"));
 
@@ -1461,8 +1467,8 @@ function show(route) {
     ["Tacks · gybes", `${s.tacks} · ${s.gybes}`],
   ];
   $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-  $("speed-min").textContent = slow.toFixed(1);
-  $("speed-max").textContent = fast.toFixed(1);
+  $("speed-min").innerHTML = `${slow.toFixed(1)} <small>kn</small>`;
+  $("speed-max").innerHTML = `${fast.toFixed(1)} <small>kn</small>`;
   document.querySelector(".legend i").style.background =
     `linear-gradient(90deg, ${SPEED_RAMP.join(",")})`;
   $("result").hidden = false;

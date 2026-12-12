@@ -50,14 +50,14 @@
     </label>
 
     <div class="options extra">
-      <label class="field" title="Time lost in each tack or gybe">
-        <span>Tack</span>
+      <label class="field" title="Time lost in each tack or gybe. More of it makes for fewer of them.">
+        <span>Time lost per tack</span>
         <div class="unit" data-unit="s">
           <input id="penalty" type="number" min="0" max="900" step="5" value="30" inputmode="numeric">
         </div>
       </label>
       <label class="field" title="Least depth of water to sail in. Empty: any.">
-        <span>Depth</span>
+        <span>Minimum depth</span>
         <div class="unit" data-unit="m">
           <input id="draft" type="number" min="0" max="50" step="0.5" value="5" placeholder="any" inputmode="decimal">
         </div>
@@ -69,10 +69,10 @@
     <section id="result" class="extra" hidden>
       <dl id="stats"></dl>
       <div class="legend">
+        <small>Boat speed</small>
         <span id="speed-min"></span>
         <i></i>
         <span id="speed-max"></span>
-        <small>boat speed, kn</small>
       </div>
     </section>
 
