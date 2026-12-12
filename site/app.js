@@ -629,7 +629,7 @@ $("gpx").onclick = () => {
   link.href = URL.createObjectURL(new Blob([text], { type: "application/gpx+xml" }));
   link.download = `tacktician-${new Date(state.route.summary.depart).toISOString().slice(0, 16).replace(/[T:]/g, "-")}.gpx`;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href));
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000); // (once the download has started)
 };
 
 // ------------------------------------------------------------------- wind

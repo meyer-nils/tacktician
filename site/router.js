@@ -606,14 +606,17 @@ function finish(points, { depart, distance, motorHours, cell, bbox }) {
 }
 
 // Routes sailed one after the other as one route: each from where the one
-// before it ends, setting out when that one arrives
+// before it ends, setting out when that one arrives. Its `vias` are the
+// points where they meet.
 export function join(routes) {
   const points = { lat: [], lon: [], hours: [] };
   for (const key of LEG_KEYS) points[key] = [];
   let hours = 0, miles = 0, motorHours = 0;
+  const vias = []; // the points where one route ends and the next starts
   routes.forEach(({ points: p, summary }, r) => {
     // (the last point of each but the last route is the first of the next)
     const count = p.lat.length - (r + 1 < routes.length ? 1 : 0);
+    if (r) vias.push(points.lat.length);
     for (const key of ["lat", "lon", ...LEG_KEYS]) points[key].push(...p[key].slice(0, count));
     points.hours.push(...p.hours.slice(0, count).map((hour) => hours + hour));
     hours += summary.hours;
@@ -621,14 +624,14 @@ export function join(routes) {
     motorHours += summary.motorHours;
   });
   const boxes = routes.map(({ bbox }) => bbox);
-  return finish(points, {
+  return { vias, ...finish(points, {
     depart: routes[0].summary.depart,
     distance: miles,
     motorHours,
     cell: Math.max(...routes.map(({ summary }) => summary.cell)),
     bbox: [Math.min(...boxes.map((box) => box[0])), Math.min(...boxes.map((box) => box[1])),
       Math.max(...boxes.map((box) => box[2])), Math.max(...boxes.map((box) => box[3]))],
-  });
+  }) };
 }
 
 // The route with its legs from point `a` to point `b` replaced by those of

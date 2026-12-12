@@ -3,7 +3,7 @@
 
 import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
-import { distance, Helm, makeGrid, plan, RouteError } from "../router.js";
+import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { keepOffLand } from "../coast.js";
 
@@ -216,10 +216,43 @@ const tests = {
     const found = route([0.5, 0], steady(0)), gpx = toGpx(found, { boat: "First & 40" });
     const names = [...gpx.matchAll(/<rtept[^>]*><time>[^<]*<\/time><name>([^<]*)<\/name>/g)].map(([, name]) => name);
     check(names[0] === "A" && names.at(-1) === "B", `waypoints ${names.join(", ")}`);
-    check(names.length === found.manoeuvres.length + 2 && names[1] === "Tack 1", `waypoints ${names.join(", ")}`);
+    check(names.filter((name) => /^(Tack|Gybe) /.test(name)).length === found.manoeuvres.length && names[1] === "Tack 1", `waypoints ${names.join(", ")}`);
     check((gpx.match(/<trkpt /g) ?? []).length === found.points.lat.length, "a point of the route missing from the track");
     check(gpx.includes(`<time>${new Date(DEPART).toISOString().replace(".000", "")}</time></trkpt>`), "the track does not start at the departure");
     check(gpx.includes("First &#38; 40") && !gpx.includes("First & 40"), "the boat's name is not escaped");
+  },
+
+  "the GPX route turns wherever the plan does"() {
+    // A reach north round a cape, under sail and under engine: no tack on the way
+    const cape = (lon, lat) => lat > 0.24 && lat < 0.26 && lon < 0.1;
+    for (const options of [{}, { motorSpeed: 7 }]) {
+      const found = route([0.5, 0], steady(options.motorSpeed ? 0 : 90), { isLand: cape, ...options });
+      const stops = [...toGpx(found).matchAll(/<rtept lat="([^"]*)" lon="([^"]*)">.*?<name>([^<]*)/g)].map(([, lat, lon, name]) => [+lat, +lon, name]);
+      check(stops.length < found.points.lat.length / 2 && stops[1][2] === "Turn 1", `waypoints ${stops.map(([, , name]) => name).join(", ")}`);
+      // Each point of the plan is on the way from one waypoint to the next
+      const p = found.points;
+      let miles = 0, k = 0;
+      for (let i = 0; i < p.lat.length; i++) {
+        if (Math.abs(p.lat[i] - stops[k + 1][0]) < 1e-6 && Math.abs(p.lon[i] - stops[k + 1][1]) < 1e-6 && k + 2 < stops.length) k++;
+        const [from, to] = [stops[k], stops[k + 1]], here = [p.lat[i], p.lon[i]];
+        const round = distance(from, here) + distance(here, to) - distance(from, to);
+        check(round < 1e-4, `the waypoints pass ${here} by`);
+      }
+      for (let i = 0; i + 1 < stops.length; i++) miles += distance(stops[i], stops[i + 1]);
+      check(!cape(stops[3][1], stops[3][0]) && stops.some(([lat, lon]) => lat > 0.24 && lat < 0.26 && lon >= 0.1), "no waypoint off the cape");
+      near(miles, found.summary.distance, 0.001, "distance from waypoint to waypoint");
+    }
+  },
+
+  "the GPX route calls at the places the route goes through"() {
+    const via = [0.3, 0.3], first = route(via, steady(90));
+    const grid = makeGrid(via, [0.6, 0]), land = new Uint8Array(grid.nx * grid.ny);
+    const second = plan({ start: via, end: [0.6, 0], depart: first.summary.arrive, grid, land, wind: steady(90), polar });
+    const both = join([first, second]), at = both.vias[0];
+    check(both.vias.length === 1 && at === first.points.lat.length - 1, `through points ${both.vias}`);
+    const stop = toGpx(both).match(/<rtept lat="([^"]*)" lon="([^"]*)">[^\n]*<name>Via 1</);
+    check(stop, "the place is not a waypoint");
+    check(Math.abs(stop[1] - both.points.lat[at]) < 1e-6 && Math.abs(stop[2] - both.points.lon[at]) < 1e-6, "the waypoint is not at the place");
   },
 
   "the engine goes straight upwind"() {
