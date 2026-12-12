@@ -26,8 +26,14 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 
 ## Live services
 
-The page fetches from Open-Meteo (wind and currents), OpenFreeMap (coastline),
-EMODnet (depth), OpenStreetMap and OpenSeaMap tiles. Open-Meteo's free quota
-is 600 points a minute, 5,000 an hour and 10,000 a day per network, so repeated
-automated test runs can exhaust it for hours. Prefer standing in for the
-forecast when testing many routes.
+The page fetches from Open-Meteo (wind, its ensembles, and currents),
+OpenFreeMap (coastline), EMODnet and NOAA (depth: pictures of the shallows, the
+chart, and the depths along a route), Photon (place search), and OpenStreetMap
+and OpenSeaMap tiles. Open-Meteo's free quota is 600 points a minute, 5,000 an
+hour and 10,000 a day per network, so repeated automated test runs can exhaust
+it for hours; an ensemble counts every one of its thirty to fifty forecasts.
+Prefer standing in for the forecast when testing many routes.
+
+The areas of the regional wind models in `site/wind.js` were measured against
+Open-Meteo in December 2026, by asking each model alone for single points: it
+answers "No data is available for this location" outside its area.

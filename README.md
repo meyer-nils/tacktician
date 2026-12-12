@@ -17,9 +17,17 @@ hard limits, so the route can actually be sailed, tacks and all.
   marina, bay or island beside A or B. The + adds up to five waypoints.
 - **Pick a boat** from about 7,400 ORC certificates, and a departure within the
   next seven days.
+- **Choose the wind model:** Open-Meteo's own choice, ECMWF, GFS, ICON or UKMO
+  anywhere, and AROME, HARMONIE or MET Nordic where they reach the whole
+  passage, for the two days they run.
 - **Set the options:** the seconds a tack or gybe costs, and the least depth to
   sail in.
-- **Play the passage back** on the timeline, or **download it as GPX**.
+- **Play the passage back** on the timeline, or **download it as GPX**. A switch
+  there sets what the map and the chart over the timeline show: the wind, the
+  current, or the depth with the sea bed under the route.
+- **Ask for the ensemble** to see how sure the route is: ten forecasts of the
+  model's ensemble are routed between the same points, and their routes and
+  arrivals shown with the route's own.
 
 The route is on show within a second or two, then refined in steps the status
 line names: depth, polish, a close look at the coast, and in European waters
@@ -35,6 +43,11 @@ current across the course makes the boat point up to hold it, so a cross tide
 can rule out one tack. The route found is then polished off the grid's
 headings, and its stretches near the coast are checked on a fine grid with the
 detailed coastline ([coast.js](site/coast.js)).
+
+An ensemble is run on a coarser grid than the forecast, so its forecasts are
+not routed as they are: each changes the forecast the route was planned with by
+as much as it differs from the ensemble's unperturbed one
+([wind.js](site/wind.js)).
 
 **Limits:** on a long passage the grid is coarse and narrow channels may close.
 The depth grids (about 115 m in Europe, 450 m elsewhere) miss single rocks and
@@ -59,7 +72,8 @@ quickest possible. `python3 scripts/build_boats.py` rebuilds the boat data from
   [jieter/orc-data](https://github.com/jieter/orc-data) (MIT, © Jan Pieter
   Waagmeester; notice kept in `site/data/LICENSE-orc-data.txt`)
 - **Wind and current:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0; the
-  free API is for non-commercial use)
+  free API is for non-commercial use), with the models and ensembles of ECMWF,
+  NOAA, DWD, the UK Met Office, Météo-France, KNMI and MET Norway
 - **Depth:** [EMODnet Bathymetry](https://emodnet.ec.europa.eu/en/bathymetry)
   (CC BY 4.0) and [NOAA NCEI](https://www.ncei.noaa.gov/products/etopo-global-relief-model)
   ETOPO 2022 and DEM global mosaic (public domain)
