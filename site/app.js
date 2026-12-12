@@ -58,7 +58,7 @@ const state = {
   windRequests: { wind: 0, current: 0 },
   planned: null, // the finished plan, leg by leg, for the ensemble to route again
   fan: null, // the ensemble's routes of the route on show
-  optimizing: null, // the search for the best departure under way: how many tried, of how many
+  departures: null, // the routes of other departures, and the search for them
   said: ["", false], // what the finished plan had to say, and whether it is an error
 };
 
@@ -212,9 +212,11 @@ for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current
   $("show").append(chip);
 }
 
-// The ensemble's routes lie under the route itself
+// The ensemble's routes, and those of other departures, lie under the route
+// itself
 map.createPane("fan").style.zIndex = 390;
 const fanLayer = L.layerGroup().addTo(map);
+const departLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 
 function pin(kind, letter) {
@@ -1678,85 +1680,171 @@ function fitEnsemble() {
 // The departures tried for the quickest passage: so many hours apart, up to
 // so many before and after the one chosen
 const OPTIMIZE_STEP = 3, OPTIMIZE_REACH = 12;
+// The line of the quickest of them, in the accent colour
+const QUICKEST = { color: "#0b5fa5", weight: 3, opacity: 0.9 };
 
 // The button is there for a finished plan; under way it counts the
 // departures tried, and stops at a click
 function fitOptimize() {
-  const run = state.optimizing;
+  const run = state.departures, busy = Boolean(run?.busy);
   $("optimize").disabled = !state.planned;
-  $("optimize").classList.toggle("busy", Boolean(run));
-  $("optimize").querySelector("span").textContent = run ? `${run.done} of ${run.total} · Stop` : "Best departure";
+  $("optimize").classList.toggle("busy", busy);
+  $("optimize").querySelector("span").textContent = busy ? `${run.done} of ${run.total} · Stop` : "Best departure";
 }
 
+// Stops the search under way, if any: the routes found so far stay
 function stopOptimize() {
-  if (!state.optimizing) return;
-  state.optimizing = null;
+  if (!state.departures?.busy) return;
+  state.departures.busy = false;
   stopRouter();
   fitOptimize();
 }
 
+// Takes the other departures' routes off the map, stopping the search for more
+function clearDepartures() {
+  if (state.departures?.busy) stopRouter();
+  state.departures = null;
+  departLayer.clearLayers();
+  fitOptimize();
+}
+
 // Routes the finished plan again for departures around the one chosen, and
-// takes the one with the quickest passage, if it is another: the slider goes
-// there and the route is planned anew. A new plan, the ensemble or the button
-// again stops it.
+// shows each route as it is found, the quickest passage highlighted. They do
+// not set out with the route on show, so no boat sails them along the
+// timeline, and the wind on the map is not theirs: pointed at, a route says
+// when it leaves; clicked, the departure goes there and the route is planned
+// anew. A new plan, the ensemble or the button again stops it.
 async function runOptimize() {
   const planned = state.planned, slider = $("depart"), chosen = Number(slider.value);
   if (!planned) return;
-  // (the ensemble would get this one's answers from the router, and it its)
-  if (state.fan?.busy) {
-    state.fan.busy = false;
-    stopRouter();
+  // The ensemble's routes set out with the route on show, these do not: the
+  // map shows one or the other (and the ensemble under way would get this
+  // search's answers from the router, and it its). The timeline no longer
+  // runs on to its last arrival.
+  if (state.fan) {
+    clearEnsemble();
+    drawTrace();
+    seek(state.hours);
   }
+  clearDepartures();
   const values = [];
   for (let value = chosen - OPTIMIZE_REACH; value <= chosen + OPTIMIZE_REACH; value += OPTIMIZE_STEP) {
     if (value >= Number(slider.min) && value <= Number(slider.max)) values.push(value);
   }
-  const run = state.optimizing = { done: 0, total: values.length };
+  // `chosen` is the departure on show routed again, to be timed as the others
+  // are; `tapped` the route a finger last tapped once
+  const run = state.departures = { busy: true, done: 0, total: values.length, chosen: null, options: [], quickest: null, tapped: null };
   fitOptimize();
-  const took = new Map(); // departure -> hours on passage
+  const live = () => state.departures === run && run.busy;
   try {
     for (const value of values) {
+      let legs = null;
       try {
-        const legs = await routeAgain(planned, firstDeparture + value * HOUR);
-        took.set(value, legs.reduce((hours, { summary }) => hours + summary.hours, 0));
+        legs = await routeAgain(planned, firstDeparture + value * HOUR);
       } catch (error) {
         if (!(error instanceof RouteError)) throw error; // (no way through then)
       }
-      if (state.optimizing !== run) return;
+      if (!live()) return;
       run.done++;
+      if (legs) {
+        const route = legs.length > 1 ? join(legs) : legs[0];
+        if (value === chosen) run.chosen = route;
+        else run.options.push(drawDeparture(route, value));
+        markQuickest(run);
+      }
       fitOptimize();
     }
   } catch (error) {
     if (!(error instanceof Stopped)) console.error(error);
     return;
   } finally {
-    if (state.optimizing === run) {
-      state.optimizing = null;
+    if (state.departures === run) {
+      run.busy = false;
       fitOptimize();
     }
   }
-  const now = took.get(chosen) ?? Infinity;
-  const [best, hours] = [...took].reduce((a, b) => (b[1] < a[1] ? b : a), [chosen, now]);
   // What came of it, after what the plan itself had to say
   const note = (text) => status([state.said[0], text].filter(Boolean).join(" "), state.said[1]);
-  const reach = `within ${OPTIMIZE_REACH} hours`;
-  // A minute or less is no gain to move the departure for
-  if (best === chosen || !(now - hours > 1 / 60)) return note(`No departure ${reach} makes a quicker passage.`);
-  slider.value = best;
-  showDeparture();
-  await plan();
-  if (state.planned) note(`The quickest passage ${reach}${now < Infinity ? `, ${span(now - hours)} quicker` : ""}.`);
+  const within = `within ${OPTIMIZE_REACH} hours`, pick = "Pick a route on the map to leave then.";
+  if (!run.options.length) return note(`No other departure ${within} finds a way.`);
+  const best = run.quickest?.route.summary;
+  if (!best) return note(`No departure ${within} makes a quicker passage. ${pick}`);
+  const gain = run.chosen ? `, ${span(run.chosen.summary.hours - best.hours)} quicker` : "";
+  note(`Leaving ${shortClock.format(new Date(best.depart))} makes the quickest passage${gain}: the highlighted route. ${pick}`);
 }
 
-$("optimize").onclick = () => (state.optimizing ? stopOptimize() : runOptimize());
+$("optimize").onclick = () => (state.departures?.busy ? stopOptimize() : runOptimize());
 
-function clearFan() {
-  state.planned = null;
-  state.optimizing = null;
+// Highlights the quickest passage of the other departures, unless the one on
+// show is as quick, to a minute
+function markQuickest(run) {
+  const own = run.chosen?.summary.hours ?? Infinity;
+  const best = run.options.reduce((a, b) => (!a || b.route.summary.hours < a.route.summary.hours ? b : a), null);
+  run.quickest = best && best.route.summary.hours < own - 1 / 60 ? best : null;
+  for (const option of run.options) option.quieten();
+  run.quickest?.line.bringToFront();
+}
+
+// The kind of pointer that last went down on the page: "touch" for a finger,
+// which cannot point at a route before it taps it
+let pointer = "mouse";
+addEventListener("pointerdown", (event) => (pointer = event.pointerType), true);
+
+// Another departure's route on the map: a thin line like an ensemble's, the
+// quickest in the accent colour. Pointed at, it says when it leaves and
+// arrives; clicked, the departure goes there and the route is planned anew.
+// A finger's first tap does what pointing does, and a second on the same
+// route what a click does.
+function drawDeparture(route, value) {
+  const run = state.departures, s = route.summary;
+  const [line, track] = thinLine(route, departLayer);
+  const option = { route, value, line };
+  const style = () => (run.quickest === option ? QUICKEST : FAN_QUIET);
+  option.quieten = () => line.setStyle(style());
+  // Pointed at or tapped through a wide line that does not show, as an
+  // ensemble's
+  const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(departLayer);
+  reach.bindTooltip(() =>
+    `Leaves ${shortClock.format(new Date(s.depart))} · arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)}` +
+    (s.motorHours > 0 ? ` · ${span(s.motorHours)} under motor` : "") +
+    (run.quickest === option ? " · quickest" : "") +
+    (pointer === "touch" ? "<br>Tap again to leave then" : ""), { sticky: true });
+  const highlight = () => {
+    for (const other of run.options) other.quieten();
+    line.setStyle({ ...style(), weight: 3, opacity: 0.9 });
+  };
+  reach.on("mouseover", highlight);
+  // (a tap elsewhere moves a finger's pointer off the route)
+  reach.on("mouseout", () => {
+    option.quieten();
+    if (run.tapped === option) run.tapped = null;
+  });
+  reach.on("click", () => {
+    if (pointer === "touch" && run.tapped !== option) {
+      run.tapped = option;
+      return highlight();
+    }
+    $("depart").value = value;
+    showDeparture();
+    plan();
+  });
+  return option;
+}
+
+// Takes the ensemble's routes off the map and the timeline, stopping it
+function clearEnsemble() {
+  if (state.fan?.busy) stopRouter();
   state.fan = null;
   fanLayer.clearLayers();
   $("arrival-marks").replaceChildren();
   fitEnsemble();
+}
+
+// The finished plan goes, and with it all that was routed again from it
+function clearFan() {
+  state.planned = null;
+  clearDepartures();
+  clearEnsemble();
 }
 
 // What the ensemble's routes say so far, on the timeline, which runs on
@@ -1779,28 +1867,36 @@ function showFan() {
   seek(state.hours);
 }
 
-// A route of the ensemble on the map: a thin line that darkens where several
-// run together, dashed where the boat motors, and a small boat that sails it
-// with the timeline
-function drawMember(member) {
-  const p = member.points, s = member.summary;
-  const quiet = { color: "#1b2733", weight: 2, opacity: 0.3 };
+// A thin line along a route, in `layer`, that darkens where several run
+// together and is dashed where the boat motors. Gives the line, and its
+// points.
+const FAN_QUIET = { color: "#1b2733", weight: 2, opacity: 0.3 };
+function thinLine(route, layer) {
+  const p = route.points;
   const track = p.lat.map((lat, i) => [lat, p.lon[i]]);
   // (one line for each stretch under sail or under motor)
-  const line = L.featureGroup().addTo(fanLayer);
+  const line = L.featureGroup().addTo(layer);
   for (let i = 0; i < track.length - 1; i++) {
     const from = i, motoring = Boolean(p.motoring[i]);
     while (i + 1 < track.length - 1 && Boolean(p.motoring[i + 1]) === motoring) i++;
     L.polyline(track.slice(from, i + 2), {
-      ...quiet, pane: "fan", lineJoin: "round", interactive: false,
+      ...FAN_QUIET, pane: "fan", lineJoin: "round", interactive: false,
       ...(motoring ? { dashArray: "5 5", lineCap: "butt" } : {}),
     }).addTo(line);
   }
+  return [line, track];
+}
+
+// A route of the ensemble on the map: a thin line, and a small boat that sails
+// it with the timeline
+function drawMember(member) {
+  const p = member.points, s = member.summary;
+  const [line, track] = thinLine(member, fanLayer);
   // Pointed at or tapped through a wide line that does not show, since the
   // thin one is hard to hit; a click on it is not a click on the map
   const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(fanLayer);
   reach.bindTooltip(`Arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)} · ${s.distance.toFixed(1)} nm`, { sticky: true });
-  member.quieten = () => line.setStyle(quiet);
+  member.quieten = () => line.setStyle(FAN_QUIET);
   reach.on("mouseover click", () => {
     for (const other of state.fan?.routes ?? []) other.quieten?.();
     line.setStyle({ weight: 3, opacity: 0.9 });
@@ -1848,7 +1944,9 @@ async function routeAgain(planned, depart, changed = (wind) => wind) {
 async function runEnsemble() {
   const planned = state.planned, shown = state.route;
   if (!planned || !shown) return;
-  stopOptimize(); // (the two would get each other's answers from the router)
+  // The other departures' routes go: the map shows these or those (and a
+  // search for them under way would get this one's answers from the router)
+  clearDepartures();
   const fan = state.fan = { routes: [], failed: 0, total: ENSEMBLE_SIZE, busy: true, error: null };
   fanLayer.clearLayers();
   fitEnsemble();
