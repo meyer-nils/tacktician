@@ -1213,7 +1213,7 @@ async function plan() {
     fitEnsemble();
     const all = said.filter(Boolean);
     state.said = [all.map(({ text }) => text).join(" "), all.some(({ isError }) => isError)];
-    status(planNotes(), state.said[1]);
+    sayPlan();
   } catch (error) {
     if (request !== state.request) return;
     clear();
@@ -1228,14 +1228,16 @@ async function plan() {
   }
 }
 
-// What the finished plan has to say of the route on show: what its legs said,
-// and whether it sails on past the end of the forecast, in its last wind
-function planNotes() {
+// Says on the status what the finished plan has to say of the route on show:
+// what its legs said, whether it sails on past the end of the forecast, in
+// its last wind, and then `more`, if there is more
+function sayPlan(more = "") {
   const end = forecastRange()[1];
-  return [
+  status([
     state.said[0],
     state.route?.summary.arrive > end && `Forecast ends ${clock.format(new Date(end))}; its last wind is used after that.`,
-  ].filter(Boolean).join(" ");
+    more,
+  ].filter(Boolean).join(" "), state.said[1]);
 }
 
 // Plans one leg of the route within one region and shows the route with it,
@@ -1289,8 +1291,8 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
     },
   });
   // (the end of the forecast is noted once the whole route is planned: see
-  // planNotes)
-  const note = () => (current ? "" : "Currents unavailable: left out.");
+  // sayPlan)
+  const note = !current && "Currents unavailable: left out.";
   // Shows a better route in place of the one on show, keeping the place on
   // the timeline
   const replace = (better) => {
@@ -1336,7 +1338,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   if (request !== state.request) return;
   replace(found);
   if (!draft) {
-    notes = [snapPins(found, grid, 0, ends), note()].filter(Boolean).join(" ");
+    notes = [snapPins(found, grid, 0, ends), note].filter(Boolean).join(" ");
     found = await polish(found);
     doing("Checking the coast up close…");
     await closeLook(found, null);
@@ -1364,7 +1366,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   const describe = (shown, last = false) => {
     const inland = shown.points.lat.some((lat, i) =>
       lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
-    return [last && snapPins(shown, grid, draft, ends), inland && "No depth data on lakes and rivers.", note()].filter(Boolean).join(" ");
+    return [last && snapPins(shown, grid, draft, ends), inland && "No depth data on lakes and rivers.", note].filter(Boolean).join(" ");
   };
   // Without a route that keeps the depth: a wider region may hold a way round
   // the shallows; failing that, the route without depth stays on show, with
@@ -1737,9 +1739,8 @@ async function runOptimize() {
       if (!live()) return;
       run.done++;
       if (legs) {
-        const route = whole(legs);
-        if (value === chosen) run.chosen = route;
-        else run.options.push(drawDeparture(route, legs, value));
+        if (value === chosen) run.chosen = whole(legs);
+        else run.options.push(drawDeparture(legs, value));
         markQuickest(run);
       }
       fitOptimize();
@@ -1754,13 +1755,12 @@ async function runOptimize() {
     }
   }
   // What came of it, after what the plan itself had to say
-  const note = (text) => status([planNotes(), text].filter(Boolean).join(" "), state.said[1]);
   const within = `within ${OPTIMIZE_REACH} hours`, pick = "Pick a route on the map to leave then.";
-  if (!run.options.length) return note(`No other departure ${within} finds a way.`);
+  if (!run.options.length) return sayPlan(`No other departure ${within} finds a way.`);
   const best = run.quickest?.route.summary;
-  if (!best) return note(`No departure ${within} makes a quicker passage. ${pick}`);
+  if (!best) return sayPlan(`No departure ${within} makes a quicker passage. ${pick}`);
   const gain = run.chosen ? `, ${span(run.chosen.summary.hours - best.hours)} quicker` : "";
-  note(`Leaving ${shortClock.format(new Date(best.depart))} makes the quickest passage${gain}: the highlighted route. ${pick}`);
+  sayPlan(`Leaving ${shortClock.format(new Date(best.depart))} makes the quickest passage${gain}: the highlighted route. ${pick}`);
 }
 
 $("optimize").onclick = () => (state.departures?.busy ? stopOptimize() : runOptimize());
@@ -1784,8 +1784,8 @@ addEventListener("pointerdown", (event) => (pointer = event.pointerType), true);
 // quickest in the accent colour. Pointed at, it says when it leaves and
 // arrives; clicked, it is taken. A finger's first tap does what pointing
 // does, and a second on the same route what a click does.
-function drawDeparture(route, legs, value) {
-  const run = state.departures, s = route.summary;
+function drawDeparture(legs, value) {
+  const run = state.departures, route = whole(legs), s = route.summary;
   const [line, reach] = thinLine(route, departLayer);
   const option = { route, legs, value, line };
   const style = () => (run.quickest === option ? QUICKEST : FAN_QUIET);
@@ -1966,7 +1966,7 @@ async function lookClose(route, { grid, land, wind, current, tackPenalty, motorS
 // plan's last step is still to do, the close look at the coast; the legs
 // after one that arrives at another time for it are routed again. Anything
 // gone wrong, and the departure is planned afresh.
-async function takeDeparture({ value, legs: found }) {
+async function takeDeparture({ value, legs }) {
   const planned = state.planned;
   stopRouter();
   const request = ++state.request;
@@ -1978,7 +1978,6 @@ async function takeDeparture({ value, legs: found }) {
   $("depart").value = value;
   showDeparture();
   state.planFraming = ""; // (the view moves only if the route would not fit)
-  const legs = found.slice();
   show(whole(legs));
   refreshWind();
   try {
@@ -1987,7 +1986,6 @@ async function takeDeparture({ value, legs: found }) {
       if (before && was.summary.depart !== before.summary.arrive) {
         status(`${naming(k)}Planning…`);
         legs[k] = await routeLeg(context, before.summary.arrive, before, context.wind);
-        stillWanted();
       }
       // (a leg without a close look in the plan has none here)
       if ("look" in context) {
@@ -2007,7 +2005,7 @@ async function takeDeparture({ value, legs: found }) {
   }
   state.planned = { legs: planned.legs.map((context, k) => ({ ...context, route: legs[k] })) };
   fitEnsemble();
-  status(planNotes(), state.said[1]);
+  sayPlan();
 }
 
 // Routes the finished plan again, leg by leg between the same points and
@@ -2022,7 +2020,6 @@ async function runEnsemble() {
   clearDepartures();
   const fan = state.fan = { routes: [], failed: 0, total: ENSEMBLE_SIZE, busy: true, error: null };
   fanLayer.clearLayers();
-  fitEnsemble();
   showFan();
   const live = () => state.fan === fan && fan.busy;
   try {
@@ -2064,7 +2061,6 @@ async function runEnsemble() {
   } finally {
     if (state.fan === fan) {
       fan.busy = false;
-      fitEnsemble();
       showFan();
     }
   }
@@ -2075,7 +2071,6 @@ $("ensemble").onclick = () => {
   // Stopped: the routes found so far stay
   state.fan.busy = false;
   stopRouter();
-  fitEnsemble();
   showFan();
 };
 fitEnsemble();
