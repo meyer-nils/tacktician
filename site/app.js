@@ -1210,7 +1210,7 @@ async function plan() {
     fitEnsemble();
     const all = said.filter(Boolean);
     state.said = [all.map(({ text }) => text).join(" "), all.some(({ isError }) => isError)];
-    status(...state.said);
+    status(planNotes(), state.said[1]);
   } catch (error) {
     if (request !== state.request) return;
     clear();
@@ -1223,6 +1223,16 @@ async function plan() {
     status(known ? naming(k) + error.message : "Something went wrong.", true,
       !(error instanceof RouteError) && !/Try again/.test(error.message));
   }
+}
+
+// What the finished plan has to say of the route on show: what its legs said,
+// and whether it sails on past the end of the forecast, in its last wind
+function planNotes() {
+  const end = forecastRange()[1];
+  return [
+    state.said[0],
+    state.route?.summary.arrive > end && `Forecast ends ${clock.format(new Date(end))}; its last wind is used after that.`,
+  ].filter(Boolean).join(" ");
 }
 
 // Plans one leg of the route within one region and shows the route with it,
@@ -1275,12 +1285,9 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
       ashore,
     },
   });
-  // A passage longer than the forecast sails on in its last wind
-  const note = (found) => [
-    !current && "Currents unavailable: left out.",
-    found.summary.arrive > forecastRange()[1] &&
-      `Forecast ends ${clock.format(new Date(forecastRange()[1]))}; its last wind is used after that.`,
-  ].filter(Boolean).join(" ");
+  // (the end of the forecast is noted once the whole route is planned: see
+  // planNotes)
+  const note = () => (current ? "" : "Currents unavailable: left out.");
   // Shows a better route in place of the one on show, keeping the place on
   // the timeline
   const replace = (better) => {
@@ -1310,34 +1317,14 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
     if (better) replace(better);
     return better ?? shown;
   };
-  // Looks at the stretches of the route near the coast up close, where the
-  // grid may have missed a cape or a shoal, and plans again any that run
-  // aground: with the depths from `source`, if there is a depth to keep
+  // Looks at the route near the coast up close, with the depths from
+  // `source`, and shows what that changes. The leg's context keeps the source
+  // of the last look, for a route of another departure to be looked at so.
   const closeLook = async (shown, source) => {
-    const masks = async (lons, lats) => {
-      const [fine, shallows] = await Promise.all([
-        landMask(lons, lats, 3).catch(() => null),
-        source ? shallowMask(lons, lats, draft, source).catch(() => null) : null,
-      ]);
-      if (!fine) return null; // no close look without the coastline
-      shallows?.shallow.forEach((marked, cell) => marked && (fine[cell] = 1));
-      return fine;
-    };
-    // Planned by the router, which keeps the last route it planned to
-    // polish it: so nothing is asked for a request that has been overtaken
-    const stillWanted = () => {
+    leg.contexts[k].look = source;
+    const clear = await lookClose(shown, leg.contexts[k], () => {
       if (request !== state.request) throw new Stopped();
-    };
-    const replan = async (start, end, depart, fineGrid, fineLand, motoring) => {
-      stillWanted();
-      // (a stretch past the end of the forecast has its last wind, as the route did)
-      const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), motoring, late: true };
-      const piece = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
-      stillWanted();
-      return (await ask({ ask: "polish" })) ?? piece;
-    };
-    const clear = await keepOffLand(shown, { grid, land, masks, replan });
-    stillWanted();
+    });
     if (clear !== shown) replace(clear);
     return clear;
   };
@@ -1346,7 +1333,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   if (request !== state.request) return;
   replace(found);
   if (!draft) {
-    notes = [snapPins(found, grid, 0, ends), note(found)].filter(Boolean).join(" ");
+    notes = [snapPins(found, grid, 0, ends), note()].filter(Boolean).join(" ");
     found = await polish(found);
     doing("Checking the coast up close…");
     await closeLook(found, null);
@@ -1374,7 +1361,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   const describe = (shown, last = false) => {
     const inland = shown.points.lat.some((lat, i) =>
       lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
-    return [last && snapPins(shown, grid, draft, ends), inland && "No depth data on lakes and rivers.", note(shown)].filter(Boolean).join(" ");
+    return [last && snapPins(shown, grid, draft, ends), inland && "No depth data on lakes and rivers.", note()].filter(Boolean).join(" ");
   };
   // Without a route that keeps the depth: a wider region may hold a way round
   // the shallows; failing that, the route without depth stays on show, with
@@ -1749,7 +1736,7 @@ async function runOptimize() {
       if (legs) {
         const route = legs.length > 1 ? join(legs) : legs[0];
         if (value === chosen) run.chosen = route;
-        else run.options.push(drawDeparture(route, value));
+        else run.options.push(drawDeparture(route, legs, value));
         markQuickest(run);
       }
       fitOptimize();
@@ -1764,7 +1751,7 @@ async function runOptimize() {
     }
   }
   // What came of it, after what the plan itself had to say
-  const note = (text) => status([state.said[0], text].filter(Boolean).join(" "), state.said[1]);
+  const note = (text) => status([planNotes(), text].filter(Boolean).join(" "), state.said[1]);
   const within = `within ${OPTIMIZE_REACH} hours`, pick = "Pick a route on the map to leave then.";
   if (!run.options.length) return note(`No other departure ${within} finds a way.`);
   const best = run.quickest?.route.summary;
@@ -1792,13 +1779,12 @@ addEventListener("pointerdown", (event) => (pointer = event.pointerType), true);
 
 // Another departure's route on the map: a thin line like an ensemble's, the
 // quickest in the accent colour. Pointed at, it says when it leaves and
-// arrives; clicked, the departure goes there and the route is planned anew.
-// A finger's first tap does what pointing does, and a second on the same
-// route what a click does.
-function drawDeparture(route, value) {
+// arrives; clicked, it is taken. A finger's first tap does what pointing
+// does, and a second on the same route what a click does.
+function drawDeparture(route, legs, value) {
   const run = state.departures, s = route.summary;
   const [line, track] = thinLine(route, departLayer);
-  const option = { route, value, line };
+  const option = { route, legs, value, line };
   const style = () => (run.quickest === option ? QUICKEST : FAN_QUIET);
   option.quieten = () => line.setStyle(style());
   // Pointed at or tapped through a wide line that does not show, as an
@@ -1824,9 +1810,7 @@ function drawDeparture(route, value) {
       run.tapped = option;
       return highlight();
     }
-    $("depart").value = value;
-    showDeparture();
-    plan();
+    takeDeparture(option);
   });
   return option;
 }
@@ -1918,23 +1902,112 @@ function drawMember(member) {
   member.boatShape = member.boat.getElement().querySelector("g");
 }
 
-// The legs of a finished plan routed again, between the same points and
-// through the same water, setting out at `depart`: each in its own forecast,
-// or in what `changed` makes of it
+// A leg of a finished plan routed again, from its `context`: between the same
+// points and through the same water, setting out at `depart` after the leg
+// `before`, if any, under engine if that ended so, in `wind`
+async function routeLeg(context, depart, before, wind) {
+  const { route, grid, land, current, tackPenalty, motorSpeed, motorWind } = context;
+  const p = route.points, end = p.lat.length - 1;
+  const input = {
+    start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
+    depart, grid, land, wind, current, tackPenalty, motorSpeed, motorWind, late: true,
+    motoring: Boolean(before?.points.motoring.at(-1)),
+  };
+  const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
+  return (await ask({ ask: "polish" })) ?? found;
+}
+
+// The legs of a finished plan routed again, setting out at `depart`: each in
+// its own forecast, or in what `changed` makes of it
 async function routeAgain(planned, depart, changed = (wind) => wind) {
   const legs = [];
-  for (const { route, grid, land, wind, current, tackPenalty, motorSpeed, motorWind } of planned.legs) {
-    const p = route.points, end = p.lat.length - 1;
-    const input = {
-      start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
-      depart, grid, land, wind: changed(wind), current, tackPenalty, motorSpeed, motorWind, late: true,
-      motoring: legs.length > 0 && Boolean(legs.at(-1).points.motoring.at(-1)),
-    };
-    const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
-    legs.push((await ask({ ask: "polish" })) ?? found);
-    depart = legs.at(-1).summary.arrive;
+  for (const context of planned.legs) {
+    const before = legs.at(-1);
+    legs.push(await routeLeg(context, before?.summary.arrive ?? depart, before, changed(context.wind)));
   }
   return legs;
+}
+
+// Looks at the stretches of a leg's route near the coast up close, where the
+// grid may have missed a cape or a shoal, and plans again any that run
+// aground. `context` is what the leg was planned with, and its `look` the
+// source of the depths to keep, if there is a depth to keep; `stillWanted`
+// throws once the route is wanted no longer.
+async function lookClose(route, { grid, land, wind, current, tackPenalty, motorSpeed, motorWind, look }, stillWanted) {
+  const draft = minDepth();
+  const masks = async (lons, lats) => {
+    const [fine, shallows] = await Promise.all([
+      landMask(lons, lats, 3).catch(() => null),
+      look ? shallowMask(lons, lats, draft, look).catch(() => null) : null,
+    ]);
+    if (!fine) return null; // no close look without the coastline
+    shallows?.shallow.forEach((marked, cell) => marked && (fine[cell] = 1));
+    return fine;
+  };
+  // Planned by the router, which keeps the last route it planned to polish
+  // it: so nothing is asked for a request that has been overtaken
+  const replan = async (start, end, depart, fineGrid, fineLand, motoring) => {
+    stillWanted();
+    // (a stretch past the end of the forecast has its last wind, as the route did)
+    const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty, motorSpeed, motorWind, motoring, late: true };
+    const piece = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
+    stillWanted();
+    return (await ask({ ask: "polish" })) ?? piece;
+  };
+  const clear = await keepOffLand(route, { grid, land, masks, replan });
+  stillWanted();
+  return clear;
+}
+
+// Takes another departure's route as the search found it: the departure goes
+// there and the route is on show at once, since it was planned and polished
+// on the plan's own grids, with the depths they were last given. Only the
+// plan's last step is still to do, the close look at the coast; the legs
+// after one that arrives at another time for it are routed again. Anything
+// gone wrong, and the departure is planned afresh.
+async function takeDeparture({ value, legs: found }) {
+  const planned = state.planned;
+  stopRouter();
+  const request = ++state.request;
+  const stillWanted = () => {
+    if (request !== state.request) throw new Stopped();
+  };
+  stop();
+  clearFan(); // (with no plan, the ensemble and the search wait for this one)
+  $("depart").value = value;
+  showDeparture();
+  state.planFraming = ""; // (the view moves only if the route would not fit)
+  const legs = found.slice(), count = legs.length;
+  const naming = (k) => (count > 1 ? `${letter(k)} to ${letter(k + 1)}: ` : "");
+  show(count > 1 ? join(legs) : legs[0]);
+  refreshWind();
+  try {
+    for (let k = 0; k < count; k++) {
+      const context = planned.legs[k], before = legs[k - 1], was = legs[k];
+      if (before && was.summary.depart !== before.summary.arrive) {
+        status(`${naming(k)}Planning…`);
+        legs[k] = await routeLeg(context, before.summary.arrive, before, context.wind);
+        stillWanted();
+      }
+      // (a leg without a close look in the plan has none here)
+      if ("look" in context) {
+        status(`${naming(k)}Checking the coast up close…`);
+        legs[k] = await lookClose(legs[k], context, stillWanted);
+      }
+      if (legs[k] !== was) {
+        const moment = state.hours;
+        show(count > 1 ? join(legs) : legs[0]);
+        seek(moment);
+      }
+    }
+  } catch (error) {
+    if (error instanceof Stopped) return;
+    if (!(error instanceof RouteError)) console.error(error);
+    return plan();
+  }
+  state.planned = { legs: planned.legs.map((context, k) => ({ ...context, route: legs[k] })) };
+  fitEnsemble();
+  status(planNotes(), state.said[1]);
 }
 
 // Routes the finished plan again, leg by leg between the same points and
