@@ -4,7 +4,7 @@ import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { distance, join, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
-import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, useModel, WeatherError } from "./wind.js";
+import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -1209,7 +1209,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   state.routeCurrent = current;
   // What the ensemble needs to route this leg again; the land takes on the
   // shallows below
-  leg.contexts[k] = { grid, land, current, tackPenalty: Number($("penalty").value) || 0 };
+  leg.contexts[k] = { grid, land, wind, current, tackPenalty: Number($("penalty").value) || 0 };
   const route = (ashore) => ask({ // `ashore` says what a pin was in, for errors
     ask: "plan",
     boat: state.boat.id,
@@ -1407,10 +1407,6 @@ function show(route) {
   const slow = Math.min(...legs), fast = Math.max(...legs);
   const shade = (speed) => ramp(SPEED_RAMP, fast > slow ? (speed - slow) / (fast - slow) : 1);
 
-  // The share of the passage the forecast covers; the rest is sailed in its
-  // last wind, and striped on the timeline
-  state.forecastShare = Math.min(Math.max((forecastRange()[1] - s.depart) / HOUR / s.hours, 0), 1);
-
   // The track on a white casing, one segment per leg, coloured by boat speed
   L.polyline(line, { color: "#fff", weight: 8, opacity: 0.95, interactive: false }).addTo(routeLayer);
   for (let i = 0; i < line.length - 1; i++) {
@@ -1507,14 +1503,14 @@ function profile(route) {
 function drawTrace() {
   const route = state.route;
   if (!route) return;
-  const p = route.points, total = route.summary.hours, kind = state.show;
+  const p = route.points, total = route.summary.hours, all = timelineHours(), kind = state.show;
   const trace = $("trace"), svg = trace.querySelector("svg");
   trace.className = kind;
   const knots = (value) => value.toFixed(kind === "current" ? 1 : 0);
   const range = (values) => [...new Set([Math.min(...values), Math.max(...values)].map(knots))].join("–");
 
   // Where each value falls along the chart, of a thousand
-  let xs = p.hours.map((hours) => (hours / total) * 1000), values, y = () => 0, base = 100, floor = (value) => value, label = "";
+  let xs = p.hours.map((hours) => (hours / all) * 1000), values, y = () => 0, base = 100, floor = (value) => value, label = "";
   // With an ensemble, the range of the wind its routes meet at each moment
   const band = [];
   if (kind === "default") {
@@ -1523,10 +1519,9 @@ function drawTrace() {
     values = p.tws;
     if (state.fan?.routes.length) {
       for (let i = 0; i <= 100; i++) {
-        const hours = (i / 100) * total;
-        const met = [whereAt(route, hours).tws, ...state.fan.routes.filter((member) => member.summary.hours >= hours)
-          .map((member) => whereAt(member, hours).tws)];
-        band.push([Math.min(...met), Math.max(...met)]);
+        const hours = (i / 100) * all;
+        const met = [route, ...state.fan.routes].filter((one) => one.summary.hours >= hours).map((one) => whereAt(one, hours).tws);
+        band.push(met.length ? [Math.min(...met), Math.max(...met)] : band.at(-1));
       }
     }
     const most = Math.max(...values, ...band.map(([, high]) => high), 1);
@@ -1544,7 +1539,7 @@ function drawTrace() {
     // of the chart, so that the shallows keep their shape
     const depths = profile(route), draft = minDepth();
     values = depths || [0, 0];
-    xs = values.map((_, i) => (i / (values.length - 1)) * 1000);
+    xs = values.map((_, i) => (i / (values.length - 1)) * (total / all) * 1000);
     const known = values.filter((depth) => depth !== null);
     const most = Math.max(Math.min(Math.max(...known, 1), Math.max(50, 10 * draft)), draft * 1.5);
     y = (value) => 4 + (Math.min(value ?? 0, most) / most) * 96;
@@ -1556,7 +1551,7 @@ function drawTrace() {
   }
   const at = (value, i) => `${xs[i].toFixed(1)},${y(value).toFixed(1)}`;
   // The area between the line and the base, split where it crosses it
-  const area = (keep) => (values.length ? `M0,${base}` + values.map((value, i) => `L${at(keep(value), i)}`).join("") + `L1000,${base}Z` : "");
+  const area = (keep) => (values.length ? `M0,${base}` + values.map((value, i) => `L${at(keep(value), i)}`).join("") + `L${xs.at(-1).toFixed(1)},${base}Z` : "");
   svg.querySelector(".line").setAttribute("d", values.map((value, i) => `${i ? "L" : "M"}${at(value, i)}`).join(""));
   svg.querySelector(".with").setAttribute("d", area(floor));
   svg.querySelector(".against").setAttribute("d", kind === "current" ? area((value) => Math.min(value, 0)) : "");
@@ -1574,6 +1569,15 @@ function drawTrace() {
 
 // --------------------------------------------------------------- ensemble
 
+// How long the timeline is: the passage, and with an ensemble on show, on to
+// the last of its routes to arrive, but no more than half as long again, so
+// that one straggler does not squeeze the passage itself
+const TIMELINE_STRETCH = 1.5;
+function timelineHours() {
+  const own = state.route.summary.hours;
+  return Math.min(Math.max(own, ...(state.fan?.routes ?? []).map(({ summary }) => summary.hours)), own * TIMELINE_STRETCH);
+}
+
 // Where a route is `hours` after it set out, and the wind it has there; once
 // it has arrived, its end
 function whereAt(route, hours) {
@@ -1585,6 +1589,7 @@ function whereAt(route, hours) {
     lat: p.lat[i] + (p.lat[i + 1] - p.lat[i]) * f,
     lon: p.lon[i] + (p.lon[i + 1] - p.lon[i]) * f,
     tws: p.tws[i],
+    heading: p.heading[i],
   };
 }
 
@@ -1595,64 +1600,78 @@ function fitEnsemble() {
   button.classList.toggle("busy", busy);
   // Under way it counts its routes, and stops at a click
   button.querySelector("span").textContent = busy ? `${fan.routes.length + fan.failed} of ${fan.total} · Stop` : "Ensemble";
+  const named = MODELS.find(({ id }) => id === model.ensemble)?.name;
   button.title = !model.ensemble
     ? `${model.name} has no ensemble. Auto, ECMWF, GFS and ICON have one.`
-    : `Route ${ENSEMBLE_SIZE} forecasts of the ensemble, to see how sure this route is`;
+    : fan && !busy && !fan.error
+      ? `${fan.routes.length} routes of the ${named} ensemble${fan.failed ? `; ${fan.failed} found no way` : ""}. The dots on the timeline are their arrivals.`
+      : `Route ${ENSEMBLE_SIZE} forecasts of the ${named} ensemble, to see how sure this route is`;
 }
 
 function clearFan() {
   state.planned = null;
   state.fan = null;
   fanLayer.clearLayers();
-  $("ensemble-note").textContent = "";
-  $("arrivals").hidden = true;
+  $("arrival-marks").replaceChildren();
   fitEnsemble();
 }
 
-// What the ensemble's routes say so far: when each arrives, as dots along a
-// line from the first arrival to the last, and the wind as a band
+// What the ensemble's routes say so far, on the timeline, which runs on
+// towards the last of them to arrive: a dot on its bar where each arrives, this route's
+// own in the accent colour, and the wind they meet as a band in the chart
 function showFan() {
   const fan = state.fan, route = state.route;
   if (!fan || !route) return;
-  const all = [route, ...fan.routes].map(({ summary }) => summary);
-  const first = Math.min(...all.map(({ arrive }) => arrive)), last = Math.max(...all.map(({ arrive }) => arrive));
-  $("arrivals").hidden = !fan.routes.length;
-  $("arrival-dots").replaceChildren(...all.map(({ arrive }, at) => {
-    const dot = document.createElement("i");
-    dot.style.left = `${last > first ? ((arrive - first) / (last - first)) * 100 : 50}%`;
-    dot.title = `${at ? "Ensemble" : "This route"}: ${shortClock.format(new Date(arrive))}`;
-    if (!at) dot.className = "own";
-    return dot;
+  const total = timelineHours();
+  $("arrival-marks").replaceChildren(...(fan.routes.length ? [route, ...fan.routes] : []).map(({ summary }, at) => {
+    const mark = document.createElement("i");
+    // (one that arrives after the timeline ends stands hollow at its end)
+    mark.style.left = `${Math.min(summary.hours / total, 1) * 100}%`;
+    mark.className = !at ? "own" : summary.hours > total ? "late" : "";
+    return mark;
   }));
-  $("arrival-first").textContent = shortClock.format(new Date(first));
-  $("arrival-last").textContent = last > first ? shortClock.format(new Date(last)) : "";
-
-  const model = MODELS.find(({ id }) => id === useModel().ensemble)?.name ?? "";
-  const lost = fan.failed ? `; ${fan.failed} found no way` : "";
-  $("ensemble-note").textContent = fan.error ?? (fan.busy ? "" : `${fan.routes.length} routes of the ${model} ensemble${lost}`);
+  if (fan.error) status(fan.error, true);
   fitEnsemble();
-  $("ensemble-note").classList.toggle("error", Boolean(fan.error));
   drawTrace();
+  seek(state.hours);
 }
 
 // A route of the ensemble on the map: a thin line that darkens where several
-// run together, and a dot that sails it with the timeline
+// run together, and a small boat that sails it with the timeline
 function drawMember(member) {
   const p = member.points, s = member.summary;
   const quiet = { color: "#1b2733", weight: 2, opacity: 0.3 };
-  const line = L.polyline(p.lat.map((lat, i) => [lat, p.lon[i]]), {
-    ...quiet, pane: "fan", lineJoin: "round", bubblingMouseEvents: false,
+  const track = p.lat.map((lat, i) => [lat, p.lon[i]]);
+  const line = L.polyline(track, { ...quiet, pane: "fan", lineJoin: "round", interactive: false }).addTo(fanLayer);
+  // Pointed at or tapped through a wide line that does not show, since the
+  // thin one is hard to hit; a click on it is not a click on the map
+  const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(fanLayer);
+  reach.bindTooltip(`Arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)} · ${s.distance.toFixed(1)} nm`, { sticky: true });
+  member.quieten = () => line.setStyle(quiet);
+  reach.on("mouseover click", () => {
+    for (const other of state.fan?.routes ?? []) other.quieten?.();
+    line.setStyle({ weight: 3, opacity: 0.9 });
+  });
+  reach.on("mouseout", member.quieten);
+  // Its boat, like the route's own but small and grey, and under it
+  member.boat = L.marker([p.lat[0], p.lon[0]], {
+    icon: L.divIcon({
+      className: "boat",
+      html:
+        '<svg width="18" height="18" viewBox="-15 -15 30 30"><g>' +
+        '<path d="M0,-13C5,-6 6,2 4,11H-4C-6,2 -5,-6 0,-13Z" fill="#6b7785" stroke="#fff" stroke-width="3"/>' +
+        "</g></svg>",
+      iconSize: [18, 18],
+    }),
+    interactive: false,
+    zIndexOffset: 300,
   }).addTo(fanLayer);
-  line.bindTooltip(`Arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)} · ${s.distance.toFixed(1)} nm`, { sticky: true });
-  line.on("mouseover", () => line.setStyle({ weight: 3, opacity: 0.9 }));
-  line.on("mouseout", () => line.setStyle(quiet));
-  member.dot = L.circleMarker([p.lat[0], p.lon[0]], {
-    pane: "fan", radius: 3, color: "#fff", weight: 1, fillColor: "#1b2733", fillOpacity: 0.8, interactive: false,
-  }).addTo(fanLayer);
+  member.boatShape = member.boat.getElement().querySelector("g");
 }
 
-// Routes the finished plan again in each forecast of the ensemble, leg by
-// leg between the same points and through the same water, and shows each
+// Routes the finished plan again, leg by leg between the same points and
+// through the same water, in its own forecast changed by as much as each
+// forecast of the ensemble differs from the unperturbed one, and shows each
 // route as it is found. A new plan, or the button again, stops it.
 async function runEnsemble() {
   const planned = state.planned, shown = state.route;
@@ -1675,15 +1694,17 @@ async function runEnsemble() {
     );
     if (!live()) return;
     fan.total = winds.length;
-    for (const wind of winds) {
+    // Each is the forecast the route was planned with, changed by as much as
+    // one forecast of the ensemble differs from its unperturbed one
+    for (const difference of winds) {
       const legs = [];
       try {
         let depart = shown.summary.depart;
-        for (const { route, grid, land, current, tackPenalty } of planned.legs) {
+        for (const { route, grid, land, wind, current, tackPenalty } of planned.legs) {
           const p = route.points, end = p.lat.length - 1;
           const input = {
             start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
-            depart, grid, land, wind, current, tackPenalty, late: true,
+            depart, grid, land, wind: perturbed(wind, difference), current, tackPenalty, late: true,
           };
           const found = await ask({ ask: "plan", boat: state.boat.id, input });
           const better = (await ask({ ask: "polish" })) ?? found;
@@ -1731,9 +1752,12 @@ fitEnsemble();
 function seek(hours) {
   const route = state.route;
   if (!route) return;
-  const p = route.points, total = route.summary.hours;
+  const p = route.points, total = timelineHours(), arrived = hours >= route.summary.hours && total > route.summary.hours;
   state.hours = Math.min(Math.max(hours, 0), total);
   $("time").value = Math.round((state.hours / total) * 1000);
+  // The share of the timeline the forecast covers; the rest is sailed in its
+  // last wind, and striped
+  state.forecastShare = Math.min(Math.max((forecastRange()[1] - route.summary.depart) / HOUR / total, 0), 1);
   // Colour the bar: played so far, still to come, and beyond the forecast.
   // The handle's centre stops half its width short of either end.
   const along = (share) => `calc(8px + (100% - 16px) * ${share})`;
@@ -1752,14 +1776,15 @@ function seek(hours) {
   ]);
   state.boatShape.setAttribute("transform", `rotate(${p.heading[i]})`);
   for (const member of state.fan?.routes ?? []) {
-    const { lat, lon } = whereAt(member, state.hours);
-    member.dot.setLatLng([lat, lon]);
+    const { lat, lon, heading } = whereAt(member, state.hours);
+    member.boat.setLatLng([lat, lon]);
+    member.boatShape.setAttribute("transform", `rotate(${heading})`);
   }
 
   const twa = Math.round(Math.abs(p.twa[i]));
   const tack = p.twa[i] > 0 ? "port tack" : "starboard tack";
   $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
-  $("now").textContent =
+  $("now").textContent = arrived ? "arrived · the ensemble sails on" :
     `${p.speed[i].toFixed(1)} kn` +
     // Over the ground, when a current makes a difference worth showing
     (Math.abs(p.sog[i] - p.speed[i]) >= 0.1 ? ` (${p.sog[i].toFixed(1)} over ground)` : "") +
@@ -1789,7 +1814,7 @@ function stop() {
 
 $("play").onclick = () => {
   if (state.playing) return stop();
-  const total = state.route.summary.hours;
+  const total = timelineHours();
   if (state.hours >= total) seek(0);
   state.playing = true;
   $("play").innerHTML = ICONS.pause;
@@ -1807,7 +1832,7 @@ $("play").onclick = () => {
 
 $("time").oninput = () => {
   stop();
-  seek(($("time").value / 1000) * state.route.summary.hours);
+  seek(($("time").value / 1000) * timelineHours());
 };
 
 // ------------------------------------------------------------------ start

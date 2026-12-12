@@ -74,12 +74,6 @@
         <span id="speed-max"></span>
         <small>boat speed, kn</small>
       </div>
-      <p id="ensemble-note" role="status"></p>
-      <div id="arrivals" hidden>
-        <small>Arrival: <i class="own"></i>this route <i></i>the ensemble's</small>
-        <div id="arrival-dots"></div>
-        <div class="ends"><span id="arrival-first"></span><span id="arrival-last"></span></div>
-      </div>
     </section>
 
     <section id="polar-box" class="extra">
@@ -111,7 +105,10 @@
           </button>
         </div>
       </div>
-      <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time along the passage">
+      <div id="bar">
+        <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time along the passage">
+        <div id="arrival-marks" aria-hidden="true"></div>
+      </div>
       <div class="readout">
         <strong id="clock"></strong>
         <span id="now"></span>

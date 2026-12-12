@@ -266,14 +266,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #stats dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
 #stats dd { margin: 0; font-size: 15px; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 #stats dd small { font-size: 12px; font-weight: 400; color: var(--muted); }
-#arrivals i { display: inline-block; width: 7px; height: 7px; background: #1b2733; border-radius: 50%; opacity: 0.4; }
-#arrivals i.own { background: var(--accent); opacity: 1; }
-#arrivals small { font-size: inherit; }
-#arrivals small i { margin: 0 4px 0 6px; }
-#arrival-dots { position: relative; height: 12px; margin: 0 4px 5px; border-bottom: 1px solid var(--line); }
-#arrival-dots i { position: absolute; bottom: -4px; margin-left: -3.5px; }
-#arrival-dots i.own { z-index: 1; box-shadow: 0 0 0 2px var(--surface); }
-#arrivals .ends { display: flex; justify-content: space-between; }
 .legend {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -284,13 +276,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 }
 .legend i { height: 6px; border-radius: 3px; }
 .legend small { grid-column: 1 / -1; color: var(--muted); text-align: center; }
-/* What the ensemble found, or what kept it from it, and when its routes
-   arrive: a key, a dot for each along a line from the first arrival to the
-   last, and those two times at its ends */
-#ensemble-note { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
-#ensemble-note:empty { display: none; }
-#ensemble-note.error { color: var(--danger); }
-#arrivals { margin: 6px 0 2px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 #polar { display: block; width: 100%; }
 .credit { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
@@ -390,6 +375,22 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #time, #depart { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
 #time:focus, #depart:focus { box-shadow: none; }
 
+/* Where the ensemble's routes arrive, as dots on the bar of the timeline,
+   which the handle's centre travels from 8px in to 8px short of its end:
+   this route's own arrival in the accent colour */
+#bar { position: relative; display: flex; }
+#arrival-marks { position: absolute; top: 50%; right: 8px; left: 8px; pointer-events: none; }
+#arrival-marks i {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  background: #5b6673;
+  border: 1.5px solid var(--surface);
+  border-radius: 50%;
+}
+#arrival-marks i.own { z-index: 1; background: var(--accent); }
+#arrival-marks i.late { background: var(--surface); border-color: #5b6673; }
 /* Both sliders draw their own bar, thin under a small handle: the part
    before the handle in the accent colour, and on the timeline, in stripes,
    the part of the passage beyond the forecast */

@@ -200,9 +200,15 @@ export const ENSEMBLE_SIZE = 10;
 const ENSEMBLE_POINTS = 5; // forecast points per axis: the ensembles are coarse
 let lastEnsemble = null; // { at, model, box, until, fields }
 
-// The first forecasts of the chosen model's ensemble over a box, each a field
-// like `fetchWind`'s, from midnight UTC today to the day of `until`, a time in
-// milliseconds, at the least.
+// How the first forecasts of the chosen model's ensemble differ from its
+// unperturbed one, over a box: each a field like `fetchWind`'s, but of the
+// difference in wind, from midnight UTC today to the day of `until`, a time
+// in milliseconds, at the least. `perturbed` adds one to a forecast.
+//
+// The ensemble is run on a coarser grid than the forecast, where a point by
+// the coast may stand on land and have little wind; its forecasts taken as
+// they are would all differ from the forecast in the same way. Their
+// differences from one another are what tells how sure the forecast is.
 //
 // Every forecast of the ensemble counts against the service's quota, some
 // forty for each point, so the grid is coarse and the days are few; the
@@ -230,10 +236,17 @@ export async function fetchEnsemble(box, until) {
   });
   const payload = await ask(`https://ensemble-api.open-meteo.com/v1/ensemble?${query}`, "ensemble forecast");
   const fields = [];
+  const control = read(payload, lats, lons, SOURCES.wind, SOURCES.wind.speed, SOURCES.wind.direction, "The ensemble");
   for (let member = 1; member <= ENSEMBLE_SIZE; member++) {
     const suffix = `_member${String(member).padStart(2, "0")}`;
     if (!(SOURCES.wind.speed + suffix in payload[0].hourly)) break;
-    fields.push(read(payload, lats, lons, SOURCES.wind, SOURCES.wind.speed + suffix, SOURCES.wind.direction + suffix, "The ensemble"));
+    const field = read(payload, lats, lons, SOURCES.wind, SOURCES.wind.speed + suffix, SOURCES.wind.direction + suffix, "The ensemble");
+    // (a forecast that ends before the unperturbed one, or after, differs as long as both run)
+    const steps = Math.min(field.hours.length, control.hours.length), frame = lats.length * lons.length;
+    field.hours = field.hours.slice(0, steps);
+    field.u = field.u.slice(0, steps * frame).map((u, at) => u - control.u[at]);
+    field.v = field.v.slice(0, steps * frame).map((v, at) => v - control.v[at]);
+    fields.push(field);
   }
   if (!fields.length) throw new WeatherError("The ensemble forecast came back empty.");
   lastEnsemble = {
@@ -241,6 +254,26 @@ export async function fetchEnsemble(box, until) {
     box: [lons[0], lats[0], lons.at(-1), lats.at(-1)],
   };
   return fields;
+}
+
+// A forecast with a difference from `fetchEnsemble` added: a field on the
+// forecast's own points and hours. Past the hours the difference runs, its
+// last one holds.
+export function perturbed(forecast, difference) {
+  const { lats, lons, hours } = forecast, frame = lats.length * lons.length;
+  const added = new GridWind(difference, lats, lons), offset = (forecast.start - difference.start) / HOUR;
+  const u = new Float32Array(forecast.u.length), v = new Float32Array(forecast.v.length);
+  let strongest = 0;
+  for (let step = 0; step < hours.length; step++) {
+    for (let cell = 0; cell < frame; cell++) {
+      const at = step * frame + cell;
+      added.at(hours[step] + offset, cell);
+      u[at] = forecast.u[at] + added.u;
+      v[at] = forecast.v[at] + added.v;
+      strongest = Math.max(strongest, Math.hypot(u[at], v[at]));
+    }
+  }
+  return { start: forecast.start, hours, lats, lons, u, v, strongest };
 }
 
 // Which two points of an ascending axis a value lies between, and how far
