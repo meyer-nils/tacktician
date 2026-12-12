@@ -158,6 +158,25 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .when button:hover:enabled { border-color: var(--accent); }
 .when button:disabled { color: var(--muted); cursor: default; opacity: 0.5; }
 #days { position: relative; height: 14px; margin: 0 8px; font-size: 10px; color: var(--muted); }
+/* The weather models as a row of chips, the one in use filled. They sit
+   with the passage, across the room kept for the swap button, so that a
+   small screen shows them with the panel folded. */
+#model { width: calc(100% + 44px); margin: 10px 0 0; }
+#models { display: flex; flex-wrap: wrap; gap: 2px; }
+#models button {
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+}
+#models button:hover:enabled { background: var(--line); }
+#models button:disabled { color: var(--muted); cursor: default; opacity: 0.45; }
+#models button[aria-checked="true"] { font-weight: 600; color: #fff; background: var(--accent); }
 #days span { position: absolute; padding-left: 3px; border-left: 1px solid var(--line); }
 
 .options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
@@ -447,6 +466,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
      map free; the rest opens below on demand */
   #panel:not(.open) .extra { display: none; }
   #panel:not(.open) .waypoints { margin-bottom: 0; border-bottom: 0; }
+  /* The models take one line, which slides sideways under a finger */
+  #model > span { display: none; }
+  #model { margin-top: 6px; }
+  #models { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #models::-webkit-scrollbar { display: none; }
   #more {
     display: block;
     width: calc(100% + 44px); /* across the room kept for the swap button */

@@ -4,7 +4,7 @@ import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { distance, join, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
-import { fetchWind, forecastRange, WeatherError } from "./wind.js";
+import { covers, fetchWind, forecastRange, MODELS, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -105,6 +105,7 @@ function remember() {
   localStorage.setItem("tacktician", JSON.stringify({
     stops: state.stops, boat: state.boat && state.boat.id,
     flow: state.flowKind,
+    model: useModel().id,
     depth: map.hasLayer(depthLayer),
   }));
 }
@@ -621,6 +622,48 @@ $("soonest").onclick = () => step(null);
 
 for (const id of ["depart", "penalty", "draft"]) $(id).onchange = () => plan();
 
+// The weather models to take the wind from, the one of the last visit chosen.
+// Another model redraws the wind on the map and plans the route again; the
+// departure keeps to what the model forecasts.
+function chooseModel(id) {
+  if (id === useModel().id) return false;
+  useModel(id);
+  for (const chip of $("models").children) chip.setAttribute("aria-checked", chip.value === id);
+  remember();
+  fitDeparture();
+  if (state.flowKind === "wind") {
+    state.view = null;
+    loadFlow();
+  }
+  return true;
+}
+
+// A model that does not reach every stop of the passage cannot be chosen,
+// and gives way to the automatic choice if it was
+function fitModels() {
+  for (const chip of $("models").children) {
+    const model = MODELS.find(({ id }) => id === chip.value);
+    chip.disabled = !covers(model, state.stops.map(({ at }) => at));
+    chip.title = chip.disabled ? `${model.name} does not reach this passage. ${model.about}` : model.about;
+    if (chip.disabled && model === useModel()) chooseModel(MODELS[0].id);
+  }
+}
+
+useModel(saved.model);
+for (const { id, name } of MODELS) {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.value = id;
+  chip.textContent = name;
+  chip.setAttribute("role", "radio");
+  chip.setAttribute("aria-checked", id === useModel().id);
+  chip.onclick = () => chooseModel(id) && plan();
+  $("models").append(chip);
+}
+fitModels();
+// On a small screen the chips slide sideways: start with the chosen one in sight
+$("models").querySelector('[aria-checked="true"]').scrollIntoView({ block: "nearest", inline: "center" });
+
 // The route on show as a GPX file, named for its departure
 $("gpx").onclick = () => {
   if (!state.route) return;
@@ -980,6 +1023,7 @@ function stopRouter() {
 
 async function plan() {
   if (!state.boat) return;
+  fitModels();
   stopRouter();
   const request = ++state.request;
   // A placed pin sets how the view follows this route; anything else, as needed

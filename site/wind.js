@@ -1,6 +1,40 @@
 // Wind and current forecasts from the Open-Meteo API.
 
 const FORECAST_DAYS = 7;
+// The weather models the wind can be taken from: what Open-Meteo calls each,
+// and how many days it reaches where that is less than a week.
+//
+// The regional ones are asked for as Open-Meteo's blend with a wider model,
+// so that a request reaching past their edge still succeeds. They are offered
+// only within their `area`, `[west, south, east, north]` and a little inside
+// the true edge, and for the two days all of them reach, so that inside it
+// the wind is the model's own.
+// Measured against the service in December 2026
+const AROME = [-8, 38.5, 12, 55], HARMONIE = [-13, 42, 19, 66], NORDIC = [5, 53.5, 26, 71.5];
+export const MODELS = [
+  { id: "best_match", name: "Auto", about: "The model Open-Meteo rates best for each place" },
+  { id: "ecmwf_ifs", name: "ECMWF", about: "ECMWF IFS, global at 9 km" },
+  { id: "gfs_seamless", name: "GFS", about: "NOAA GFS, global at 13 km, with HRRR at 3 km over the United States" },
+  { id: "icon_seamless", name: "ICON", about: "DWD ICON: D2 at 2 km around Germany, EU at 7 km over Europe, global at 11 km" },
+  { id: "ukmo_seamless", name: "UKMO", days: 6, about: "UK Met Office: UKV at 2 km around Britain, global at 10 km. Six days." },
+  { id: "meteofrance_seamless", name: "AROME", days: 2, area: AROME, about: "Météo-France AROME at 1.5 km, around France. Two days." },
+  { id: "knmi_seamless", name: "HARMONIE", days: 2, area: HARMONIE, about: "KNMI HARMONIE AROME at 5.5 km over Europe, 2 km around the Netherlands. Two days." },
+  { id: "metno_seamless", name: "MET Nordic", days: 2, area: NORDIC, about: "MET Norway at 1 km, over Scandinavia and the Baltic. Two days." },
+];
+
+// Whether a model reaches every one of some `[lat, lon]` points
+export function covers({ area }, points) {
+  return !area || points.every(([lat, lon]) => lon >= area[0] && lat >= area[1] && lon <= area[2] && lat <= area[3]);
+}
+
+let model = MODELS[0];
+const ends = new Map(); // model id -> the last hour its latest forecast held
+
+// Takes the wind from another model, by its id; one not known leaves it be
+export function useModel(id) {
+  model = MODELS.find((known) => known.id === id) ?? model;
+  return model;
+}
 // Open-Meteo counts every point as a call against its free quota (600 a minute,
 // 10,000 a day for each visitor), so the grid requested is kept small.
 const MAX_POINTS = 6; // forecast points per axis
@@ -9,10 +43,13 @@ const HOUR = 3600000;
 
 export class WeatherError extends Error {}
 
-// The span of the live forecast in milliseconds: from midnight UTC today
+const days = () => model.days ?? FORECAST_DAYS;
+
+// The span of the live wind forecast in milliseconds: from midnight UTC
+// today to the model's last hour, or the last it gave if it ran short
 export function forecastRange() {
   const start = Math.floor(Date.now() / (24 * HOUR)) * 24 * HOUR;
-  return [start, start + (FORECAST_DAYS * 24 - 1) * HOUR];
+  return [start, Math.min(start + (days() * 24 - 1) * HOUR, ends.get(model.id) ?? Infinity)];
 }
 
 // Compass direction the wind blows from, in degrees
@@ -71,13 +108,13 @@ const caches = { wind: [], current: [] }; // [fetched at, field]
 // about as finely as a new one would, which spares the service's quota.
 // `perSide` is the most forecast points asked for along each side.
 export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
-  const source = SOURCES[kind];
+  const source = SOURCES[kind], chosen = kind === "wind" ? model : null;
   const west = Math.max(box[0], -180), south = Math.max(box[1], -90);
   const east = Math.min(box[2], 180), north = Math.min(box[3], 90);
   const lons = axis(west, east, perSide), lats = axis(south, north, perSide);
   caches[kind] = caches[kind].filter(([at]) => Date.now() - at < CACHE_MS);
   for (const [, field] of caches[kind]) {
-    if (field.lons[0] <= west && field.lons.at(-1) >= east &&
+    if (field.model === chosen?.id && field.lons[0] <= west && field.lons.at(-1) >= east &&
         field.lats[0] <= south && field.lats.at(-1) >= north &&
         spacing(field.lons) <= 2 * spacing(lons) && spacing(field.lats) <= 2 * spacing(lats)) {
       return field;
@@ -89,9 +126,10 @@ export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
     latitude: points.map(([lat]) => lat.toFixed(1)).join(","),
     longitude: points.map(([, lon]) => lon.toFixed(1)).join(","),
     ...source.query,
-    forecast_days: FORECAST_DAYS,
+    forecast_days: chosen ? days() : FORECAST_DAYS,
     timezone: "GMT",
   });
+  if (chosen) query.set("models", chosen.id);
   let response;
   try {
     response = await fetch(`${source.address}?${query}`);
@@ -107,7 +145,17 @@ export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
   if (!response.ok) throw new WeatherError(`The ${source.name} failed (${response.status}).`);
   const payload = [await response.json()].flat();
 
-  const times = payload[0].hourly.time.map((time) => Date.parse(`${time}Z`));
+  let times = payload[0].hourly.time.map((time) => Date.parse(`${time}Z`));
+  if (chosen) {
+    // A model's run may end before the days asked for; the hours after it
+    // come back empty and are left out, so its last wind holds from there
+    const speeds = payload.map((point) => point.hourly[source.speed]);
+    let last = times.length;
+    while (last > 0 && speeds.every((speed) => speed[last - 1] == null)) last--;
+    if (!last) throw new WeatherError(`${chosen.name} has no forecast here. Try another model.`);
+    times = times.slice(0, last);
+    ends.set(chosen.id, times[last - 1]);
+  }
   const frame = points.length, sign = source.towards ? 1 : -1;
   const u = new Float32Array(times.length * frame), v = new Float32Array(times.length * frame);
   let strongest = 0;
@@ -125,6 +173,7 @@ export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
     start: times[0],
     hours: times.map((time) => (time - times[0]) / HOUR),
     lats, lons, u, v, strongest,
+    model: chosen?.id,
   };
   caches[kind].push([Date.now(), field]);
   return field;
