@@ -9,6 +9,9 @@
   --danger: #b42318;
   --radius: 14px;
   --shadow: 0 6px 24px rgba(22, 32, 43, 0.14);
+  /* A magnifier, faint and clear: it marks the fields that search */
+  --magnifier: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b4bcc6' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5' cy='5' r='3.6'/%3E%3Cpath d='M7.7 7.7 11 11'/%3E%3C/svg%3E");
+  --magnifier-clear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%235b6673' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5' cy='5' r='3.6'/%3E%3Cpath d='M7.7 7.7 11 11'/%3E%3C/svg%3E");
 }
 
 * { box-sizing: border-box; }
@@ -54,29 +57,24 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
 .waypoint {
   display: flex;
   gap: 10px;
-  align-items: baseline;
+  align-items: center;
   padding: 3px 0;
 }
-.waypoint .pin { align-self: center; }
 .waypoint .pin + span { flex: none; width: 34px; } /* so that the names start in line */
+/* A place is searched for in a box like the boat's, a little lower to keep
+   the passage compact */
 .waypoint input {
   flex: 1;
   min-width: 0;
-  height: 24px;
-  padding: 0 20px 0 3px;
-  margin: 0 -4px 0 0;
-  font-size: 12px;
+  height: 28px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  color: var(--muted);
   text-overflow: ellipsis;
-  cursor: pointer;
-  /* a magnifier, faint until pointed at, says the place can be searched for */
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23b4bcc6' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5' cy='5' r='3.6'/%3E%3Cpath d='M7.7 7.7 11 11'/%3E%3C/svg%3E") no-repeat right 6px center / 11px;
-  border-color: transparent;
-  border-radius: 6px;
 }
-.waypoint input:hover { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%235b6673' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='5' cy='5' r='3.6'/%3E%3Cpath d='M7.7 7.7 11 11'/%3E%3C/svg%3E"); border-color: var(--line); }
-.waypoint input:focus { color: var(--ink); cursor: text; background: var(--surface); }
+/* The fields that search, for a place or a boat, show a magnifier at their
+   end, faint until pointed at or typed in */
+.waypoint input, #boat { padding-right: 28px; background: var(--surface) var(--magnifier) no-repeat right 9px center / 12px; }
+.waypoint input:hover, .waypoint input:focus, #boat:hover, #boat:focus { background-image: var(--magnifier-clear); }
 
 .pin {
   display: grid;
@@ -95,7 +93,7 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
 
 .waypoint .side {
   position: absolute;
-  top: 1px;
+  top: 3px;
   right: -42px;
   width: 28px;
   height: 28px;
@@ -545,7 +543,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   #now { display: none; }
 }
 
-.place-list { top: 28px; right: -44px; }
+.place-list { top: 34px; right: -44px; }
 
 /* Legs still to be planned, between their pins */
 .leaflet-overlay-pane path.to-plan { stroke-dasharray: 2 8; }
