@@ -65,6 +65,15 @@ export class Polar {
     }
   }
 
+  // The same boat sailed at a share of its speeds, as by a crew in no hurry
+  scaled(factor) {
+    if (factor === 1) return this;
+    return Object.assign(Object.create(Polar.prototype), this, {
+      table: this.table.map((speed) => speed * factor),
+      curves: this.curves.map((curve) => curve.map((speed) => speed * factor)),
+    });
+  }
+
   // Where the row for a wind speed starts in `table`
   row(tws) {
     return Math.min(Math.round(tws / TWS_STEP), this.rows - 1) * 360;

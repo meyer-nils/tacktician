@@ -135,6 +135,10 @@ input, select {
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(11, 95, 165, 0.15); }
 
 .field > .heading { display: flex; gap: 4px; align-items: baseline; }
+/* (the value a slider stands at, at the far end of its heading) */
+#pace-label { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.options { margin-bottom: 12px; }
+.options .field { margin-bottom: 0; }
 #soonest {
   padding: 0;
   margin-left: auto;
@@ -369,8 +373,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #ensemble svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #gpx:hover, #ensemble:hover:enabled { text-decoration: underline; }
 #ensemble:disabled { cursor: default; opacity: 0.4; }
-#time, #depart { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
-#time:focus, #depart:focus { box-shadow: none; }
+#time, #depart, #pace { height: 20px; padding: 0; border: 0; accent-color: var(--accent); }
+#time:focus, #depart:focus, #pace:focus { box-shadow: none; }
 
 /* Where the ensemble's routes arrive, as dots on the bar of the timeline,
    which the handle's centre travels from 8px in to 8px short of its end:
@@ -391,7 +395,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 /* Both sliders draw their own bar, thin under a small handle: the part
    before the handle in the accent colour, and on the timeline, in stripes,
    the part of the passage beyond the forecast */
-#time, #depart {
+#time, #depart, #pace {
   --played: 8px;
   --known: 100%;
   --bar:
@@ -400,9 +404,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   appearance: none;
   background: transparent;
 }
-#time::-webkit-slider-runnable-track, #depart::-webkit-slider-runnable-track { height: 6px; background: var(--bar); border-radius: 3px; }
-#time::-moz-range-track, #depart::-moz-range-track { height: 6px; background: var(--bar); border-radius: 3px; }
-#time::-webkit-slider-thumb, #depart::-webkit-slider-thumb {
+#time::-webkit-slider-runnable-track, #depart::-webkit-slider-runnable-track, #pace::-webkit-slider-runnable-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-moz-range-track, #depart::-moz-range-track, #pace::-moz-range-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-webkit-slider-thumb, #depart::-webkit-slider-thumb, #pace::-webkit-slider-thumb {
   width: 16px;
   height: 16px;
   margin-top: -5px;
@@ -412,7 +416,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-radius: 50%;
   box-shadow: 0 1px 3px rgba(22, 32, 43, 0.4);
 }
-#time::-moz-range-thumb, #depart::-moz-range-thumb {
+#time::-moz-range-thumb, #depart::-moz-range-thumb, #pace::-moz-range-thumb {
   width: 12px;
   height: 12px;
   background: var(--accent);

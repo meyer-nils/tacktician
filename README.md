@@ -20,8 +20,8 @@ hard limits, so the route can actually be sailed, tacks and all.
 - **Choose the wind model:** Open-Meteo's own choice, ECMWF, GFS, ICON or UKMO
   anywhere, and AROME, HARMONIE or MET Nordic where they reach the whole
   passage, for the two days they run.
-- **Set the options:** the seconds a tack or gybe costs, and the least depth to
-  sail in.
+- **Set the options:** the seconds a tack or gybe costs, the least depth to
+  sail in, and how hard the boat is sailed, as a share of its polar's speeds.
 - **Play the passage back** on the timeline, or **download it as GPX**. A switch
   there sets what the map and the chart over the timeline show: the wind, the
   current, or the depth with the sea bed under the route.

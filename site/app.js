@@ -121,6 +121,7 @@ function remember() {
     stops: state.stops, boat: state.boat && state.boat.id,
     show: state.show,
     model: useModel().id,
+    pace: Number($("pace").value),
   }));
 }
 
@@ -551,8 +552,26 @@ function drawPolar(curves) {
   state.polarPoint = point;
 }
 
+// How hard the boat is sailed: the share of its polar's speeds it makes, as
+// the slider says, and as it was left on the last visit
+const pace = () => Number($("pace").value) / 100;
+function showPace() {
+  const slider = $("pace");
+  $("pace-label").textContent = `${slider.value}% of the polar`;
+  // (the handle's centre stops half its width short of either end of the bar)
+  slider.style.setProperty("--played", `calc(8px + (100% - 16px) * ${(slider.value - slider.min) / (slider.max - slider.min)})`);
+}
+if (saved.pace >= Number($("pace").min) && saved.pace <= Number($("pace").max)) $("pace").value = saved.pace;
+showPace();
+$("pace").oninput = showPace;
+$("pace").onchange = () => {
+  if (!state.boat) return;
+  chooseBoat(state.boat.id);
+  plan();
+};
+
 function chooseBoat(id) {
-  const polar = state.boats.polar(id);
+  const polar = state.boats.polar(id).scaled(pace());
   state.boat = { ...state.boats.list[id], polar };
   $("boat").value = boatName(state.boat);
   drawPolar(polar.chart());
@@ -1218,7 +1237,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   leg.contexts[k] = { grid, land, wind, current, tackPenalty: Number($("penalty").value) || 0 };
   const route = (ashore) => ask({ // `ashore` says what a pin was in, for errors
     ask: "plan",
-    boat: state.boat.id,
+    boat: state.boat.id, pace: pace(),
     input: {
       start: pins.start,
       end: pins.end,
@@ -1289,7 +1308,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
       stillWanted();
       // (a stretch past the end of the forecast has its last wind, as the route did)
       const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty: Number($("penalty").value) || 0, late: true };
-      const piece = await ask({ ask: "plan", boat: state.boat.id, input });
+      const piece = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
       stillWanted();
       return (await ask({ ask: "polish" })) ?? piece;
     };
@@ -1712,7 +1731,7 @@ async function runEnsemble() {
             start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
             depart, grid, land, wind: perturbed(wind, difference), current, tackPenalty, late: true,
           };
-          const found = await ask({ ask: "plan", boat: state.boat.id, input });
+          const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
           const better = (await ask({ ask: "polish" })) ?? found;
           legs.push(better);
           depart = better.summary.arrive;

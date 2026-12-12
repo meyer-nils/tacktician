@@ -1,7 +1,8 @@
 // Plans routes away from the page, so that the map and its animation carry on
 // while the search runs.
 //
-// Asked to `plan`, with the router's input and a boat's number, it answers
+// Asked to `plan`, with the router's input, a boat's number and the `pace` it
+// is sailed at, a share of its polar's speeds, it answers
 // with the route; asked to `polish`, with the last route polished, or null if
 // that is no quicker. The page stops a search it no longer needs by ending
 // the worker and starting another.
@@ -15,11 +16,11 @@ let last = null; // the last route planned, which `polish` works on
 // A route without its `polish`, which stays here
 const bare = ({ polish, ...route }) => route;
 
-self.onmessage = async ({ data: { id, ask, input, boat } }) => {
+self.onmessage = async ({ data: { id, ask, input, boat, pace = 1 } }) => {
   try {
     if (ask === "plan") {
       last = null;
-      last = plan({ ...input, polar: (await boats).polar(boat) });
+      last = plan({ ...input, polar: (await boats).polar(boat).scaled(pace) });
       postMessage({ id, route: bare(last) });
     } else {
       const better = last && last.polish();
