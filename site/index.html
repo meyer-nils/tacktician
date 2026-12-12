@@ -68,6 +68,16 @@
 
     <section id="result" class="extra" hidden>
       <dl id="stats"></dl>
+      <div id="ensemble-row">
+        <button id="ensemble" type="button" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13Q3.5 3.5 13 3M3 13 13 3M3 13Q12.5 12.5 13 3"/><circle cx="3" cy="13" r="1.7"/><circle cx="13" cy="3" r="1.7"/></svg>Ensemble</button>
+        <span id="ensemble-note" role="status"></span>
+      </div>
+      <div id="arrivals" hidden>
+        <small>Arrival: <i class="own"></i>this route <i></i>the ensemble's</small>
+        <div id="arrival-dots"></div>
+        <div class="ends"><span id="arrival-first"></span><span id="arrival-last"></span></div>
+      </div>
       <div class="legend">
         <span id="speed-min"></span>
         <i></i>
@@ -89,6 +99,7 @@
       <div id="trace">
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           <line class="zero" x1="0" x2="1000"></line>
+          <path class="band"></path>
           <path class="with"></path>
           <path class="against"></path>
           <path class="line"></path>
