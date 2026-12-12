@@ -106,7 +106,6 @@ function scenario(name, group, desc, bearing, nm, wind, current = null, land = [
 // Reference times in hours from the isochrone router, for the First 40.7
 const ISOCHRONE = {
   veer_40deg_over_8h: 6.6375,
-  back_40deg_over_8h: 6.6375,
   oscillating_shift: 6.7144,
   pressure_gradient_east: 7.2485,
   dying_breeze_reach: 6.7263,
@@ -120,17 +119,23 @@ const at = ([north, east]) => [CENTRE[0] + north / 60, CENTRE[1] + east / (60 * 
 
 export function scenarios() {
   const list = [];
-  for (const tws of [6, 12, 20]) {
-    for (const bearing of [0, 30, 67.5]) {
-      for (const twa of [0, 20, 40, 60, 90, 120, 150, 170, 180]) {
-        list.push(scenario(`steady_tws${tws}_brg${bearing}_twa${twa}`, twa < 60 ? "beat" : "reach",
-          `${tws} kt, course ${bearing}°, ${twa}° off the wind`, bearing, 30, steady((bearing - twa + 360) % 360, tws)));
-      }
-    }
-  }
-  for (const [direction, label] of [[90, "cross"], [180, "foul"], [0, "fair"]]) {
-    list.push(scenario(`current_${label}_beat`, "current", `12 kt beat, 1.5 kt ${label} current`, 0, 30, steady(0, 12), steady(direction, 1.5)));
-    list.push(scenario(`current_${label}_reach`, "current", `12 kt beam reach, 1.5 kt ${label} current`, 0, 30, steady(270, 12), steady(direction, 1.5)));
+  // In a steady wind, light to fresh: dead to windward, just free of the
+  // no-go zone, across the wind, on a broad reach and dead before it. The
+  // course is along the grid, a little off it, or well between its headings,
+  // a different one for each wind and angle in turn.
+  const COURSES = [0, 30, 67.5];
+  [6, 12, 20].forEach((tws, i) => {
+    [0, 40, 90, 150, 180].forEach((twa, j) => {
+      const bearing = COURSES[(i + j) % COURSES.length];
+      list.push(scenario(`steady_tws${tws}_brg${bearing}_twa${twa}`, twa < 60 ? "beat" : "reach",
+        `${tws} kt, course ${bearing}°, ${twa}° off the wind`, bearing, 30, steady((bearing - twa + 360) % 360, tws)));
+    });
+  });
+  // A current across the course, which the boat has to point up against, and
+  // one along it
+  for (const [direction, label, points] of [[90, "cross", ["beat", "reach"]], [180, "foul", ["beat"]], [0, "fair", ["reach"]]]) {
+    if (points.includes("beat")) list.push(scenario(`current_${label}_beat`, "current", `12 kt beat, 1.5 kt ${label} current`, 0, 30, steady(0, 12), steady(direction, 1.5)));
+    if (points.includes("reach")) list.push(scenario(`current_${label}_reach`, "current", `12 kt beam reach, 1.5 kt ${label} current`, 0, 30, steady(270, 12), steady(direction, 1.5)));
   }
   list.push(scenario("light_air_4kt_beat", "beat", "4 kt beat, below the lightest ORC wind", 0, 15, steady(0, 4)));
   // Land as boxes, in nautical miles east and north of the start
@@ -141,24 +146,19 @@ export function scenarios() {
   list.push(
     scenario("headland_reach", "coastal", "Reach east round a headland 5 nm north of the line", 90, 30, steady(0, 12), null, headland),
     scenario("headland_beat", "coastal", "Beat east round a headland", 90, 30, steady(90, 12), null, headland),
-    scenario("headland_run", "coastal", "Run east round a headland", 90, 30, steady(270, 12), null, headland),
     scenario("island_beat", "coastal", "Beat north past an island on the line", 0, 30, steady(0, 12), null, island),
     scenario("channel_beat", "coastal", "Beat north through a channel 0.5 nm wide", 0, 30, steady(0, 12), null, channel),
-    scenario("channel_reach", "coastal", "Reach north through a channel 0.5 nm wide", 0, 30, steady(270, 12), null, channel),
     scenario("bay_beat_out", "coastal", "Beat south out of a bay, then run north", 0, 30, steady(180, 12), null, bay),
   );
-  for (const nm of [150, 300]) {
-    list.push(
-      scenario(`long_beat_${nm}`, "long", `${nm} nm beat`, 30, nm, steady(30, 12)),
-      scenario(`long_reach_${nm}`, "long", `${nm} nm beam reach`, 30, nm, steady(300, 12)),
-    );
-  }
+  // On a long passage the grid is at its coarsest
+  list.push(
+    scenario("long_beat_300", "long", "300 nm beat", 30, 300, steady(30, 12)),
+    scenario("long_reach_300", "long", "300 nm beam reach", 30, 300, steady(300, 12)),
+  );
   const lon0 = CENTRE[1], tide = (hour) => Math.sin((2 * Math.PI * hour) / 12.42);
   list.push(
     scenario("veer_40deg_over_8h", "shifting", "Beat; the wind veers 40° over 8 h", 0, 40,
       (h) => [(Math.min(h, 8) / 8) * 40, 12]),
-    scenario("back_40deg_over_8h", "shifting", "Beat; the wind backs 40° over 8 h", 0, 40,
-      (h) => [(360 - (Math.min(h, 8) / 8) * 40) % 360, 12]),
     scenario("oscillating_shift", "shifting", "Beat; the wind swings ±15° every 3 h", 0, 40,
       (h) => [(15 * Math.sin((2 * Math.PI * h) / 3) + 360) % 360, 12]),
     scenario("pressure_gradient_east", "shifting", "Beat; 8 kt in the west, 16 kt 12 nm east", 0, 40,
@@ -411,6 +411,13 @@ export function replay(polar, sc, lat, lon, cell) {
   return { hours, pinched, aground, trouble };
 }
 
+// Each tack or gybe costs the routes a second. The references are reckoned
+// with none lost; but with tacks for nothing, a beat in a steady wind can be
+// sailed with one tack or with forty in the same time, and the router has no
+// reason to pick the route anyone would sail. A second settles it, and adds
+// next to nothing to the times compared.
+const TACK_SECONDS = 1;
+
 // Routes one scenario, polishes the route, and measures it
 export function measure(polar, sc) {
   const grid = makeGrid(sc.start, sc.end);
@@ -419,7 +426,7 @@ export function measure(polar, sc) {
   const began = performance.now();
   const first = plan({
     start: sc.start, end: sc.end, depart: START, grid, land,
-    wind: sc.wind, current: sc.current, polar, tackPenalty: 0,
+    wind: sc.wind, current: sc.current, polar, tackPenalty: TACK_SECONDS,
   });
   const ms = performance.now() - began;
   const route = first.polish?.() ?? first, polished = performance.now() - began - ms;

@@ -62,7 +62,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
 Open <http://127.0.0.1:8000>. The tests run at `/tests/`; the benchmark at
-`/tests/bench.html` plans about a hundred passages and compares them with the
+`/tests/bench.html` plans some thirty passages and compares them with the
 quickest possible. `python3 scripts/build_boats.py` rebuilds the boat data from
 `boats.json`. Every push to `main` publishes the site to GitHub Pages.
 

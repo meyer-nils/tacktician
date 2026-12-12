@@ -15,7 +15,7 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 
 - Tests: <http://127.0.0.1:8000/tests/>. The page title turns to PASSED or
   FAILED.
-- Benchmark: <http://127.0.0.1:8000/tests/bench.html> plans about a hundred
+- Benchmark: <http://127.0.0.1:8000/tests/bench.html> plans some thirty
   passages and compares them with the quickest possible.
 
 ## Data and deployment
