@@ -22,6 +22,9 @@ hard limits, so the route can actually be sailed, tacks and all.
   passage, for the two days they run.
 - **Set the options:** the seconds a tack or gybe costs, the least depth to
   sail in, and how hard the boat is sailed, as a share of its polar's speeds.
+  In a wind lighter than you choose, the boat motors, at a speed of your
+  choosing, and sails again once the wind is back to hold for an hour;
+  the map shows those stretches dashed.
 - **Play the passage back** on the timeline, or **download it as GPX**. A switch
   there sets what the map and the chart over the timeline show: the wind, the
   current, or the depth with the sea bed under the route.

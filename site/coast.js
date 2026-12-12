@@ -90,8 +90,9 @@ function joins(from, to, grid, land) {
 //
 // `grid` and `land` are what the route was planned on. `masks(lons, lats)`
 // gives the land, and the water too shallow, on a fine grid, or nothing if it
-// cannot, and `replan(start, end, depart, grid, land)` plans a stretch on
-// one. A stretch whose close look or new plan fails is left as it was.
+// cannot, and `replan(start, end, depart, grid, land, motoring)` plans a
+// stretch on one, which the boat comes to under engine or not. A stretch
+// whose close look or new plan fails is left as it was.
 export async function keepOffLand(route, { grid, land, masks, replan }) {
   const HOUR = 3600000;
   // The grid just over each stretch, and what is ashore on it: asked for a
@@ -133,7 +134,7 @@ export async function keepOffLand(route, { grid, land, masks, replan }) {
           fineLand = await masks(fine.lons, fine.lats);
           if (!fineLand) break;
         }
-        piece = await replan(at(p, a), at(p, b), route.summary.depart + p.hours[a] * HOUR, fine, fineLand);
+        piece = await replan(at(p, a), at(p, b), route.summary.depart + p.hours[a] * HOUR, fine, fineLand, a > 0 && Boolean(p.motoring[a - 1]));
       } catch (error) {
         if (error instanceof RouteError) continue;
         throw error;

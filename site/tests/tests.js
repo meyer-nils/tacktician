@@ -261,6 +261,41 @@ const tests = {
     near(summary.hours, distance(START, end) / 7, 0.01, "duration");
   },
 
+  "the engine runs only in a wind too light to sail in"() {
+    // In 12 knots of wind, more than three, the boat beats
+    const end = [0.5, 0], motor = { motorSpeed: 5, motorWind: 3 };
+    const sailed = route(end, steady(0), motor);
+    check(!sailed.points.motoring.some(Boolean) && sailed.summary.motorHours === 0, "motored in a sailing breeze");
+    check(sailed.summary.tacks >= 1, "did not beat");
+    // In a knot of wind it motors straight there
+    const calm = route(end, steady(0, 1), motor);
+    check(calm.points.motoring.every(Boolean) && calm.summary.tacks === 0, "sailed in next to no wind");
+    near(calm.summary.hours, distance(START, end) / 5, 0.01, "duration");
+    near(calm.summary.motorHours, calm.summary.hours, 1e-9, "hours under engine");
+  },
+
+  "the engine, once started, runs until the wind is back to hold"() {
+    // A reach in a wind from the east of so many knots, one hour after the
+    // other, with the engine started in less than 3.8: where it motors, where it sails
+    const reach = (knots, options = {}) => {
+      const wind = steady(90), frames = knots.map((speed) => steady(90, speed));
+      for (const key of ["u", "v"]) wind[key] = Float32Array.from(frames.flatMap((frame) => [...frame[key].slice(0, 4)]));
+      wind.hours = knots.map((_, hour) => 12 + hour);
+      wind.strongest = Math.max(...knots);
+      const { points } = route([0.5, 0], wind, { motorSpeed: 5, motorWind: 3.8, ...options });
+      const went = points.motoring.slice(0, -1).map((on) => (on ? "m" : "s")).join("").replace(/(.)\1+/g, "$1");
+      return (expected, what) => check(went === expected, `${what}: ${went}`);
+    };
+    reach([4, 4])("s", "in a wind to sail in");
+    reach([3, 3])("m", "in too light a wind");
+    reach([12, 12, 12, 12, 1])("sm", "as the wind dies");
+    reach([3, 30])("ms", "as the wind fills in");
+    // A wind that is back for less than an hour at a time does not stop it
+    const gusty = [4, 3, 4, 3, 4, 3, 4, 3, 4, 3];
+    reach(gusty)("sm", "in a gusty wind");
+    reach(gusty, { motoring: true })("m", "in a gusty wind, setting out under engine");
+  },
+
   "the route goes around land"() {
     // A wall across the direct line, open at its northern end
     const isLand = (lon, lat) => Math.abs(lon - 0.25) < 0.02 && lat < 0.1;

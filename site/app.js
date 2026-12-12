@@ -11,6 +11,7 @@ const SVG = "http://www.w3.org/2000/svg";
 
 // Slow to fast boat speed
 const SPEED_RAMP = ["#a5d8c8", "#3aa99a", "#1f77a8", "#1b2a6b"];
+const MOTOR_COLOR = "#c2410c"; // the route where the boat motors
 const PLAYBACK_SECONDS = 12;
 
 const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
@@ -122,6 +123,7 @@ function remember() {
     show: state.show,
     model: useModel().id,
     pace: Number($("pace").value),
+    motor: [$("motor-wind").value, $("motor-speed").value],
   }));
 }
 
@@ -665,6 +667,15 @@ $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
 
 for (const id of ["depart", "penalty", "draft"]) $(id).onchange = () => plan();
+// The motor's two numbers, as they were left on the last visit: empty ones too
+["motor-wind", "motor-speed"].forEach((id, which) => {
+  const field = $(id), was = saved.motor?.[which];
+  if (was === "" || (Number(was) >= Number(field.min) && Number(was) <= Number(field.max))) field.value = was;
+  field.onchange = () => {
+    remember();
+    plan();
+  };
+});
 
 // The weather models to take the wind from, the one of the last visit chosen.
 // Another model redraws the wind on the map and plans the route again; the
@@ -1046,6 +1057,12 @@ requestAnimationFrame(drawFlow);
 
 // ------------------------------------------------------------------ depth
 
+// The engine, as the router takes it: the boat's speed under it, and the wind
+// speed below which it is started. Without either, the boat only sails.
+function motor() {
+  const wind = Math.max(Number($("motor-wind").value) || 0, 0);
+  return { motorSpeed: wind ? Math.max(Number($("motor-speed").value) || 0, 0) : 0, motorWind: wind };
+}
 const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
 
 // What the shading stands for: a bar running down, from the top shallow, as
@@ -1234,7 +1251,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
   state.routeCurrent = current;
   // What the ensemble needs to route this leg again; the land takes on the
   // shallows below
-  leg.contexts[k] = { grid, land, wind, current, tackPenalty: Number($("penalty").value) || 0 };
+  leg.contexts[k] = { grid, land, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor() };
   const route = (ashore) => ask({ // `ashore` says what a pin was in, for errors
     ask: "plan",
     boat: state.boat.id, pace: pace(),
@@ -1243,11 +1260,13 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
       end: pins.end,
       depart: leg.depart,
       late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
+      motoring: k > 0 && Boolean(leg.legs[k - 1].points.motoring.at(-1)), // (and under motor, if the last ended so)
       grid,
       land,
       wind,
       current,
       tackPenalty: Number($("penalty").value) || 0,
+      ...motor(),
       ashore,
     },
   });
@@ -1304,10 +1323,10 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
     const stillWanted = () => {
       if (request !== state.request) throw new Stopped();
     };
-    const replan = async (start, end, depart, fineGrid, fineLand) => {
+    const replan = async (start, end, depart, fineGrid, fineLand, motoring) => {
       stillWanted();
       // (a stretch past the end of the forecast has its last wind, as the route did)
-      const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty: Number($("penalty").value) || 0, late: true };
+      const input = { start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), motoring, late: true };
       const piece = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
       stillWanted();
       return (await ask({ ask: "polish" })) ?? piece;
@@ -1428,17 +1447,33 @@ function show(route) {
   state.route = route;
   const p = route.points, s = route.summary;
   const line = p.lat.map((lat, i) => [lat, p.lon[i]]);
-  const legs = p.speed.slice(0, -1);
+  // (the colours span the speeds under sail, if any of the way is sailed)
+  const all = p.speed.slice(0, -1), sailed = all.filter((_, i) => !p.motoring[i]);
+  const legs = sailed.length ? sailed : all;
   const slow = Math.min(...legs), fast = Math.max(...legs);
   const shade = (speed) => ramp(SPEED_RAMP, fast > slow ? (speed - slow) / (fast - slow) : 1);
 
   // The track on a white casing, one segment per leg, coloured by boat speed
   L.polyline(line, { color: "#fff", weight: 8, opacity: 0.95, interactive: false }).addTo(routeLayer);
   for (let i = 0; i < line.length - 1; i++) {
+    if (p.motoring[i]) continue;
     L.polyline([line[i], line[i + 1]], {
       color: shade(p.speed[i]),
       weight: 4,
       lineCap: "round",
+      interactive: false,
+    }).addTo(routeLayer);
+  }
+  // and each stretch under motor as one dashed line, in a colour of its own
+  for (let i = 0; i < line.length - 1; i++) {
+    if (!p.motoring[i]) continue;
+    const from = i;
+    while (i + 1 < line.length - 1 && p.motoring[i + 1]) i++;
+    L.polyline(line.slice(from, i + 2), {
+      color: MOTOR_COLOR,
+      weight: 4,
+      dashArray: "7 7",
+      lineCap: "butt",
       interactive: false,
     }).addTo(routeLayer);
   }
@@ -1484,6 +1519,7 @@ function show(route) {
     ["Average", `${(s.distance / s.hours).toFixed(1)} <small>kn</small>`],
     ["Wind", `${[...new Set(s.wind.map((knots) => knots.toFixed(0)))].join("–")} <small>kn</small>`],
     ["Tacks · gybes", `${s.tacks} · ${s.gybes}`],
+    ...(s.motorHours > 0 ? [["Under motor", span(s.motorHours)]] : []),
   ];
   $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   $("speed-min").innerHTML = `${slow.toFixed(1)} <small>kn</small>`;
@@ -1662,12 +1698,22 @@ function showFan() {
 }
 
 // A route of the ensemble on the map: a thin line that darkens where several
-// run together, and a small boat that sails it with the timeline
+// run together, dashed where the boat motors, and a small boat that sails it
+// with the timeline
 function drawMember(member) {
   const p = member.points, s = member.summary;
   const quiet = { color: "#1b2733", weight: 2, opacity: 0.3 };
   const track = p.lat.map((lat, i) => [lat, p.lon[i]]);
-  const line = L.polyline(track, { ...quiet, pane: "fan", lineJoin: "round", interactive: false }).addTo(fanLayer);
+  // (one line for each stretch under sail or under motor)
+  const line = L.featureGroup().addTo(fanLayer);
+  for (let i = 0; i < track.length - 1; i++) {
+    const from = i, motoring = Boolean(p.motoring[i]);
+    while (i + 1 < track.length - 1 && Boolean(p.motoring[i + 1]) === motoring) i++;
+    L.polyline(track.slice(from, i + 2), {
+      ...quiet, pane: "fan", lineJoin: "round", interactive: false,
+      ...(motoring ? { dashArray: "5 5", lineCap: "butt" } : {}),
+    }).addTo(line);
+  }
   // Pointed at or tapped through a wide line that does not show, since the
   // thin one is hard to hit; a click on it is not a click on the map
   const reach = L.polyline(track, { pane: "fan", weight: 22, opacity: 0, lineJoin: "round", bubblingMouseEvents: false }).addTo(fanLayer);
@@ -1725,11 +1771,12 @@ async function runEnsemble() {
       const legs = [];
       try {
         let depart = shown.summary.depart;
-        for (const { route, grid, land, wind, current, tackPenalty } of planned.legs) {
+        for (const { route, grid, land, wind, current, tackPenalty, motorSpeed, motorWind } of planned.legs) {
           const p = route.points, end = p.lat.length - 1;
           const input = {
             start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
-            depart, grid, land, wind: perturbed(wind, difference), current, tackPenalty, late: true,
+            depart, grid, land, wind: perturbed(wind, difference), current, tackPenalty, motorSpeed, motorWind, late: true,
+            motoring: legs.length > 0 && Boolean(legs.at(-1).points.motoring.at(-1)),
           };
           const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
           const better = (await ask({ ask: "polish" })) ?? found;
@@ -1814,7 +1861,7 @@ function seek(hours) {
     // Over the ground, when a current makes a difference worth showing
     (Math.abs(p.sog[i] - p.speed[i]) >= 0.1 ? ` (${p.sog[i].toFixed(1)} over ground)` : "") +
     ` · heading ${String(p.heading[i]).padStart(3, "0")}° · ` +
-    `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${tack}` +
+    `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${p.motoring[i] ? "under motor" : tack}` +
     (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
 
   // The angle is positive with the wind over the port side, which is drawn left
