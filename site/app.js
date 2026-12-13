@@ -4,7 +4,8 @@ import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { distance, join, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
-import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, useModel, WeatherError } from "./wind.js";
+import { fromLink, toLink } from "./share.js";
+import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -16,6 +17,15 @@ const MOTOR_COLOR = "#c2410c"; // the route where the boat motors
 const PLAYBACK_SECONDS = 12;
 
 const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
+// A plan someone shared, if the page was opened by its link: it goes before
+// what the last visit left, and is kept in its place only once something is
+// changed. The address loses it, so that loading the page again starts from
+// what was kept.
+const shared = fromLink(location.search);
+let borrowed = Boolean(shared);
+if (shared) history.replaceState(null, "", location.pathname);
+// What a field starts with: the shared plan's value, else the last visit's
+const left = (name) => (shared && name in shared ? shared[name] : saved[name]);
 
 // The map and the routes keep away from the poles, where the map's projection
 // ends, and to one turn round the globe
@@ -30,7 +40,9 @@ function covered(point) {
 // on the last visit, in the form of now or the one before waypoints came
 const MAX_VIAS = 5; // waypoints between the start and the end
 const aStop = (at, name) => covered(at) && { at: [at[0], at[1]], name: String(name ?? "") };
-let stops = Array.isArray(saved.stops) ? saved.stops.map((one) => aStop(one?.at, one?.name)) : [];
+let stops = shared
+  ? shared.stops.map((at) => aStop(at))
+  : Array.isArray(saved.stops) ? saved.stops.map((one) => aStop(one?.at, one?.name)) : [];
 if (stops.length < 2 || stops.length > MAX_VIAS + 2 || !stops.every(Boolean)) {
   stops = [
     aStop(saved.start, saved.names?.start) || aStop([44.8263, 13.8321]), // Pula
@@ -121,11 +133,14 @@ function debounce(fn, wait) {
 }
 
 function remember() {
+  if (borrowed) return;
   localStorage.setItem("tacktician", JSON.stringify({
     stops: state.stops, boat: state.boat && state.boat.id,
     show: state.show,
     model: useModel().id,
     pace: Number($("pace").value),
+    tack: $("penalty").value,
+    depth: $("draft").value,
     motor: [$("motor-wind").value, $("motor-speed").value],
   }));
 }
@@ -572,7 +587,7 @@ function showPace() {
   // (the handle's centre stops half its width short of either end of the bar)
   slider.style.setProperty("--played", `calc(8px + (100% - 16px) * ${(slider.value - slider.min) / (slider.max - slider.min)})`);
 }
-if (saved.pace >= Number($("pace").min) && saved.pace <= Number($("pace").max)) $("pace").value = saved.pace;
+if (left("pace") >= Number($("pace").min) && left("pace") <= Number($("pace").max)) $("pace").value = left("pace");
 showPace();
 $("pace").oninput = showPace;
 $("pace").onchange = () => {
@@ -631,23 +646,31 @@ $("boat").addEventListener("blur", () => {
 
 // --------------------------------------------------------------- forecast
 
-// The slider counts whole hours, from the next one to the end of the forecast
+// The slider counts whole hours, from the next one to the end of the forecast.
+// A shared plan that set out before then has it start at that hour instead,
+// as far back as there is weather for, with the next hour `soonest` along it.
 const HOUR = 3600000;
-let firstDeparture = 0;
+let firstDeparture = 0, soonest = 0;
+const sharedDeparture = reachBack(shared?.depart ?? Infinity);
 const departTime = () => firstDeparture + Number($("depart").value) * HOUR;
 
 function showDeparture() {
   $("depart-label").textContent = clock.format(new Date(departTime()));
   // (the handle's centre stops half its width short of either end of the bar)
   $("depart").style.setProperty("--played", `calc(8px + (100% - 16px) * ${Number($("depart").value) / (Number($("depart").max) || 1)})`);
-  $("earlier").disabled = $("soonest").disabled = $("depart").value === $("depart").min;
+  $("earlier").disabled = $("depart").value === $("depart").min;
+  $("soonest").disabled = Number($("depart").value) === soonest;
   $("later").disabled = $("depart").value === $("depart").max;
 }
 
 function fitDeparture() {
-  firstDeparture = Math.ceil(Date.now() / HOUR) * HOUR;
+  const next = Math.ceil(Date.now() / HOUR) * HOUR, was = firstDeparture && departTime();
+  firstDeparture = Math.min(next, sharedDeparture);
+  soonest = (next - firstDeparture) / HOUR;
   const last = forecastRange()[1], hours = Math.floor((last - firstDeparture) / HOUR);
   $("depart").max = hours;
+  // The departure stays where it was, or starts at the shared plan's
+  if (was || sharedDeparture < Infinity) $("depart").value = Math.round(((was || sharedDeparture) - firstDeparture) / HOUR);
 
   // Name the days along the slider, each where it begins
   $("days").replaceChildren();
@@ -666,7 +689,7 @@ function fitDeparture() {
 const replan = debounce(() => plan(), 500);
 function step(hours) {
   const slider = $("depart");
-  slider.value = hours === null ? slider.min : Number(slider.value) + hours;
+  slider.value = hours === null ? soonest : Number(slider.value) + hours;
   showDeparture();
   replan();
 }
@@ -675,16 +698,18 @@ $("earlier").onclick = () => step(-1);
 $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
 
-for (const id of ["depart", "penalty", "draft"]) $(id).onchange = () => plan();
-// The motor's two numbers, as they were left on the last visit: empty ones too
-["motor-wind", "motor-speed"].forEach((id, which) => {
-  const field = $(id), was = saved.motor?.[which];
-  if (was === "" || (Number(was) >= Number(field.min) && Number(was) <= Number(field.max))) field.value = was;
+$("depart").onchange = () => plan();
+// The numbers of the route and the motor, as they were left on the last
+// visit: empty ones too
+const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]]];
+for (const [id, was] of numbers) {
+  const field = $(id);
+  if (was === "" || (was != null && Number(was) >= Number(field.min) && Number(was) <= Number(field.max))) field.value = was;
   field.onchange = () => {
     remember();
     plan();
   };
-});
+}
 
 // The weather models to take the wind from, the one of the last visit chosen.
 // Another model redraws the wind on the map and plans the route again; the
@@ -711,7 +736,7 @@ function fitModels() {
   }
 }
 
-useModel(saved.model);
+useModel(left("model"));
 for (const { id, name } of MODELS) {
   const chip = document.createElement("button");
   chip.type = "button";
@@ -735,6 +760,36 @@ $("gpx").onclick = () => {
   link.download = `tacktician-${new Date(state.route.summary.depart).toISOString().slice(0, 16).replace(/[T:]/g, "-")}.gpx`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000); // (once the download has started)
+};
+
+// The plan on show as a link, for someone else to have the passage planned
+// with the same boat, settings and departure, and the forecast of their day:
+// handed to the phone's sharing, or copied where there is none
+$("share").onclick = async () => {
+  const link = toLink(location.href, {
+    stops: state.stops.map(({ at }) => at),
+    depart: departure(),
+    boat: state.boat,
+    model: useModel().id,
+    pace: $("pace").value,
+    tack: $("penalty").value,
+    depth: $("draft").value,
+    motor: [$("motor-wind").value, $("motor-speed").value],
+  });
+  const label = $("share").querySelector("span"), say = (text) => {
+    label.textContent = text;
+    setTimeout(() => (label.textContent = "Share"), 2000);
+  };
+  try {
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ title: document.title, url: link });
+    else {
+      await navigator.clipboard.writeText(link);
+      say("Link copied");
+    }
+  } catch (error) {
+    // (sharing given up is no failure; a browser that will not copy shows the link to be copied by hand)
+    if (error.name !== "AbortError") prompt("The link to this plan:", link);
+  }
 };
 
 // ------------------------------------------------------------------- wind
@@ -1242,6 +1297,7 @@ function sayPlan(more = "") {
   const end = forecastRange()[1];
   status([
     state.said[0],
+    state.route?.summary.depart < Date.now() && "This departure has passed: the wind is as the model has it since.",
     state.route?.summary.arrive > end && `Forecast ends ${clock.format(new Date(end))}; its last wind is used after that.`,
     more,
   ].filter(Boolean).join(" "), state.said[1]);
@@ -1662,13 +1718,16 @@ function whereAt(route, hours) {
 // The button is there for a finished plan with a model that has an ensemble
 function fitEnsemble() {
   const button = $("ensemble"), model = useModel(), fan = state.fan, busy = Boolean(fan?.busy);
-  button.disabled = !state.planned || !model.ensemble;
+  // (there is no ensemble of the days before today)
+  const past = state.planned?.legs[0].route.summary.depart < Math.floor(Date.now() / (24 * HOUR)) * 24 * HOUR;
+  button.disabled = !state.planned || !model.ensemble || past;
   button.classList.toggle("busy", busy);
   // Under way it counts its routes, and stops at a click
   button.querySelector("span").textContent = busy ? `${fan.routes.length + fan.failed} of ${fan.total} · Stop` : "Ensemble";
   const named = MODELS.find(({ id }) => id === model.ensemble)?.name;
   button.title = !model.ensemble
     ? `${model.name} has no ensemble. Auto, ECMWF, GFS and ICON have one.`
+    : past ? "There is no ensemble for a departure before today."
     : fan && !busy && !fan.error
       ? `${fan.routes.length} routes of the ${named} ensemble${fan.failed ? `; ${fan.failed} found no way` : ""}. The dots on the timeline are their arrivals.`
       : `Route ${ENSEMBLE_SIZE} forecasts of the ${named} ensemble, to see how sure this route is`;
@@ -2190,6 +2249,13 @@ $("time").oninput = () => {
     const model = list[id].type.toUpperCase().replace(/\W+/g, " ").trim();
     models.set(model, [...(models.get(model) ?? []), id]);
   }
-  chooseBoat(list[saved.boat]?.id ?? any(any([...models.values()])));
+  // A shared plan's boat goes by its sail number and type, or by its type
+  // alone if it is no longer listed
+  const theirs = shared?.boat && (
+    list.find((boat) => boat.sailnumber === shared.boat.sailnumber && boat.type === shared.boat.type) ??
+    list.find((boat) => boat.type === shared.boat.type));
+  chooseBoat(theirs?.id ?? list[saved.boat]?.id ?? any(any([...models.values()])));
   plan();
+  // From here on a change is kept, the shared plan with it
+  borrowed = false;
 })();

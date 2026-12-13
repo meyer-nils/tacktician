@@ -6,6 +6,7 @@ import { Polar } from "../polar.js";
 import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { keepOffLand } from "../coast.js";
+import { fromLink, toLink } from "../share.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -323,6 +324,22 @@ const tests = {
     check(shallow.join() === "0,0,1,0", "the shoal is not in the north-west cell");
     check(inland.join() === "1,0,0,0", "the inland water is not in the south-west cell");
     check(readMask(new Uint8ClampedArray(64), 2, 2, 2) === null, "an empty picture counts as data");
+  },
+
+  "a plan comes back from its link as it went in"() {
+    const plan = {
+      stops: [[44.8263, 13.8321], [-33.9, -151.25], [44.6545, 14.2999]],
+      depart: Date.UTC(2026, 11, 14, 8),
+      boat: { sailnumber: "ITA/ITA 14&7", type: "First 40.7 · mod" },
+      model: "icon_seamless", pace: "90", tack: "30", depth: "", motor: ["", "5"],
+    };
+    const link = toLink("https://tacktician.app/?via=old#top", plan);
+    check(link.startsWith("https://tacktician.app/?via=44.8263_13.8321~-33.9000_-151.2500~"), `the link is ${link}`);
+    check(link.includes("&t=2026-12-14T08Z&"), "the departure is not an hour of UTC");
+    check(JSON.stringify(fromLink(link.split("?")[1])) === JSON.stringify(plan), "the plan read is not the plan shared");
+    // The stops alone make a plan; anything less, or a stop that is none, makes none
+    check(JSON.stringify(fromLink("?via=1_2~3_4&t=soon&motor=5")) === JSON.stringify({ stops: [[1, 2], [3, 4]] }), "what cannot be read is not left out");
+    for (const query of ["", "?via=1_2", "?via=1_2~x_4", "?via=1_2~3_4_5"]) check(fromLink(query) === null, `"${query}" makes a plan`);
   },
 
   "a departure outside the forecast is refused"() {

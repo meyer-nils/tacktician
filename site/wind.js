@@ -48,12 +48,29 @@ const HOUR = 3600000;
 export class WeatherError extends Error {}
 
 const days = () => model.days ?? FORECAST_DAYS;
+const today = () => Math.floor(Date.now() / (24 * HOUR)) * 24 * HOUR; // midnight UTC
+
+// A passage that set out before today is planned with the days before as
+// well: the wind and the current as the models have them since, which is
+// close to what there was. So many days, at the most, that a request stays
+// within the two weeks the service counts as one call.
+const PAST_DAYS = 7;
+let back = 0; // days before today that are asked for
+
+// Has the forecasts reach back to a time in milliseconds, or no further than
+// today if it is not before. Returns the time, or the earliest there is
+// weather for if that is later.
+export function reachBack(time) {
+  back = Math.min(Math.max(Math.ceil((today() - time) / (24 * HOUR)), 0), PAST_DAYS);
+  return Math.max(time, forecastRange()[0]);
+}
 
 // The span of the live wind forecast in milliseconds: from midnight UTC
-// today to the model's last hour, or the last it gave if it ran short
+// today, or of the first day reached back to, to the model's last hour, or
+// the last it gave if it ran short
 export function forecastRange() {
-  const start = Math.floor(Date.now() / (24 * HOUR)) * 24 * HOUR;
-  return [start, Math.min(start + (days() * 24 - 1) * HOUR, ends.get(model.id) ?? Infinity)];
+  const start = today();
+  return [start - back * 24 * HOUR, Math.min(start + (days() * 24 - 1) * HOUR, ends.get(model.id) ?? Infinity)];
 }
 
 // Compass direction the wind blows from, in degrees
@@ -160,7 +177,8 @@ const caches = { wind: [], current: [] }; // [fetched at, field]
 // the forecast has no value, as for currents ashore, the flow is nil.
 //
 // A forecast fetched in the last half hour is reused if it covers the box
-// about as finely as a new one would, which spares the service's quota.
+// about as finely as a new one would, and the days reached back to, which
+// spares the service's quota.
 // `perSide` is the most forecast points asked for along each side.
 export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
   const source = SOURCES[kind], chosen = kind === "wind" ? model : null;
@@ -168,8 +186,9 @@ export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
   const east = Math.min(box[2], 180), north = Math.min(box[3], 90);
   const lons = axis(west, east, perSide), lats = axis(south, north, perSide);
   caches[kind] = caches[kind].filter(([at]) => Date.now() - at < CACHE_MS);
+  const from = forecastRange()[0];
   for (const [, field] of caches[kind]) {
-    if (field.model === chosen?.id && field.lons[0] <= west && field.lons.at(-1) >= east &&
+    if (field.model === chosen?.id && field.start <= from && field.lons[0] <= west && field.lons.at(-1) >= east &&
         field.lats[0] <= south && field.lats.at(-1) >= north &&
         spacing(field.lons) <= 2 * spacing(lons) && spacing(field.lats) <= 2 * spacing(lats)) {
       return field;
@@ -184,6 +203,7 @@ export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
     forecast_days: chosen ? days() : FORECAST_DAYS,
     timezone: "GMT",
   });
+  if (back) query.set("past_days", back);
   if (chosen) query.set("models", chosen.id);
   const payload = await ask(`${source.address}?${query}`, source.name);
   const field = read(payload, lats, lons, source, source.speed, source.direction, chosen?.name);
@@ -203,7 +223,9 @@ let lastEnsemble = null; // { at, model, box, until, fields }
 // How the first forecasts of the chosen model's ensemble differ from its
 // unperturbed one, over a box: each a field like `fetchWind`'s, but of the
 // difference in wind, from midnight UTC today to the day of `until`, a time
-// in milliseconds, at the least. `perturbed` adds one to a forecast.
+// in milliseconds, at the least. `perturbed` adds one to a forecast. (The
+// service keeps little of the ensembles of the days before, so there is none
+// for a passage that set out before today.)
 //
 // The ensemble is run on a coarser grid than the forecast, where a point by
 // the coast may stand on land and have little wind; its forecasts taken as
@@ -224,7 +246,7 @@ export async function fetchEnsemble(box, until) {
   }
   const lons = axis(west, east, ENSEMBLE_POINTS), lats = axis(south, north, ENSEMBLE_POINTS);
   const points = lats.flatMap((lat) => lons.map((lon) => [lat, lon]));
-  const start = Math.floor(Date.now() / (24 * HOUR)) * 24 * HOUR;
+  const start = today();
   const days = Math.min(Math.max(Math.ceil((until - start) / (24 * HOUR)), 1), FORECAST_DAYS);
   const query = new URLSearchParams({
     latitude: points.map(([lat]) => lat.toFixed(1)).join(","),
