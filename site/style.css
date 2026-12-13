@@ -226,7 +226,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #boat-list li small, .place-list li small { display: block; color: var(--muted); }
 #boat-list li.empty, .place-list li.empty { color: var(--muted); cursor: default; }
 
-#polar-box { margin-bottom: 12px; }
+#polar-box { padding-top: 12px; margin: 12px 0; border-top: 1px solid var(--line); }
 #polar-box h2 {
   margin: 0 0 8px;
   padding: 4px 0;
@@ -265,19 +265,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #status.error { color: var(--danger); }
 #status:empty { display: none; }
 
-#result { padding-top: 12px; margin: 12px 0 12px; border-top: 1px solid var(--line); }
-#stats { display: grid; grid-template-columns: repeat(3, auto); gap: 10px 8px; margin: 0 0 12px; }
-#stats dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
-#stats dd { margin: 0; font-size: 15px; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
-#stats dd small { font-size: 12px; font-weight: 400; color: var(--muted); }
-/* The colours of the route, as one more figure: its label, then the slowest
-   and the fastest boat speed either side of the ramp between them */
-.legend { display: grid; grid-template-columns: auto 1fr auto; gap: 0 10px; align-items: center; }
-.legend > small { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
-.legend span { font-size: 15px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.legend span small { font-size: 12px; font-weight: 400; color: var(--muted); }
-.legend i { height: 6px; border-radius: 3px; }
-
 #polar { display: block; width: 100%; }
 .credit { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
 .credit a { color: inherit; }
@@ -288,11 +275,12 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #timeline {
   position: fixed;
   right: 16px;
-  bottom: 24px;
+  bottom: calc(var(--credits, 20px) + 6px); /* above the credits, however many lines they take */
   left: 348px;
   z-index: 1000;
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   align-items: center;
   max-width: 760px;
   padding: 12px 18px 12px 12px;
@@ -315,6 +303,26 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-radius: 50%;
 }
 .scrub { flex: 1; min-width: 0; }
+
+/* The passage in figures, as the last row of the timeline: spread over its
+   width, and where that is too narrow, sliding sideways under a finger */
+#stats {
+  display: flex;
+  flex: 0 0 100%;
+  gap: 18px;
+  justify-content: space-between;
+  padding: 10px 0 0 6px;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--line);
+}
+#stats::-webkit-scrollbar { display: none; }
+#stats > div { flex: none; }
+#stats dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* (the figures are as loud as the time under the slider, and no louder) */
+#stats dd { margin: 0; font-size: 13px; white-space: nowrap; font-weight: bolder; font-variant-numeric: tabular-nums; }
+#stats dd small { font-size: 11px; font-weight: 400; color: var(--muted); }
 
 /* The wind, or the current along the course, over the passage, drawn right
    above the slider and as wide as the handle travels */
@@ -381,7 +389,19 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    which the handle's centre travels from 8px in to 8px short of its end:
    this route's own arrival in the accent colour */
 #bar { position: relative; display: flex; }
-#arrival-marks { position: absolute; top: 50%; right: 8px; left: 8px; pointer-events: none; }
+#arrival-marks, #turn-marks { position: absolute; top: 50%; right: 8px; left: 8px; pointer-events: none; }
+/* The tacks and gybes of the route, as on the map: a tack is a dot and a
+   gybe a diamond, white with a dark edge */
+#turn-marks i {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  background: #fff;
+  border: 1.5px solid #16202b;
+}
+#turn-marks i.tack { border-radius: 50%; }
+#turn-marks i.gybe { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; transform: rotate(45deg); }
 #arrival-marks i {
   position: absolute;
   width: 8px;
@@ -438,6 +458,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 /* Map furniture */
 
 .leaflet-container { font: inherit; }
+/* The credits are small, and keep to the right of the panel, which would
+   hide their start; they wrap onto as many lines as they need */
+.leaflet-control-attribution { max-width: calc(100vw - 348px); font-size: 10px; line-height: 1.35; }
 /* Muted on each tile, not on the layer as a whole: a filter on the layer
    leaves thin gaps between the tiles when the screen is scaled by a fraction */
 .basemap img { filter: saturate(0.55) brightness(1.04); }
@@ -458,6 +481,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .map-legend small { display: block; margin-bottom: 6px; color: var(--muted); }
 .map-legend .scale { display: flex; gap: 6px; height: 150px; }
 .map-legend i { width: 8px; border-radius: 4px; opacity: 0.75; }
+/* The key to the route's colours is as solid as the route, and shorter */
+.map-legend.route i { opacity: 1; }
+.map-legend.route .scale { height: 90px; }
 .map-legend .ticks { display: flex; flex-direction: column; justify-content: space-between; line-height: 1; }
 .marker-pin {
   display: grid;
@@ -539,9 +565,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
      panel, so that what opens under them (the depth legend) leaves them in
      place; the open panel covers them */
   .leaflet-top.leaflet-right { top: var(--panel-folded, 0px); }
-  /* The credits wrap onto several lines; the timeline sits above them */
-  .leaflet-control-attribution { font-size: 10px; line-height: 1.35; }
-  #timeline { bottom: calc(var(--credits, 20px) + 6px); }
+  .leaflet-control-attribution { max-width: none; }
   header h1 { margin-bottom: 10px; }
   #timeline { right: 8px; left: 8px; }
   #now { display: none; }
@@ -560,5 +584,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 
 .place-list { top: 34px; right: -44px; }
 
+/* The route in one dark colour, where its speeds are not what the legend shows */
+.plain-route .leaflet-overlay-pane path.leg { stroke: #16202b; }
 /* Legs still to be planned, between their pins */
 .leaflet-overlay-pane path.to-plan { stroke-dasharray: 2 8; }

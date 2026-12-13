@@ -9,8 +9,9 @@ import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS,
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 
-// Slow to fast boat speed
+// Slow to fast speed over the ground
 const SPEED_RAMP = ["#a5d8c8", "#3aa99a", "#1f77a8", "#1b2a6b"];
+const SPEED_STEPS = [0, 2, 4, 6, 8, 10]; // knots, evenly along the ramp; faster has its last colour
 const MOTOR_COLOR = "#c2410c"; // the route where the boat motors
 const PLAYBACK_SECONDS = 12;
 
@@ -149,8 +150,8 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: [
     '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>',
-    'weather data by <a href="https://open-meteo.com">Open-Meteo.com</a>',
-    'search by <a href="https://photon.komoot.io">Photon</a>',
+    'weather: <a href="https://open-meteo.com">Open-Meteo.com</a>',
+    'search: <a href="https://photon.komoot.io">Photon</a>',
     'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>, <a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI</a>',
   ].join(" · "),
 }).addTo(map);
@@ -471,7 +472,7 @@ new ResizeObserver(() => {
   }
 }).observe($("panel"));
 
-// The timeline keeps clear of the credits, which wrap on a small screen
+// The timeline keeps clear of the credits, which wrap where there is little room
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--credits", `${map.attributionControl.getContainer().offsetHeight}px`);
 }).observe(map.attributionControl.getContainer());
@@ -487,7 +488,7 @@ function frame(bounds) {
   const wide = window.innerWidth > 720;
   map.fitBounds(bounds, {
     paddingTopLeft: wide ? [360, 40] : [20, window.innerHeight * 0.48],
-    paddingBottomRight: [40, 120],
+    paddingBottomRight: [40, 190], // (the timeline, with its chart, over two lines of credits)
   });
 }
 
@@ -1074,21 +1075,27 @@ function motor() {
 const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
 
 // What the shading stands for: a bar running down, from the top shallow, as
-// depth runs on a chart, or calm
+// depth runs on a chart, or calm. By default, with nothing shaded, it is the
+// key to the colours of the route on show instead: its speed over the ground,
+// on one scale for every route. Over a shading the route is plainly dark.
 const legend = L.control({ position: "topright" });
 legend.onAdd = () => {
-  const depth = state.show === "depth";
-  const box = L.DomUtil.create("div", "map-legend");
-  L.DomUtil.create("small", "", box).textContent = depth ? "depth, m" : `${state.show}, kn`;
+  const kind = state.show;
+  const [title, colors, steps] = kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
+    : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
+    : [`${kind}, kn`, SHADE_COLORS, SHADE_STEPS[kind]];
+  const box = L.DomUtil.create("div", kind === "default" ? "map-legend route" : "map-legend");
+  L.DomUtil.create("small", "", box).textContent = title;
   const scale = L.DomUtil.create("div", "scale", box);
-  L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${(depth ? DEPTH_COLORS : SHADE_COLORS).join(",")})`;
+  L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${colors.join(",")})`;
   const ticks = L.DomUtil.create("div", "ticks", scale);
-  for (const step of depth ? DEPTH_STEPS : SHADE_STEPS[state.show]) L.DomUtil.create("span", "", ticks).textContent = step;
+  for (const step of steps) L.DomUtil.create("span", "", ticks).textContent = step;
   return box;
 };
 function showLegend() {
   legend.remove();
-  if (state.show !== "default") legend.addTo(map);
+  if (state.show !== "default" || state.route) legend.addTo(map);
+  map.getContainer().classList.toggle("plain-route", state.show !== "default");
 }
 showLegend();
 
@@ -1434,7 +1441,7 @@ async function planWithin(request, margin, maxCells, lastTry, leg) {
 function clear() {
   state.route = null;
   routeLayer.clearLayers();
-  $("result").hidden = true;
+  showLegend();
   $("timeline").hidden = true;
   if (state.polarDot) state.polarDot.setAttribute("visibility", "hidden");
 }
@@ -1444,18 +1451,16 @@ function show(route) {
   state.route = route;
   const p = route.points, s = route.summary;
   const line = p.lat.map((lat, i) => [lat, p.lon[i]]);
-  // (the colours span the speeds under sail, if any of the way is sailed)
-  const all = p.speed.slice(0, -1), sailed = all.filter((_, i) => !p.motoring[i]);
-  const legs = sailed.length ? sailed : all;
-  const slow = Math.min(...legs), fast = Math.max(...legs);
-  const shade = (speed) => ramp(SPEED_RAMP, fast > slow ? (speed - slow) / (fast - slow) : 1);
+  showLegend();
 
-  // The track on a white casing, one segment per leg, coloured by boat speed
+  // The track on a white casing, one segment per leg, coloured by its speed
+  // over the ground
   L.polyline(line, { color: "#fff", weight: 8, opacity: 0.95, interactive: false }).addTo(routeLayer);
   for (let i = 0; i < line.length - 1; i++) {
     if (p.motoring[i]) continue;
     L.polyline([line[i], line[i + 1]], {
-      color: shade(p.speed[i]),
+      className: "leg",
+      color: ramp(SPEED_RAMP, p.sog[i] / SPEED_STEPS.at(-1)),
       weight: 4,
       lineCap: "round",
       interactive: false,
@@ -1467,6 +1472,7 @@ function show(route) {
     const from = i;
     while (i + 1 < line.length - 1 && p.motoring[i + 1]) i++;
     L.polyline(line.slice(from, i + 2), {
+      className: "leg",
       color: MOTOR_COLOR,
       weight: 4,
       dashArray: "7 7",
@@ -1519,11 +1525,6 @@ function show(route) {
     ...(s.motorHours > 0 ? [["Under motor", span(s.motorHours)]] : []),
   ];
   $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-  $("speed-min").innerHTML = `${slow.toFixed(1)} <small>kn</small>`;
-  $("speed-max").innerHTML = `${fast.toFixed(1)} <small>kn</small>`;
-  document.querySelector(".legend i").style.background =
-    `linear-gradient(90deg, ${SPEED_RAMP.join(",")})`;
-  $("result").hidden = false;
   $("timeline").hidden = false;
 
   const bounds = L.latLngBounds(line);
@@ -1564,6 +1565,13 @@ function drawTrace() {
   const p = route.points, total = route.summary.hours, all = timelineHours(), kind = state.show;
   const trace = $("trace"), svg = trace.querySelector("svg");
   trace.className = kind;
+  // The tacks and gybes on the bar, when they come, marked as on the map
+  $("turn-marks").replaceChildren(...route.manoeuvres.map((turn) => {
+    const mark = document.createElement("i");
+    mark.style.left = `${(p.hours[turn.at] / all) * 100}%`;
+    mark.className = turn.kind;
+    return mark;
+  }));
   const knots = (value) => value.toFixed(kind === "current" ? 1 : 0);
   const range = (values) => [...new Set([Math.min(...values), Math.max(...values)].map(knots))].join("–");
 
@@ -2113,10 +2121,9 @@ function seek(hours) {
   const tack = p.twa[i] > 0 ? "port tack" : "starboard tack";
   $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
   $("now").textContent = arrived ? "arrived · the ensemble sails on" :
-    `${p.speed[i].toFixed(1)} kn` +
-    // Over the ground, when a current makes a difference worth showing
-    (Math.abs(p.sog[i] - p.speed[i]) >= 0.1 ? ` (${p.sog[i].toFixed(1)} over ground)` : "") +
-    ` · heading ${String(p.heading[i]).padStart(3, "0")}° · ` +
+    // Over the ground, as the route is coloured, then through the water
+    `SOG ${p.sog[i].toFixed(1)} · STW ${p.speed[i].toFixed(1)} kn` +
+    ` · HDG ${String(p.heading[i]).padStart(3, "0")}° · ` +
     `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${p.motoring[i] ? "under motor" : tack}` +
     (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
 

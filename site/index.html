@@ -86,16 +86,6 @@
 
     <p id="status" role="status"></p>
 
-    <section id="result" class="extra" hidden>
-      <dl id="stats"></dl>
-      <div class="legend">
-        <small>Boat speed</small>
-        <span id="speed-min"></span>
-        <i></i>
-        <span id="speed-max"></span>
-      </div>
-    </section>
-
     <section id="polar-box" class="extra">
       <h2>Polar diagram</h2>
       <svg id="polar" viewBox="0 0 285 212" role="img" aria-label="Polar diagram of the boat"></svg>
@@ -130,6 +120,7 @@
       </div>
       <div id="bar">
         <input id="time" type="range" min="0" max="1000" value="0" aria-label="Time along the passage">
+        <div id="turn-marks" aria-hidden="true"></div>
         <div id="arrival-marks" aria-hidden="true"></div>
       </div>
       <div class="readout">
@@ -137,6 +128,7 @@
         <span id="now"></span>
       </div>
     </div>
+    <dl id="stats"></dl>
   </footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
