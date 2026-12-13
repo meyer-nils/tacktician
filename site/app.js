@@ -388,9 +388,27 @@ listStops();
 // click elsewhere on the map, or Escape, only closes it. The map closes an
 // open popup just before it reports the click, so whether one was open is
 // noted first.
-let offerWasOpen = false;
+//
+// A finger's double tap zooms in instead. The map takes two taps for a double
+// one only if they are a fifth of a second apart, which is quicker than most
+// fingers; so a tap waits a moment for a second one before it offers, and
+// the second zooms, unless the map has just done so itself.
+const DOUBLE_TAP = 350; // milliseconds between the two taps, at the most
+let offerWasOpen = false, lastTap = 0, lastZoom = 0, offering = 0;
 map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen())));
-map.on("click", (event) => offerWasOpen || offer(event.latlng));
+map.on("dblclick", () => (lastZoom = Date.now()));
+map.on("click", ({ latlng }) => {
+  if (pointer !== "touch") return offerWasOpen || offer(latlng);
+  clearTimeout(offering);
+  if (Date.now() - lastTap < DOUBLE_TAP) {
+    lastTap = 0;
+    // (after the map's own double tap, which is told of the same tap)
+    setTimeout(() => Date.now() - lastZoom < DOUBLE_TAP || map.setZoomAround(latlng, map.getZoom() + 1));
+  } else {
+    lastTap = Date.now();
+    if (!offerWasOpen) offering = setTimeout(() => offer(latlng), DOUBLE_TAP);
+  }
+});
 
 // Offers to move a pin to a point of the map, or to add a waypoint there
 function offer(latlng) {
