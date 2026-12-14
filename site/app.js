@@ -1196,13 +1196,16 @@ const MARGINS = [0.5, 1.5, 4];
 // carry on while it searches. A newer request stops a search under way, whose
 // answer would only be thrown away.
 let router = null, asked = 0;
+const loaded = Date.now(); // when the page was
 const waiting = new Map(); // what to do with each answer still to come, by question
 
 // Stopped: what a question gets when the search it waits on is stopped
 class Stopped extends Error {}
 
 function startRouter() {
-  router = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  // (asked for afresh with each page: a browser may keep a worker's script
+  // past a reload, and an older router would not answer this page)
+  router = new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
   router.onmessage = ({ data: { id, route, error } }) => {
     const answer = waiting.get(id);
     waiting.delete(id);

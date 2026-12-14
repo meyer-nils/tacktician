@@ -95,21 +95,37 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // The cells the boat may sail: water deep enough, of known depth, and
   // reaching into the box
   const shallowest = Math.max(mesh.depths.findIndex((depth) => depth >= minDepth), 0) + 1;
-  const sailable = new Uint8Array(count);
+  // Those are the nodes of the search, numbered one after the other: `node`
+  // gives each cell's number as a node, or -1, and `cellOf` each node's cell
+  const node = new Int32Array(count).fill(-1), cellOf = [];
   for (let cell = 0; cell < count; cell++) {
     const value = mesh.value[cell];
     if (value === mesh.land || value === mesh.unknown || value < shallowest) continue;
     const side = mesh.side(cell), x = mesh.x[cell] * side, y = mesh.y[cell] * side;
-    if (x <= right && x + side >= left && y <= lower && y + side >= upper) sailable[cell] = 1;
+    if (x <= right && x + side >= left && y <= lower && y + side >= upper) {
+      node[cell] = cellOf.length;
+      cellOf.push(cell);
+    }
   }
-  const ok = (cell) => sailable[cell] === 1;
+  const ok = (cell) => node[cell] >= 0;
 
-  // The start and the end are places of their own, numbered after the
-  // cells: where the boat sets out, in the cell `origin`, and where it
-  // arrives, in the cell `goal`. A cell is to the router its middle.
-  const START = count, END = count + 1, nodes = count + 2;
-  const placed = new Map();
-  const place = (node) => placed.get(node) ?? mesh.middle(node);
+  // The start and the end are nodes of their own, after the cells': where
+  // the boat sets out, in the cell `origin`, and where it arrives, in the cell
+  // `goal`. A cell is to the router its middle. Each node's place, in map
+  // units and as latitude and longitude, is kept once worked out.
+  const START = cellOf.length, END = START + 1, nodes = START + 2;
+  const mapX = new Float64Array(nodes).fill(NaN), mapY = new Float64Array(nodes), lats = new Float64Array(nodes), lons = new Float64Array(nodes);
+  const settle = (at, [x, y]) => {
+    mapX[at] = x;
+    mapY[at] = y;
+    [lats[at], lons[at]] = toLatLon([x, y]);
+  };
+  const known = (at) => {
+    if (Number.isNaN(mapX[at])) settle(at, mesh.middle(cellOf[at]));
+    return at;
+  };
+  const place = (at) => (known(at), [mapX[at], mapY[at]]);
+  const latLon = (at) => (known(at), [lats[at], lons[at]]);
 
   // The cells to start and end on: the one a point is in, if the boat may
   // sail it, or else the nearest within `MAX_SNAP` that is not in a pocket of
@@ -155,51 +171,53 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   if (origin < 0) throw new NoRouteError("No water connects A and B.");
   // The boat sets out where A is, if it may sail there, or else from the
   // middle of the cell it moves to, and arrives at B so
-  placed.set(START, mesh.at(...toMap(start)) === origin ? toMap(start) : mesh.middle(origin));
-  placed.set(END, mesh.at(...toMap(end)) === goal ? toMap(end) : mesh.middle(goal));
-  if (distance(toLatLon(placed.get(START)), toLatLon(placed.get(END))) < 0.01) throw new RouteError("A and B are too close together.");
+  settle(START, mesh.at(...toMap(start)) === origin ? toMap(start) : mesh.middle(origin));
+  settle(END, mesh.at(...toMap(end)) === goal ? toMap(end) : mesh.middle(goal));
+  if (distance(latLon(START), latLon(END)) < 0.01) throw new RouteError("A and B are too close together.");
 
   // The legs from each node, worked out as the search first comes to it:
-  // the node at the end of each, and its length, course and unit vector.
-  // From the start they run as from the cell it is in, and to the end from
-  // wherever they would run to its cell.
-  const legs = new Array(nodes);
-  const legsFrom = (node) => {
-    if (legs[node]) return legs[node];
-    const cell = node === START ? origin : node, side = mesh.side(cell), [mx, my] = place(node), targets = new Set();
+  // the nodes they reach, one after another in `reached`, those from a node
+  // starting at its `firstLeg` and `legCount` of them. From the start they run
+  // as from the cell it is in, and to the end from wherever they would run to
+  // its cell.
+  const firstLeg = new Int32Array(nodes).fill(-1), legCount = new Uint16Array(nodes);
+  let reached = new Int32Array(1 << 20), used = 0;
+  const legsFrom = (at) => {
+    if (firstLeg[at] >= 0) return;
+    const cell = at === START ? origin : cellOf[at], side = mesh.side(cell), [mx, my] = place(at), targets = new Set();
     for (const { dx, dy } of LEGS) {
       const other = mesh.at(mx + dx * side, my + dy * side);
-      if (other >= 0 && other !== cell && ok(other)) targets.add(other);
+      if (other >= 0 && other !== cell && ok(other)) targets.add(node[other]);
     }
-    for (const other of mesh.around(cell)) if (ok(other)) targets.add(other);
-    if (cell === goal || targets.has(goal)) targets.add(END);
-    const from = place(node), at = toLatLon(from), found = { to: [], length: [], course: [], east: [], north: [] };
+    for (const other of mesh.around(cell)) if (ok(other)) targets.add(node[other]);
+    if (cell === goal || targets.has(node[goal])) targets.add(END);
+    if (used + targets.size > reached.length) {
+      const more = new Int32Array(reached.length * 2);
+      more.set(reached);
+      reached = more;
+    }
+    firstLeg[at] = used;
     for (const other of targets) {
-      const to = place(other);
-      if (!mesh.clear(from[0], from[1], to[0], to[1], ok)) continue;
-      const [miles, course, e, n] = stretch(at, toLatLon(to));
-      found.to.push(other);
-      found.length.push(miles);
-      found.course.push(course);
-      found.east.push(e);
-      found.north.push(n);
+      if (other === at) continue;
+      const [tx, ty] = place(other);
+      if (!mesh.clear(mx, my, tx, ty, ok)) continue;
+      reached[used++] = other;
     }
-    legs[node] = found;
-    return found;
+    legCount[at] = used - firstLeg[at];
   };
 
   const helm = new Helm(polar, motorSpeed);
   const top = Math.max(polar.maxSpeed(wind.strongest), motorSpeed, 0.1) + (current?.strongest ?? 0);
   const air = new PlaceWind(wind), sea = current && new PlaceWind(current);
   const penalty = tackPenalty / 3600;
-  const goalAt = toLatLon(place(END));
+  const goalAt = latLon(END);
   // (the planar lengths of legs can fall a little short of the great circle)
-  const remaining = (cell) => (distance(toLatLon(place(cell)), goalAt) * 0.99) / top;
+  const remaining = (at) => (distance(latLon(at), goalAt) * 0.99) / top;
 
   // Whether the engine runs, as in router.js, at a `[lat, lon]` place; and
   // always within `HARBOUR` of where the boat sets out and arrives, as in
   // and out of a harbour
-  const setOut = toLatLon(place(START));
+  const setOut = latLon(START);
   const engine = (running, tws, hour, [lat, lon]) => {
     if (!(motorSpeed > 0)) return 0;
     if (tws < motorWind || distance([lat, lon], setOut) <= HARBOUR || distance([lat, lon], goalAt) <= HARBOUR) return 1;
@@ -248,18 +266,28 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       found = state;
       break;
     }
-    const at = toLatLon(place(here)), out = legsFrom(here);
-    const longest = Math.max(...out.length, 1e-9);
+    legsFrom(here);
+    const at = latLon(here), from0 = firstLeg[here], legs = legCount[here], cosine = Math.cos(radians(at[0]));
+    // Each leg's length in miles, and its unit vector, worked out as needed
+    // (the latitude in the middle of a leg, for the scale of its longitude,
+    // is near enough that at its start, over the shortest of them)
+    let longest = 1e-9;
+    for (let k = 0; k < legs; k++) {
+      const to = reached[from0 + k];
+      longest = Math.max(longest, Math.hypot((lons[to] - at[1]) * cosine, lats[to] - at[0]) * 60);
+    }
     meet(hour0 + now, at, longest);
     const { tws, from, speeds, span, shift, edge, u, v, du, dv } = met;
     const running = engine(state >= 2 * nodes ? 1 : 0, tws, hour0 + now, at), under = 2 * nodes * running;
     helm.engine = running ? motorSpeed : 0;
     const fastest = helm.fastest(speeds) + Math.max(Math.hypot(u, v), Math.hypot(u + du, v + dv));
-    for (let k = 0; k < out.to.length; k++) {
-      const to = out.to[k], length = out.length[k], soonest = now + length / fastest;
+    for (let k = 0; k < legs; k++) {
+      const to = reached[from0 + k];
+      const [length, course, east, north] = stretch(at, latLon(to));
+      const soonest = now + length / fastest;
       if (!(soonest < best[under + to]) && !(soonest < best[under + nodes + to])) continue;
       const f = length / longest / 2;
-      const ground = helm.hold(speeds, from, out.course[k], out.east[k], out.north[k], u + du * f, v + dv * f);
+      const ground = helm.hold(speeds, from, course, east, north, u + du * f, v + dv * f);
       if (ground <= 0) continue;
       const hours = length / ground, late = (helm.relative - (shift * hours) / span + 720) % 360;
       const off = Math.min(helm.relative, 360 - helm.relative);
