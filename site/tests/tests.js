@@ -1,11 +1,9 @@
 // Routing over open water in a steady breeze, where the answer is known.
 // Open this folder's page in a browser to run them.
 
-import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
 import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
-import { keepOffLand } from "../coast.js";
 import { latitude, mercator, Mesh, decode } from "../mesh.js";
 import { planOnMesh } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
@@ -110,60 +108,6 @@ function offBad(route, mesh, bad) {
     }
   }
   return "";
-}
-
-// Tests that wait for something run after the others
-const later = {
-  async "a cape the grid is too coarse to see is sailed round"() {
-    // A coast a quarter of a mile west of a reach north, and a cape off it,
-    // half a mile high, that reaches across the route but is missing from the
-    // coarse map the route is planned on
-    const coast = (lon) => lon < -0.004;
-    const cape = (lon, lat) => coast(lon) || (lat > 0.24 && lat < 0.25 && lon < 0.005);
-    const { first, clear } = await offLand(coast, cape);
-    check(clear.points.lat.some((lat, i) => lat > 0.24 && lat < 0.25 && clear.points.lon[i] >= 0.005), "did not go round the cape");
-    check(clear.summary.hours > first.summary.hours && clear.summary.hours < first.summary.hours * 1.05,
-      `${clear.summary.hours} hours round the cape, against ${first.summary.hours} across it`);
-  },
-
-  async "a spit reaching out of sight of the stretch is sailed round, not across"() {
-    // The same, but the spit, a third of a mile high, reaches three and a half
-    // miles out: past the grid just over the stretch, on which the planner
-    // would move the end of the stretch across it to the near side
-    const coast = (lon) => lon < -0.004;
-    const spit = (lon, lat) => coast(lon) || (lat > 0.24 && lat < 0.245 && lon < 0.06);
-    const { clear } = await offLand(coast, spit);
-    check(clear.points.lat.some((lat, i) => lat > 0.24 && lat < 0.245 && clear.points.lon[i] >= 0.06), "did not go round the spit");
-  },
-};
-
-// A reach north planned on a coarse map with only the `coast`, then kept off
-// the `land` up close, checked to be clear of it, to keep its ends and to keep
-// time running forward
-async function offLand(coast, land) {
-  const end = [0.5, 0], wind = steady(90);
-  const first = route(end, wind, { isLand: coast });
-  const grid = makeGrid(START, end), coarse = new Uint8Array(grid.nx * grid.ny);
-  grid.lats.forEach((lat, j) => grid.lons.forEach((lon, i) => (coarse[j * grid.nx + i] = coast(lon) ? 1 : 0)));
-  const masks = async (lons, lats) => {
-    const fine = new Uint8Array(lons.length * lats.length);
-    lats.forEach((lat, j) => lons.forEach((lon, i) => (fine[j * lons.length + i] = land(lon, lat) ? 1 : 0)));
-    return fine;
-  };
-  const replan = async (start, to, depart, fine, fineLand) =>
-    plan({ start, end: to, depart, grid: fine, land: fineLand, wind, polar });
-  const clear = await keepOffLand(first, { grid, land: coarse, masks, replan });
-
-  const p = clear.points, n = p.lat.length;
-  for (let i = 0; i + 1 < n; i++) {
-    for (let f = 0; f <= 1; f += 0.02) {
-      const lat = p.lat[i] + (p.lat[i + 1] - p.lat[i]) * f, lon = p.lon[i] + (p.lon[i + 1] - p.lon[i]) * f;
-      check(!land(lon + 0.0005, lat) || !land(lon - 0.0005, lat) || !land(lon, lat + 0.0005), `aground at ${lat}, ${lon}`);
-    }
-  }
-  check(p.lat[0] === first.points.lat[0] && p.lat[n - 1] === first.points.lat.at(-1), "moved the start or the end");
-  check(p.hours.every((hour, i) => !i || hour > p.hours[i - 1]), "time runs backwards");
-  return { first, clear };
 }
 
 const tests = {
@@ -354,22 +298,6 @@ const tests = {
     refuses(() => route([0, 0.5], steady(0), { isLand }), "on land");
   },
 
-  "a shoal anywhere in a cell makes it too shallow"() {
-    // A picture of a 2 x 2 grid at two pixels to a cell: all deep (blue) but
-    // for one shallow (red) pixel in the top row, and one pixel without data
-    const pixels = new Uint8ClampedArray(64);
-    for (let at = 0; at < 64; at += 4) pixels.set([0, 0, 255, 255], at);
-    pixels.set([255, 0, 0, 255], 4);
-    pixels.set([0, 0, 0, 0], 60);
-    // and inland (green) pixels: three of the four in the south-west cell, one
-    // in the south-east, which is mostly sea
-    for (const at of [32, 36, 48, 56]) pixels.set([0, 255, 0, 255], at);
-    const { shallow, inland } = readMask(pixels, 2, 2, 2);
-    check(shallow.join() === "0,0,1,0", "the shoal is not in the north-west cell");
-    check(inland.join() === "1,0,0,0", "the inland water is not in the south-west cell");
-    check(readMask(new Uint8ClampedArray(64), 2, 2, 2) === null, "an empty picture counts as data");
-  },
-
   "a plan comes back from its link as it went in"() {
     const plan = {
       stops: [[44.8263, 13.8321], [-33.9, -151.25], [44.6545, 14.2999]],
@@ -472,7 +400,7 @@ const tests = {
 };
 
 let failed = 0;
-for (const [name, run] of [...Object.entries(tests), ...Object.entries(later)]) {
+for (const [name, run] of Object.entries(tests)) {
   const item = document.createElement("li");
   try {
     await run();
