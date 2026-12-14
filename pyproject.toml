@@ -1,0 +1,16 @@
+[project]
+name = "tacktician-build"
+version = "0.1.0"
+description = "Builds the data Tacktician's site loads: the boats' polars and the mesh it plans on"
+requires-python = ">=3.12"
+dependencies = [
+    "h5py",
+    "numpy",
+    "pyogrio",
+    "rasterio",
+    "scipy",
+    "shapely",
+]
+
+[tool.uv]
+package = false

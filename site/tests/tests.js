@@ -6,6 +6,8 @@ import { Polar } from "../polar.js";
 import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { keepOffLand } from "../coast.js";
+import { latitude, mercator, Mesh, decode } from "../mesh.js";
+import { planOnMesh } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
@@ -66,6 +68,48 @@ function refuses(run, message) {
     return;
   }
   throw new Error("was not refused");
+}
+
+// A mesh over the map tile at zoom 7 south-east of 0, 0, much as the build
+// script builds one: `valueAt(lon, lat)` gives the value at a place, `LAND`,
+// `UNKNOWN` or a class of depth, and a cell is split while it is coarser than
+// zoom 13, and then down to zoom `finest` while the values at points over it
+// differ. Not graded: the router must not need that to be right.
+const LAND = 0, UNKNOWN = 254, DEEP = 16;
+function testMesh(valueAt, finest = 15) {
+  const bytes = [];
+  const walk = (z, x, y) => {
+    const side = 2 ** -z, lon = (f) => (x + f) * side * 360 - 180, lat = (f) => latitude((y + f) * side);
+    const values = [];
+    for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) values.push(valueAt(lon((i + 0.01) / 16.02), lat((j + 0.01) / 16.02)));
+    const middle = valueAt(lon(0.5), lat(0.5));
+    if (z === finest || (z >= 13 && values.every((value) => value === middle))) return bytes.push(middle);
+    bytes.push(255);
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) walk(z + 1, 2 * x + dx, 2 * y + dy);
+  };
+  walk(7, 64, 64);
+  const found = { zoom: 7, depths: [0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12, 15, 20], land: LAND, unknown: UNKNOWN };
+  return new Mesh(found, [[64, 64, decode(Uint8Array.from(bytes), 7, 64, 64)]]);
+}
+
+// Plans over a test mesh from `from` to `to`, `[lat, lon]`, in the box round them
+function meshRoute(mesh, from, to, wind, options = {}) {
+  const bbox = [0.01, -2.8, 2.8, -0.01];
+  const found = planOnMesh({ start: from, end: to, depart: DEPART, mesh, bbox, wind, polar, ...options });
+  return found.polish() ?? found;
+}
+
+// Whether a route stays off the cells `bad(value)` says it may not sail,
+// looked at closely along its legs, which are straight on the map
+function offBad(route, mesh, bad) {
+  const p = route.points, x = p.lon.map((lon) => (lon + 180) / 360), y = p.lat.map(mercator);
+  for (let i = 0; i + 1 < p.lat.length; i++) {
+    for (let f = 0; f <= 1; f += 0.005) {
+      const px = x[i] + (x[i + 1] - x[i]) * f, py = y[i] + (y[i + 1] - y[i]) * f, cell = mesh.at(px, py);
+      if (cell < 0 || bad(mesh.value[cell])) return `on ${mesh.value[cell]} at ${latitude(py)}, ${px * 360 - 180}`;
+    }
+  }
+  return "";
 }
 
 // Tests that wait for something run after the others
@@ -342,7 +386,87 @@ const tests = {
     for (const query of ["", "?via=1_2", "?via=1_2~x_4", "?via=1_2~3_4_5"]) check(fromLink(query) === null, `"${query}" makes a plan`);
   },
 
-  "a departure outside the forecast is refused"() {
+  "on the mesh, a reach over open water is sailed straight, from A to B"() {
+    const mesh = testMesh(() => DEEP), from = [-0.5, 0.5], to = [-0.5, 1.5];
+    const route = meshRoute(mesh, from, to, steady(0));
+    near(route.summary.distance, distance(from, to), 0.01, "distance");
+    near(route.summary.hours, distance(from, to) / 6, 0.01, "duration");
+    check(distance([route.points.lat[0], route.points.lon[0]], from) < 1e-6, "does not start at A");
+    check(distance([route.points.lat.at(-1), route.points.lon.at(-1)], to) < 1e-6, "does not end at B");
+  },
+
+  "on the mesh, an island is sailed round, close by, and not across"() {
+    // An island five miles across in the way of a reach east, its coast seen
+    // only by the fine cells along it
+    const island = (lon, lat) => Math.hypot(lon - 1, lat + 0.5) < 0.04;
+    const mesh = testMesh((lon, lat) => (island(lon, lat) ? LAND : DEEP));
+    const from = [-0.5, 0.8], to = [-0.5, 1.2], route = meshRoute(mesh, from, to, steady(0));
+    check(!offBad(route, mesh, (value) => value === LAND), `aground: ${offBad(route, mesh, (value) => value === LAND)}`);
+    // Round it, but closely: no more than a few per cent further than over it
+    check(route.summary.distance < distance(from, to) * 1.05, `${route.summary.distance} miles round the island`);
+  },
+
+  "on the mesh, a narrow gap in a barrier is the way through"() {
+    // A barrier of land from north to south across the whole tile, with a gap
+    // a quarter of a mile wide in it; the coarse cells at sea see neither
+    const barrier = (lon, lat) => Math.abs(lon - 1) < 0.01 && Math.abs(lat + 1.3) > 0.002;
+    const mesh = testMesh((lon, lat) => (barrier(lon, lat) ? LAND : DEEP), 16);
+    const route = meshRoute(mesh, [-1, 0.6], [-1.6, 1.4], steady(0));
+    check(!offBad(route, mesh, (value) => value === LAND), `aground: ${offBad(route, mesh, (value) => value === LAND)}`);
+    const p = route.points, k = p.lon.findIndex((lon) => lon > 1);
+    const crossing = p.lat[k - 1] + ((p.lat[k] - p.lat[k - 1]) * (1 - p.lon[k - 1])) / (p.lon[k] - p.lon[k - 1]);
+    check(Math.abs(crossing + 1.3) < 0.002, `crosses the barrier at ${crossing}, not through the gap`);
+  },
+
+  "on the mesh, water too shallow or of unknown depth is not sailed, and a pin there is moved off it"() {
+    // A shoal of one metre and a patch of unknown depth across the direct line,
+    // and B in more water of unknown depth, half a mile from water known deep
+    const shoal = (lon, lat) => Math.abs(lon - 0.9) < 0.02 && Math.abs(lat + 0.5) < 0.05;
+    const unknown = (lon, lat) => (Math.abs(lon - 1.1) < 0.02 && Math.abs(lat + 0.5) < 0.05) || (lon > 1.392 && Math.abs(lat + 0.5) < 0.01);
+    const mesh = testMesh((lon, lat) => (shoal(lon, lat) ? 3 : unknown(lon, lat) ? UNKNOWN : DEEP));
+    const to = [-0.5, 1.4], route = meshRoute(mesh, [-0.5, 0.6], to, steady(0), { minDepth: 2 });
+    const bad = (value) => value === UNKNOWN || (value !== LAND && value < 4);
+    check(!offBad(route, mesh, bad), `in water it may not sail: ${offBad(route, mesh, bad)}`);
+    const end = [route.points.lat.at(-1), route.points.lon.at(-1)];
+    check(distance(end, to) > 0.4 && distance(end, to) < 0.7, `ends ${distance(end, to)} miles from B`);
+    // With no depth to keep, the shoal is sailed over, but never water of unknown depth
+    const over = meshRoute(mesh, [-0.5, 0.6], [-0.5, 1.3], steady(0));
+    check(over.summary.distance < route.summary.distance, "the shoal is avoided with no depth to keep");
+    check(!offBad(over, mesh, (value) => value === UNKNOWN), "sails water of unknown depth");
+  },
+
+  "on the mesh, an end is not put in a pocket of water with no way out"() {
+    // B on a lagoon closed off by land, its nearest water; open water further
+    // off, within reach, is where the route ends instead
+    const lagoon = (lon, lat) => Math.hypot(lon - 1.5, lat + 0.5) < 0.006;
+    const ring = (lon, lat) => !lagoon(lon, lat) && Math.hypot(lon - 1.5, lat + 0.5) < 0.012;
+    const mesh = testMesh((lon, lat) => (lagoon(lon, lat) ? DEEP : ring(lon, lat) || lon > 1.5 ? LAND : DEEP), 16);
+    const to = [-0.5, 1.5], route = meshRoute(mesh, [-0.5, 1], to, steady(0));
+    const end = [route.points.lat.at(-1), route.points.lon.at(-1)];
+    check(Math.hypot(end[1] - 1.5, end[0] + 0.5) > 0.011, `ends at ${end}, in the lagoon`);
+    check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+    "on the mesh, a boat with an engine motors up a harbour too narrow to tack in, dead to windward"() {
+    // A basin one cell of the finest wide, a twelfth of a mile, reaching a
+    // third of a mile south into the land, B at its head, and the wind from
+    // the south; the engine is to start only in less wind than there is, but
+    // motoring in and out of harbour is allowed within half a mile of A and B
+    const middle = 1.0007; // (of a column of the finest cells)
+    const basin = (lon, lat) => Math.abs(lon - middle) < 0.0006 && lat > -1.006;
+    const mesh = testMesh((lon, lat) => (lat < -1 && !basin(lon, lat) ? LAND : DEEP), 18);
+    const from = [-0.9, middle], to = [-1.005, middle];
+    refuses(() => meshRoute(mesh, from, to, steady(180)), "No sailable route");
+    const route = meshRoute(mesh, from, to, steady(180), { motorSpeed: 5, motorWind: 3 });
+    const p = route.points, last = p.lat.length - 2;
+    check(distance([p.lat.at(-1), p.lon.at(-1)], to) < 1e-6, "does not reach B");
+    check(p.motoring[last], "does not motor in");
+    // and only there: out at sea, in this wind, it sails
+    check(p.motoring.slice(0, -1).some((motoring, i) => !motoring && distance([p.lat[i], p.lon[i]], to) > 1), "motors all the way");
+    check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+    "a departure outside the forecast is refused"() {
     refuses(() => route([0, 0.5], steady(0), { depart: Date.UTC(2024, 6, 1) }), "outside the forecast");
   },
 };

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tacktician mesh</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    html, body, #map { height: 100%; margin: 0; }
+    #key { position: absolute; z-index: 1000; top: 10px; right: 10px; background: #fff; padding: 8px 12px;
+      border-radius: 8px; font: 13px/1.5 system-ui, sans-serif; box-shadow: 0 1px 4px #0003; max-width: 260px; }
+    #key i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border: 1px solid #0002; }
+    #key label { display: block; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="key">
+    <b>Mesh</b>
+    <div id="about">Loading…</div>
+    <label><input type="checkbox" id="fill" checked> fill by depth</label>
+    <label><input type="checkbox" id="lines" checked> cell outlines</label>
+    <div id="legend"></div>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module">
+    import { meshIndex, meshTile } from "../mesh.js";
+
+    const map = L.map("map").setView([60.4, 4.5], 8);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: "© OpenStreetMap contributors",
+    }).addTo(map);
+
+    const index = await meshIndex();
+    const { zoom, land, unknown, depths } = index;
+    document.getElementById("about").textContent =
+      `${index.tiles.length} tiles, cells from zoom ${index.coarsest} to ${index.finest}; depth resolved to zoom ${index.depthZoom}`;
+
+    // Colours: land grey, unknown depth violet, depths from red (dry) to blue
+    const SHALLOW = [[214, 40, 40], [247, 127, 0], [252, 191, 73], [144, 190, 109], [67, 170, 139], [39, 125, 161], [29, 53, 87]];
+    const colour = (value) => {
+      if (value === land) return "rgba(120,120,120,0.55)";
+      if (value === unknown) return "rgba(150,90,200,0.45)";
+      const f = (value - 1) / (depths.length - 1), at = f * (SHALLOW.length - 1), i = Math.min(Math.floor(at), SHALLOW.length - 2), t = at - i;
+      const [r, g, b] = SHALLOW[i].map((c, k) => Math.round(c + (SHALLOW[i + 1][k] - c) * t));
+      return `rgba(${r},${g},${b},0.35)`;
+    };
+    document.getElementById("legend").innerHTML =
+      `<div><i style="background:${colour(land)}"></i>land</div><div><i style="background:${colour(unknown)}"></i>water, depth unknown or only interpolated</div>` +
+      depths.map((d, k) => `<span style="white-space:nowrap"><i style="background:${colour(k + 1)}"></i>≥${d} m </span>`).join("");
+
+    const show = { fill: true, lines: true };
+    const Mesh = L.GridLayer.extend({
+      createTile(coords, done) {
+        const canvas = document.createElement("canvas"), size = this.getTileSize();
+        canvas.width = size.x;
+        canvas.height = size.y;
+        draw(canvas, coords).then(() => done(null, canvas), (error) => done(error, canvas));
+        return canvas;
+      },
+    });
+    async function draw(canvas, { x, y, z }) {
+      // The mesh tiles under this map tile
+      const shift = z - zoom, wanted = [];
+      if (shift >= 0) wanted.push([x >> shift, y >> shift]);
+      else for (let ty = y << -shift; ty < (y + 1) << -shift; ty++) for (let tx = x << -shift; tx < (x + 1) << -shift; tx++) wanted.push([tx, ty]);
+      const context = canvas.getContext("2d");
+      context.lineWidth = 0.5;
+      context.strokeStyle = "rgba(0,0,0,0.45)";
+      for (const [tx, ty] of wanted) {
+        const cells = await meshTile(tx, ty);
+        if (!cells) continue;
+        for (let i = 0; i < cells.z.length; i++) {
+          // The cell in this tile's pixels
+          const scale = 2 ** (z - cells.z[i]) * 256;
+          const px = cells.x[i] * scale - x * 256, py = cells.y[i] * scale - y * 256;
+          if (px >= 256 || py >= 256 || px + scale <= 0 || py + scale <= 0) continue;
+          if (show.fill) {
+            context.fillStyle = colour(cells.value[i]);
+            context.fillRect(px, py, scale, scale);
+          }
+          if (show.lines && scale >= 3) context.strokeRect(px + 0.25, py + 0.25, scale - 0.5, scale - 0.5);
+        }
+      }
+    }
+    let layer = new Mesh({ maxZoom: 19 }).addTo(map);
+    for (const id of ["fill", "lines"]) {
+      document.getElementById(id).onchange = (event) => {
+        show[id] = event.target.checked;
+        layer.redraw();
+      };
+    }
+  </script>
+</body>
+</html>

@@ -12,8 +12,8 @@ const REACH = 5; // a leg may span this many cells, which gives the boat 80 head
 const MAX_CELLS = 100_000; // grid cells in the routed region
 const MIN_CELL = 0.02; // smallest grid cell, in nautical miles
 const MIN_MARGIN = 2; // least room around the direct line, in nautical miles
-const MAX_SNAP = 2; // how far an end point may lie from usable water, in nautical miles
-const STEADY_HOURS = 1; // how long the wind has to hold for the engine to be stopped
+export const MAX_SNAP = 2; // how far an end point may lie from usable water, in nautical miles
+export const STEADY_HOURS = 1; // how long the wind has to hold for the engine to be stopped
 const HOUR = 3600000;
 
 export class RouteError extends Error {}
@@ -84,7 +84,7 @@ function makeLegs() {
   return legs;
 }
 
-const LEGS = makeLegs();
+export const LEGS = makeLegs();
 
 // A priority queue of (priority, time, state), smallest priority first
 class Queue {
@@ -618,10 +618,10 @@ export function plan({ start, end, depart, grid, land, wind, current = null, pol
 }
 
 // What the router says of each leg, kept at the point it leaves from
-const LEG_KEYS = ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"];
+export const LEG_KEYS = ["speed", "sog", "along", "heading", "tws", "twd", "twa", "motoring"];
 
 // A route from its points: where it tacks and gybes, and its summary
-function finish(points, { depart, distance, motorHours, cell, bbox }) {
+export function finish(points, { depart, distance, motorHours, cell, bbox }) {
   // Where the wind changes sides under sail, the boat tacks or gybes
   const manoeuvres = [];
   for (let i = 1; i < points.lat.length - 1; i++) {
@@ -711,7 +711,7 @@ const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1,
 // the tack the boat ends on, and with a `trace` adds where and when each piece
 // of the way starts, and whether under engine. Returns the new route's points
 // and their hours, or null if it is no quicker.
-function polish(corners, hours, sides, sail) {
+export function polish(corners, hours, sides, sail) {
   // The route as the grid has it, timed as the rest is: leg by leg, in
   // pieces. A leg that cannot be sailed so keeps the time the search gave it.
   const was = [hours[0]], wasOn = [sides[0]];

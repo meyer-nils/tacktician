@@ -21,6 +21,11 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 ## Data and deployment
 
 - `python3 scripts/build_boats.py` rebuilds `site/data/` from `boats.json`.
+- `uv run scripts/build_mesh.py` builds the mesh the router plans on into
+  `site/data/mesh/`: land from OpenStreetMap's land polygons and depths from
+  EMODnet, downloaded to `~/.cache/tacktician` (see the script's docstring).
+  `uv sync` sets up its environment in `.venv`. `site/tests/mesh.html` draws
+  the mesh over the map.
 - Every push to `main` publishes `site/` to GitHub Pages at
   <https://tacktician.app>.
 

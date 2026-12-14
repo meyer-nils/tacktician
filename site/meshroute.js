@@ -1,0 +1,413 @@
+// Quickest sailable route between two points, by search over the mesh: its
+// cells are small along coasts and large at sea, so the coast is seen as it
+// is and open water costs little.
+//
+// The search is the router's own (see router.js), over the cells of water
+// the boat may sail instead of a grid: deep enough, and of known depth. From
+// each cell legs run to the cells some way off in 80 directions, as far as
+// five of its sides, and to those beside it, each clear of anything else all
+// the way. The route found is then straightened and its corners fine-tuned
+// off the cells, as on the grid.
+
+import { latitude, mercator, Refined } from "./mesh.js";
+import { directionFrom } from "./wind.js";
+import { distance, finish, Helm, LEG_KEYS, LEGS, MAX_SNAP, NoRouteError, polish, RouteError, STEADY_HOURS } from "./router.js";
+
+const HOUR = 3600000;
+const MILES = 21600; // nautical miles around the equator, the width of the map
+const UNIT_Z = 15; // the route is straightened in cells of this zoom: a third of a mile at 60 degrees
+const PIECE = 1; // nautical miles, at most, of a leg timed by the wind in one piece
+const POCKET = 20000; // cells of water round an end that are enough to be out of any pocket
+const SHARE = 40; // cells of water are no larger than the passage over this
+const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
+
+const radians = (degrees) => (degrees * Math.PI) / 180;
+
+// Which two points of an ascending axis a value lies between, and how far
+// along; values beyond the axis take its nearest end
+function bracket(points, value) {
+  const last = points.length - 1;
+  if (last === 0 || value <= points[0]) return [0, 0];
+  if (value >= points[last]) return [last - 1, 1];
+  let i = 0;
+  while (points[i + 1] <= value) i++;
+  return [i, (value - points[i]) / (points[i + 1] - points[i])];
+}
+
+// A forecast field read at any place: sets `u` and `v` to its two
+// components there, `hour` hours into it
+class PlaceWind {
+  constructor(field) {
+    this.field = field;
+    this.u = 0;
+    this.v = 0;
+  }
+
+  at(hour, lat, lon) {
+    const { field } = this, width = field.lons.length, frame = field.lats.length * width;
+    const [j, fj] = bracket(field.lats, lat), [i, fi] = bracket(field.lons, lon), [k, fk] = bracket(field.hours, hour);
+    const more = width > 1 ? 1 : 0, below = field.lats.length > 1 ? width : 0, later = field.hours.length > 1 ? frame : 0;
+    const read = (data) => {
+      const at = k * frame + j * width + i;
+      const value = (base) => {
+        const south = data[base] * (1 - fi) + data[base + more] * fi;
+        const north = data[base + below] * (1 - fi) + data[base + below + more] * fi;
+        return south * (1 - fj) + north * fj;
+      };
+      return fk === 0 ? value(at) : value(at) * (1 - fk) + value(at + later) * fk;
+    };
+    this.u = read(field.u);
+    this.v = read(field.v);
+  }
+}
+
+// Places in map units, and the same as `[lat, lon]`
+const toLatLon = ([x, y]) => [latitude(y), x * 360 - 180];
+const toMap = ([lat, lon]) => [(lon + 180) / 360, mercator(lat)];
+
+// The length in nautical miles, compass course and its unit vector of a
+// straight leg between two `[lat, lon]` points
+function stretch([lat0, lon0], [lat1, lon1]) {
+  const x = (lon1 - lon0) * 60 * Math.cos(radians((lat0 + lat1) / 2)), y = (lat1 - lat0) * 60;
+  const miles = Math.hypot(x, y) || 1e-12;
+  return [miles, ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360, x / miles, y / miles];
+}
+
+// Plan the quickest passage from `start` to `end`, both `[lat, lon]`, over
+// the `mesh` within a `[west, south, east, north]` `bbox`, in water at least
+// `minDepth` metres deep and of known depth. The rest is as for `plan` in
+// router.js: `wind` and `current` forecast fields, a time `depart`, the boat's
+// `polar`, its engine, and the time a tack or gybe costs.
+export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, late = false }) {
+  const hour0 = (depart - wind.start) / HOUR;
+  if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
+    throw new RouteError("The departure is outside the forecast.");
+  }
+  // The mesh's cells at sea are as large as a long passage needs; for a
+  // shorter one those in the box are split, so that it has room to tack
+  const [left, right] = [(bbox[0] + 180) / 360, (bbox[2] + 180) / 360];
+  const [upper, lower] = [mercator(bbox[3]), mercator(bbox[1])];
+  const largest = Math.max(distance(start, end) / SHARE, 0.02); // nautical miles
+  const across = MILES * Math.cos(radians(Math.max(Math.abs(bbox[1]), Math.abs(bbox[3]))));
+  const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), 22), [left, upper, right, lower]);
+  const { count } = mesh;
+
+  // The cells the boat may sail: water deep enough, of known depth, and
+  // reaching into the box
+  const shallowest = Math.max(mesh.depths.findIndex((depth) => depth >= minDepth), 0) + 1;
+  const sailable = new Uint8Array(count);
+  for (let cell = 0; cell < count; cell++) {
+    const value = mesh.value[cell];
+    if (value === mesh.land || value === mesh.unknown || value < shallowest) continue;
+    const side = mesh.side(cell), x = mesh.x[cell] * side, y = mesh.y[cell] * side;
+    if (x <= right && x + side >= left && y <= lower && y + side >= upper) sailable[cell] = 1;
+  }
+  const ok = (cell) => sailable[cell] === 1;
+
+  // The start and the end are places of their own, numbered after the
+  // cells: where the boat sets out, in the cell `origin`, and where it
+  // arrives, in the cell `goal`. A cell is to the router its middle.
+  const START = count, END = count + 1, nodes = count + 2;
+  const placed = new Map();
+  const place = (node) => placed.get(node) ?? mesh.middle(node);
+
+  // The cells to start and end on: the one a point is in, if the boat may
+  // sail it, or else the nearest within `MAX_SNAP` that is not in a pocket of
+  // water with no way out (unless the other end is in the same pocket)
+  const near = (point, which) => {
+    const [px, py] = toMap(point), lat = point[0];
+    const reach = MAX_SNAP / (MILES * Math.cos(radians(lat)));
+    const found = mesh.within(px - reach, py - reach, px + reach, py + reach).filter(ok)
+      .map((cell) => [cell, distance(point, toLatLon(mesh.middle(cell)))])
+      .filter(([, away]) => away <= MAX_SNAP)
+      .sort((a, b) => a[1] - b[1]);
+    const inside = mesh.at(px, py);
+    if (inside >= 0 && ok(inside)) found.unshift([inside, 0]);
+    if (!found.length) throw new RouteError(`${which} is on land, in water too shallow or of unknown depth.`);
+    return found.map(([cell]) => cell);
+  };
+  // The cells of water round a cell, up to `POCKET` of them: one beside
+  // another, and straight from its middle to the other's, as legs are, not
+  // across a corner between land
+  const pocket = (cell) => {
+    const seen = new Set([cell]), queue = [cell];
+    for (let at = 0; at < queue.length && seen.size < POCKET; at++) {
+      const here = queue[at], [hx, hy] = mesh.middle(here);
+      for (const other of mesh.around(here)) {
+        if (!ok(other) || seen.has(other)) continue;
+        const [ox, oy] = mesh.middle(other);
+        if (!mesh.clear(hx, hy, ox, oy, ok)) continue;
+        seen.add(other);
+        queue.push(other);
+      }
+    }
+    return seen;
+  };
+  const froms = near(start, "A"), tos = near(end, "B");
+  let origin = -1, goal = -1;
+  for (const from of froms) {
+    const water = pocket(from);
+    const to = water.size < POCKET ? tos.find((cell) => water.has(cell)) : tos.find((cell) => pocket(cell).size >= POCKET);
+    if (to === undefined) continue;
+    [origin, goal] = [from, to];
+    break;
+  }
+  if (origin < 0) throw new NoRouteError("No water connects A and B.");
+  // The boat sets out where A is, if it may sail there, or else from the
+  // middle of the cell it moves to, and arrives at B so
+  placed.set(START, mesh.at(...toMap(start)) === origin ? toMap(start) : mesh.middle(origin));
+  placed.set(END, mesh.at(...toMap(end)) === goal ? toMap(end) : mesh.middle(goal));
+  if (distance(toLatLon(placed.get(START)), toLatLon(placed.get(END))) < 0.01) throw new RouteError("A and B are too close together.");
+
+  // The legs from each node, worked out as the search first comes to it:
+  // the node at the end of each, and its length, course and unit vector.
+  // From the start they run as from the cell it is in, and to the end from
+  // wherever they would run to its cell.
+  const legs = new Array(nodes);
+  const legsFrom = (node) => {
+    if (legs[node]) return legs[node];
+    const cell = node === START ? origin : node, side = mesh.side(cell), [mx, my] = place(node), targets = new Set();
+    for (const { dx, dy } of LEGS) {
+      const other = mesh.at(mx + dx * side, my + dy * side);
+      if (other >= 0 && other !== cell && ok(other)) targets.add(other);
+    }
+    for (const other of mesh.around(cell)) if (ok(other)) targets.add(other);
+    if (cell === goal || targets.has(goal)) targets.add(END);
+    const from = place(node), at = toLatLon(from), found = { to: [], length: [], course: [], east: [], north: [] };
+    for (const other of targets) {
+      const to = place(other);
+      if (!mesh.clear(from[0], from[1], to[0], to[1], ok)) continue;
+      const [miles, course, e, n] = stretch(at, toLatLon(to));
+      found.to.push(other);
+      found.length.push(miles);
+      found.course.push(course);
+      found.east.push(e);
+      found.north.push(n);
+    }
+    legs[node] = found;
+    return found;
+  };
+
+  const helm = new Helm(polar, motorSpeed);
+  const top = Math.max(polar.maxSpeed(wind.strongest), motorSpeed, 0.1) + (current?.strongest ?? 0);
+  const air = new PlaceWind(wind), sea = current && new PlaceWind(current);
+  const penalty = tackPenalty / 3600;
+  const goalAt = toLatLon(place(END));
+  // (the planar lengths of legs can fall a little short of the great circle)
+  const remaining = (cell) => (distance(toLatLon(place(cell)), goalAt) * 0.99) / top;
+
+  // Whether the engine runs, as in router.js, at a `[lat, lon]` place; and
+  // always within `HARBOUR` of where the boat sets out and arrives, as in
+  // and out of a harbour
+  const setOut = toLatLon(place(START));
+  const engine = (running, tws, hour, [lat, lon]) => {
+    if (!(motorSpeed > 0)) return 0;
+    if (tws < motorWind || distance([lat, lon], setOut) <= HARBOUR || distance([lat, lon], goalAt) <= HARBOUR) return 1;
+    if (!running) return 0;
+    air.at(hour + STEADY_HOURS, lat, lon);
+    return Math.hypot(air.u, air.v) < motorWind ? 1 : 0;
+  };
+
+  // The wind and current met setting out from a place, `hour` hours into
+  // the forecast, and how they change in the `span` of hours the longest leg
+  // there takes, `longest` miles
+  const met = { tws: 0, from: 0, speeds: 0, span: 0, shift: 0, edge: 0, u: 0, v: 0, du: 0, dv: 0 };
+  const meet = (hour, [lat, lon], longest) => {
+    air.at(hour, lat, lon);
+    met.tws = Math.hypot(air.u, air.v);
+    met.from = directionFrom(air.u, air.v);
+    met.speeds = polar.row(met.tws);
+    met.span = longest / Math.max(helm.fastest(met.speeds) / 2, 0.5);
+    air.at(hour + met.span, lat, lon);
+    met.shift = ((directionFrom(air.u, air.v) - met.from + 540) % 360) - 180;
+    met.edge = helm.edge(polar.row(Math.hypot(air.u, air.v)));
+    met.u = met.v = met.du = met.dv = 0;
+    if (sea) {
+      sea.at(hour, lat, lon);
+      [met.u, met.v] = [sea.u, sea.v];
+      sea.at(hour + met.span, lat, lon);
+      [met.du, met.dv] = [sea.u - met.u, sea.v - met.v];
+    }
+  };
+
+  // A* over (node, tack, engine stopped or running), as in router.js
+  const best = new Float64Array(4 * nodes).fill(Infinity);
+  const cameFrom = new Int32Array(4 * nodes).fill(-1);
+  const queue = new Queue();
+  const first = motoring ? 2 * nodes + START : START;
+  for (const state of [first, nodes + first]) {
+    best[state] = 0;
+    queue.push(remaining(START), 0, state);
+  }
+  let found = -1;
+  while (queue.size) {
+    const [now, state] = queue.pop();
+    if (now > best[state]) continue;
+    const here = state % nodes, side = Math.floor(state / nodes) & 1;
+    if (here === END) {
+      found = state;
+      break;
+    }
+    const at = toLatLon(place(here)), out = legsFrom(here);
+    const longest = Math.max(...out.length, 1e-9);
+    meet(hour0 + now, at, longest);
+    const { tws, from, speeds, span, shift, edge, u, v, du, dv } = met;
+    const running = engine(state >= 2 * nodes ? 1 : 0, tws, hour0 + now, at), under = 2 * nodes * running;
+    helm.engine = running ? motorSpeed : 0;
+    const fastest = helm.fastest(speeds) + Math.max(Math.hypot(u, v), Math.hypot(u + du, v + dv));
+    for (let k = 0; k < out.to.length; k++) {
+      const to = out.to[k], length = out.length[k], soonest = now + length / fastest;
+      if (!(soonest < best[under + to]) && !(soonest < best[under + nodes + to])) continue;
+      const f = length / longest / 2;
+      const ground = helm.hold(speeds, from, out.course[k], out.east[k], out.north[k], u + du * f, v + dv * f);
+      if (ground <= 0) continue;
+      const hours = length / ground, late = (helm.relative - (shift * hours) / span + 720) % 360;
+      const off = Math.min(helm.relative, 360 - helm.relative);
+      if (!running && Math.min(late, 360 - late) < Math.min(off, edge) - 1e-9) continue;
+      const onto = helm.motoring ? side : helm.relative < 180 ? 1 : 0;
+      const arrival = now + hours + (onto === side ? 0 : penalty);
+      const target = under + onto * nodes + to;
+      if (!(arrival < best[target])) continue;
+      best[target] = arrival;
+      cameFrom[target] = state;
+      queue.push(arrival + remaining(to), arrival, target);
+    }
+  }
+  if (found < 0) throw new NoRouteError("No sailable route.");
+
+  const states = [found];
+  while (cameFrom[states[0]] >= 0) states.unshift(cameFrom[states[0]]);
+  // The route in units of the cells at `UNIT_Z`, which the straightening
+  // nudges its corners by
+  const unit = 2 ** UNIT_Z;
+  const corners = states.map((state) => place(state % nodes).map((value) => value * unit));
+  const hours = states.map((state) => best[state]);
+  const sides = states.map((state) => Math.floor(state / nodes));
+
+  // The speed made good along `bearing` from a `[lat, lon]` place, `hour`
+  // hours into the passage, the engine `running` until there or not
+  const makeGood = (hour, [lat, lon], running, bearing, e, n) => {
+    air.at(hour0 + hour, lat, lon);
+    if (sea) sea.at(hour0 + hour, lat, lon);
+    const tws = Math.hypot(air.u, air.v), row = polar.row(tws), from = directionFrom(air.u, air.v);
+    const u = sea ? sea.u : 0, v = sea ? sea.v : 0;
+    helm.engine = engine(running, tws, hour0 + hour, [lat, lon]) ? motorSpeed : 0;
+    return helm.hold(row, from, bearing, e, n, u, v);
+  };
+
+  // Sails straight from `a` to `b`, in units, as `sail` in router.js does:
+  // clear of anything the boat may not sail, in pieces no longer than
+  // `PIECE` miles, each timed by the wind and current as it starts and ends
+  const sail = (a, b, hour, tack, until = Infinity, trace = null) => {
+    if (a[0] === b[0] && a[1] === b[1]) return [0, tack];
+    let side = tack & 1, running = tack >> 1;
+    if (!mesh.clear(a[0] / unit, a[1] / unit, b[0] / unit, b[1] / unit, ok)) return [Infinity, tack];
+    const from = toLatLon([a[0] / unit, a[1] / unit]), to = toLatLon([b[0] / unit, b[1] / unit]);
+    const pieces = Math.max(1, Math.ceil(stretch(from, to)[0] / PIECE));
+    const along = (f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    let time = 0;
+    for (let p = 0; p < pieces; p++) {
+      const s = along(p / pieces), t = along((p + 1) / pieces);
+      const here = toLatLon([s[0] / unit, s[1] / unit]), there = toLatLon([t[0] / unit, t[1] / unit]);
+      const [piece, bearing, e, n] = stretch(here, there);
+      if (trace) trace.push([s[0], s[1], hour + time, running]);
+      const ground = makeGood(hour + time, here, running, bearing, e, n);
+      running = helm.engine > 0 ? 1 : 0;
+      if (ground <= 0) return [Infinity, side + 2 * running];
+      const onto = helm.motoring ? side : helm.relative < 180 ? 1 : 0;
+      if (onto !== side) time += penalty;
+      side = onto;
+      if (hour + time + piece / ground > until) return [Infinity, side + 2 * running];
+      const later = makeGood(hour + time + piece / ground, there, running, bearing, e, n);
+      if (later <= 0) return [Infinity, side + 2 * running];
+      time += (piece / ground + piece / later) / 2;
+    }
+    return [time, side + 2 * running];
+  };
+
+  // Describes each leg of a route of points in units, as `describe` in
+  // router.js does
+  const describe = (route, times) => {
+    const points = { lat: [], lon: [], hours: [], speed: [], sog: [], along: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
+    let sailed = 0, motorHours = 0, left = motoring ? 1 : 0;
+    const places = route.map(([x, y]) => toLatLon([x / unit, y / unit]));
+    route.forEach(([, , running = left], i) => {
+      const at = places[i];
+      points.lat.push(at[0]);
+      points.lon.push(at[1]);
+      points.hours.push(times[i]);
+      if (i === route.length - 1) return;
+      const [miles, bearing, e, n] = stretch(at, places[i + 1]);
+      meet(hour0 + times[i], at, miles);
+      const f = 0.5, { tws, from: twd } = met, u = met.u + met.du * f, v = met.v + met.dv * f;
+      left = engine(running, tws, hour0 + times[i], at);
+      helm.engine = left ? motorSpeed : 0;
+      helm.hold(met.speeds, twd, bearing, e, n, u, v);
+      const took = times[i + 1] - times[i];
+      points.heading.push(Math.round(helm.heading) % 360);
+      points.tws.push(tws);
+      points.twd.push(twd);
+      points.twa.push(((helm.heading - twd + 540) % 360) - 180);
+      points.motoring.push(helm.motoring);
+      points.speed.push(helm.speed);
+      points.sog.push(miles / (took || Infinity));
+      points.along.push(u * e + v * n);
+      sailed += miles;
+      if (helm.motoring) motorHours += took;
+    });
+    for (const key of LEG_KEYS) points[key].push(points[key].at(-1));
+    return finish(points, { depart, distance: sailed, motorHours, cell: 0, bbox });
+  };
+
+  const result = describe(corners, hours);
+  result.polish = () => {
+    const better = polish(corners, hours, sides, sail);
+    return better && describe(...better);
+  };
+  return result;
+}
+
+// A priority queue of (priority, time, state), smallest priority first
+class Queue {
+  constructor() {
+    this.keys = [];
+    this.times = [];
+    this.states = [];
+  }
+
+  get size() {
+    return this.keys.length;
+  }
+
+  push(key, time, state) {
+    let i = this.keys.push(key) - 1;
+    this.times.push(time);
+    this.states.push(state);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (this.keys[parent] <= this.keys[i]) break;
+      [this.keys[parent], this.keys[i]] = [this.keys[i], this.keys[parent]];
+      [this.times[parent], this.times[i]] = [this.times[i], this.times[parent]];
+      [this.states[parent], this.states[i]] = [this.states[i], this.states[parent]];
+      i = parent;
+    }
+  }
+
+  pop() {
+    const top = [this.times[0], this.states[0]], last = this.keys.length - 1;
+    for (const list of [this.keys, this.times, this.states]) {
+      list[0] = list[last];
+      list.pop();
+    }
+    for (let i = 0; ;) {
+      const l = 2 * i + 1, r = l + 1;
+      let least = i;
+      if (l < last && this.keys[l] < this.keys[least]) least = l;
+      if (r < last && this.keys[r] < this.keys[least]) least = r;
+      if (least === i) break;
+      for (const list of [this.keys, this.times, this.states]) [list[i], list[least]] = [list[least], list[i]];
+      i = least;
+    }
+    return top;
+  }
+}
