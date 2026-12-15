@@ -360,7 +360,7 @@ export function polish(corners, hours, sides, sail) {
       if (held[i] || held[i + 1] || held[i + 2] || held[i + 3]) continue;
       const [a, b, c, d, e] = keep.slice(i - 1, i + 4), until = times[i + 3] + 1e-9;
       const add = (p, from, to) => [p[0] + to[0] - from[0], p[1] + to[1] - from[1]];
-      const ways = [[add(b, c, d)], [add(add(a, b, c), d, e)], [b, add(c, d, e)], [b, add(b, c, d)], [add(a, b, c), add(c, d, e)]];
+      const ways = [[add(b, c, d)], [add(add(a, b, c), d, e)], [b, add(c, d, e)], [b, add(b, c, d)], [add(a, b, c), d]];
       for (const way of ways) {
         // Through its corners to `e`: when the boat is at each, and on what tack
         const at = [], on = [];
