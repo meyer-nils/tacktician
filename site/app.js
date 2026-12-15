@@ -634,6 +634,14 @@ function chooseBoat(id) {
   remember();
 }
 
+// The least depth sailed starts at what a boat draws: when another boat is
+// picked, whatever stood there before
+function draftOf(boat) {
+  if (!(boat.draft > 0)) return;
+  $("draft").value = boat.draft;
+  remember();
+}
+
 function boatName(boat) {
   return boat.name ? `${boat.type} · ${boat.name}` : boat.type;
 }
@@ -653,6 +661,7 @@ const search = debounce(() => {
       event.preventDefault();
       list.hidden = true;
       chooseBoat(boat.id);
+      draftOf(boat);
       $("boat").blur();
       plan();
     };
@@ -2150,6 +2159,8 @@ $("time").oninput = () => {
     list.find((boat) => boat.sailnumber === shared.boat.sailnumber && boat.type === shared.boat.type) ??
     list.find((boat) => boat.type === shared.boat.type));
   chooseBoat(theirs?.id ?? list[saved.boat]?.id ?? any(any([...models.values()])));
+  // (unless a depth was kept from the last visit, or came with a shared plan)
+  if (left("depth") === undefined) draftOf(state.boat);
   plan();
   // From here on a change is kept, the shared plan with it
   borrowed = false;
