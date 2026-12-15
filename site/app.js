@@ -1200,6 +1200,7 @@ function showWeather() {
 // to plan offers to try again; anything else that changes replans by itself.
 function status(text, isError = false, retry = false) {
   $("status").textContent = text;
+  $("status").style.removeProperty("--progress");
   $("status").classList.toggle("error", isError);
   $("status").classList.toggle("busy", text.endsWith("…"));
   if (retry) {
@@ -1229,7 +1230,8 @@ function startRouter() {
   // (asked for afresh with each page: a browser may keep a worker's script
   // past a reload, and an older router would not answer this page)
   router = new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
-  router.onmessage = ({ data: { id, route, error } }) => {
+  router.onmessage = ({ data: { id, route, error, progress } }) => {
+    if (progress) return waiting.get(id)?.told?.(progress);
     const answer = waiting.get(id);
     waiting.delete(id);
     if (!answer) return;
@@ -1244,11 +1246,12 @@ function startRouter() {
 }
 startRouter();
 
-// Asks the router to `plan` a route or `polish` the last one
-function ask(question) {
+// Asks the router to `plan` a route or `polish` the last one; how its
+// search comes on meanwhile is `told`, if that is given
+function ask(question, told = null) {
   return new Promise((resolve, reject) => {
     const id = ++asked;
-    waiting.set(id, { resolve, reject });
+    waiting.set(id, { resolve, reject, told });
     router.postMessage({ id, ...question });
   });
 }
@@ -1389,6 +1392,12 @@ async function planMeshLeg(request, bbox, leg, pins) {
       late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
       motoring: k > 0 && Boolean(leg.legs[k - 1].points.motoring.at(-1)), // (and under motor, if the last ended so)
     },
+  }, ({ pass, share }) => {
+    // A bar under the status for how far the search has come: rough, and for
+    // a long passage planned in several passes, begun anew with each
+    if (request !== state.request) return;
+    status(pass ? `Planning, pass ${pass + 1}…` : "Planning…");
+    $("status").style.setProperty("--progress", share.toFixed(2));
   });
   if (request !== state.request) return;
   // Shows a route in place of the one on show, keeping the place on the timeline

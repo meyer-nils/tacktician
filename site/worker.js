@@ -3,7 +3,8 @@
 //
 // Asked to `plan`, with the router's input, a boat's number and the `pace` it
 // is sailed at, a share of its polar's speeds, it answers
-// with the route; asked to plan on the `mesh`, the same with the mesh's input; asked to `polish`, with the last route polished, or null if
+// with the route; asked to plan on the `mesh`, the same with the mesh's input, and tells meanwhile
+// how the search comes on; asked to `polish`, with the last route polished, or null if
 // that is no quicker. The page stops a search it no longer needs by ending
 // the worker and starting another.
 
@@ -27,7 +28,7 @@ self.onmessage = async ({ data: { id, ask, input, boat, pace = 1 } }) => {
       // On the mesh, over its cells in the input's `bbox`, which the page
       // has found it covers
       last = null;
-      last = await planFar({ ...input, polar: (await boats).polar(boat).scaled(pace) });
+      last = await planFar({ ...input, polar: (await boats).polar(boat).scaled(pace) }, (progress) => postMessage({ id, progress }));
       postMessage({ id, route: bare(last) });
     } else {
       const better = last && last.polish();

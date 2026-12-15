@@ -90,7 +90,8 @@ function stretch([lat0, lon0], [lat1, lon1]) {
 // last one led, until a route keeps to the mesh's own cells. Should that not
 // come about in `PASSES`, the passage is planned once on a mesh merged for
 // the worst instead, less coarsely: that route crosses no land either, but
-// may miss a narrow way through.
+// may miss a narrow way through. How each pass comes on is `told`, as
+// `{ pass, share }` (see `progress` in `planOnMesh`).
 const ROUGH = { full: 30, share: 400, best: true }; // miles in full round the ends, and how coarse beyond (see `detail` in mesh.js)
 const ALONG = { full: 10, share: 100, best: true }; // the same round the routes of the passes before
 const CAUTIOUS = { full: 30, share: 800 };
@@ -105,10 +106,9 @@ export async function planFar(input, told = () => {}) {
   };
   for (let pass = 0; pass < PASSES; pass++) {
     const mesh = await load({ places, ...(pass ? ALONG : ROUGH) });
-    const found = planOnMesh({ ...input, mesh });
+    const found = planOnMesh({ ...input, mesh, progress: (share) => told({ pass, share }) });
     const { lat, lon } = found.points, x = lon.map((value) => (value + 180) / 360), y = lat.map(mercator);
     const asItIs = (cell) => !mesh.merged[cell];
-    told({ pass, cells: mesh.count });
     if (lat.every((_, i) => i === 0 || mesh.clear(x[i - 1], y[i - 1], x[i], y[i], asItIs))) return found;
     for (let i = 0; i + 1 < lat.length; i++) {
       const pieces = Math.max(1, Math.ceil(distance([lat[i], lon[i]], [lat[i + 1], lon[i + 1]]) / STEP));
@@ -118,7 +118,7 @@ export async function planFar(input, told = () => {}) {
   return planOnMesh({ ...input, mesh: await load({ places: [start, end], ...CAUTIOUS }) });
 }
 
-export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, late = false }) {
+export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, late = false, progress = null }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
     throw new RouteError("The departure is outside the forecast.");
@@ -376,11 +376,17 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     best[state] = 0;
     queue.push(remaining(START), 0, state);
   }
-  let found = -1;
+  // How far the search has come is told to `progress`, if given, as it goes:
+  // the nearest it has been to the end, as a share of the way there from the
+  // start. That is rough, and no promise of the time left: the search may
+  // come near early and still have most of its work to do.
+  let found = -1, nearest = away[START], shown = 0, steps = 0;
   while (queue.size) {
     const state = queue.pop(), now = queue.time;
     if (now > best[state]) continue;
     const here = state >> 2, side = state & 1;
+    if (away[here] < nearest) nearest = away[here];
+    if (progress && ++steps % 2048 === 0 && 1 - nearest / away[START] >= shown + 0.01) progress((shown = 1 - nearest / away[START]));
     if (here === END) {
       found = state;
       break;
