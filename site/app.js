@@ -27,9 +27,14 @@ if (shared) history.replaceState(null, "", location.pathname);
 // What a field starts with: the shared plan's value, else the last visit's
 const left = (name) => (shared && name in shared ? shared[name] : saved[name]);
 
-// The map and the routes keep away from the poles, where the map's projection
-// ends, and to one turn round the globe
-const LIMITS = [-180, -85, 180, 85]; // west, south, east, north
+// Routes are planned only where the mesh of coast and depth reaches, the seas
+// of Europe for now, so the pins, the places searched for and the map keep
+// to its region. Should its index not load, nothing can be planned anyway;
+// they keep then only away from the poles, where the map's projection ends,
+// and to one turn round the globe.
+const WORLD = [-180, -85, 180, 85]; // west, south, east, north
+const LIMITS = await meshIndex().then(({ region }) => region, () => WORLD);
+const VIEW_MARGIN = 15; // degrees of the map shown beyond that, to bring a place at its edge clear of the panel
 function covered(point) {
   const [west, south, east, north] = LIMITS;
   return Array.isArray(point) && point[0] >= south && point[0] <= north && point[1] >= west && point[1] <= east;
@@ -150,9 +155,20 @@ function remember() {
 const map = L.map("map", {
   zoomControl: false,
   minZoom: 4,
-  maxBounds: [[LIMITS[1], LIMITS[0]], [LIMITS[3], LIMITS[2]]],
+  maxBounds: [
+    [Math.max(LIMITS[1] - VIEW_MARGIN, WORLD[1]), Math.max(LIMITS[0] - VIEW_MARGIN, WORLD[0])],
+    [Math.min(LIMITS[3] + VIEW_MARGIN, WORLD[3]), Math.min(LIMITS[2] + VIEW_MARGIN, WORLD[2])],
+  ],
   maxBoundsViscosity: 1,
 }).setView(state.stops[0].at, 10);
+// What lies beyond the region is shaded: the whole map, with the region a hole in it
+{
+  const [west, south, east, north] = LIMITS;
+  L.polygon([
+    [[-90, -360], [90, -360], [90, 360], [-90, 360]],
+    [[south, west], [north, west], [north, east], [south, east]],
+  ], { stroke: false, fillColor: "#0f172a", fillOpacity: 0.2, interactive: false }).addTo(map);
+}
 L.control.zoom({ position: "topright" }).addTo(map);
 // A quiet reminder in the credits line at the foot of the map
 map.attributionControl.setPrefix(
@@ -276,12 +292,12 @@ function snapPins(found, deep, ends, known = "") {
 // else where it is
 const label = (which) => (fields[which].field.value = state.stops[which].name || coordinates(state.stops[which].at));
 
-// Moves a pin, unless that would take it too near a pole: to a place searched
-// for, if given its `name`
+// Moves a pin, unless that would take it out of the region: to a place
+// searched for, if given its `name`
 function place(which, latlng, name = "") {
   if (!covered([latlng.lat, latlng.lng])) {
     markers[which].setLatLng(state.stops[which].at);
-    status("Too near the pole to plan.", true);
+    status(onlyWithin(LIMITS), true);
     return false;
   }
   state.stops[which] = { at: [latlng.lat, latlng.lng], name };
@@ -342,6 +358,11 @@ function listStops() {
     fields.push({ field, list });
 
     const marker = L.marker(one.at, { icon: pin(role(which), letter(which)), draggable: true, zIndexOffset: 500 }).addTo(map);
+    // A pin being dragged stops at the edge of the region
+    marker.on("drag", () => {
+      const { lat, lng } = marker.getLatLng(), [west, south, east, north] = LIMITS;
+      if (!covered([lat, lng])) marker.setLatLng([Math.min(Math.max(lat, south), north), Math.min(Math.max(lng, west), east)]);
+    });
     marker.on("dragend", () => {
       if (!place(which, marker.getLatLng())) return;
       state.framing = "never"; // the view stays where the pin was dragged to
@@ -399,8 +420,10 @@ map.on("click", ({ latlng }) => {
   }
 });
 
-// Offers to move a pin to a point of the map, or to add a waypoint there
+// Offers to move a pin to a point of the map, or to add a waypoint there,
+// if it lies in the region
 function offer(latlng) {
+  if (!covered([latlng.lat, latlng.lng])) return status(onlyWithin(LIMITS), true);
   const choice = document.createElement("div");
   choice.className = "place";
   const button = (text, act) => {
@@ -438,9 +461,9 @@ let placeSearch = 0;
 const searchPlaces = debounce(async (which) => {
   const { field, list } = fields[which], words = field.value.trim(), ticket = ++placeSearch;
   if (words.length < 3 || document.activeElement !== field) return (list.hidden = true);
-  // Places near what the map shows come first
+  // Only places in the region are asked for, and those near what the map shows come first
   const { lat, lng } = map.getCenter();
-  const query = new URLSearchParams({ q: words, limit: 12, lang: "en", lat: lat.toFixed(2), lon: lng.toFixed(2) });
+  const query = new URLSearchParams({ q: words, limit: 12, lang: "en", lat: lat.toFixed(2), lon: lng.toFixed(2), bbox: LIMITS.join(",") });
   for (const tag of Object.keys(KINDS)) query.append("osm_tag", tag);
   let found = [];
   try {
@@ -1325,18 +1348,16 @@ async function planWithin(request, margin, leg) {
   if (!reach) throw new LandError("Could not load the map of coast and depth.");
   const [west, south, east, north] = reach;
   const inside = ([lat, lon]) => lon >= west && lon <= east && lat >= south && lat <= north;
-  if (!inside(pins.start) || !inside(pins.end)) {
-    throw new RouteError(`Routes can be planned only where Tacktician has its map of coast and depth, so far ${area(reach)}.`);
-  }
+  if (!inside(pins.start) || !inside(pins.end)) throw new RouteError(onlyWithin(reach));
   const box = region(pins.start, pins.end, margin);
   const bbox = [Math.max(box[0], west), Math.max(box[1], south), Math.min(box[2], east), Math.min(box[3], north)];
   return planMeshLeg(request, bbox, leg, pins);
 }
 
-// A `[west, south, east, north]` box in words
-function area([west, south, east, north]) {
+// What to say of a place outside the `[west, south, east, north]` box that routes are planned in
+function onlyWithin([west, south, east, north]) {
   const lat = (value) => `${Math.abs(value)}°${value < 0 ? "S" : "N"}`, lon = (value) => `${Math.abs(value)}°${value < 0 ? "W" : "E"}`;
-  return `from ${lat(south)} to ${lat(north)} and ${lon(west)} to ${lon(east)}`;
+  return `Routes can be planned only where Tacktician has its map of coast and depth, so far from ${lat(south)} to ${lat(north)} and ${lon(west)} to ${lon(east)}.`;
 }
 
 // The forecast for a leg's region: a little more than the region, so that
