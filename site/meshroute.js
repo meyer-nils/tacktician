@@ -18,7 +18,7 @@ const MILES = 21600; // nautical miles around the equator, the width of the map
 const UNIT_Z = 15; // the route is straightened in cells of this zoom: a third of a mile at 60 degrees
 const PIECE = 1; // nautical miles, at most, of a leg timed by the wind in one piece
 const POCKET = 20000; // cells of water round an end that are enough to be out of any pocket
-const SHARE = 40; // cells of water are no larger than the passage over this
+const SHARE = 80; // cells of water are no larger than the passage over this
 const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
 export const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
 
@@ -194,7 +194,8 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   const [upper, lower] = [mercator(bbox[3]), mercator(bbox[1])];
   const largest = Math.max(distance(start, end) / SHARE, 0.02); // nautical miles
   const across = MILES * Math.cos(radians(Math.max(Math.abs(bbox[1]), Math.abs(bbox[3]))));
-  const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), 22), [left, upper, right, lower]);
+  // (never finer than the mesh's own finest cells: those are its coasts and channels, as fine as they are known)
+  const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), whole.finest), [left, upper, right, lower]);
   const { count } = mesh;
 
   // The cells the boat may sail: water deep enough, of known depth, and

@@ -20,7 +20,9 @@
 // A leg that would need the boat to point inside the no-go zone is counted as
 // pinched, and one that runs well inside land as aground.
 
-import { makeGrid, plan } from "../router.js";
+import { planOnMesh } from "../meshroute.js";
+import { region } from "../router.js";
+import { DEEP, LAND, testMesh, tilesOver } from "./testmesh.js";
 import { directionFrom } from "../wind.js";
 import { TWS_STEP } from "../polar.js";
 
@@ -42,6 +44,7 @@ export const BUDGET = {
 };
 
 const START = Date.UTC(2024, 5, 1);
+const FINEST = 17; // the zoom of the mesh's cells along land: some 170 metres there
 const CENTRE = [55, 4]; // the open North Sea, with no real land for 60 miles
 const radians = (degrees) => (degrees * Math.PI) / 180;
 const degrees = (radians) => (radians * 180) / Math.PI;
@@ -420,12 +423,13 @@ const TACK_SECONDS = 1;
 
 // Routes one scenario, polishes the route, and measures it
 export function measure(polar, sc) {
-  const grid = makeGrid(sc.start, sc.end);
-  const land = new Uint8Array(grid.nx * grid.ny);
-  grid.lats.forEach((la, j) => grid.lons.forEach((lo, i) => (land[j * grid.nx + i] = ashore(sc.land, [la, lo]) ? 1 : 0)));
+  // On a mesh of deep water with the scenario's land, as fine along it as `FINEST`
+  const bbox = region(sc.start, sc.end);
+  const mesh = testMesh((lo, la) => (ashore(sc.land, [la, lo]) ? LAND : DEEP), FINEST, { tiles: tilesOver(bbox), coarsest: 9 });
+  const cell = (21600 * Math.cos(radians(sc.start[0]))) / 2 ** FINEST; // (its finest cells, in miles)
   const began = performance.now();
-  const first = plan({
-    start: sc.start, end: sc.end, depart: START, grid, land,
+  const first = planOnMesh({
+    start: sc.start, end: sc.end, depart: START, mesh, bbox,
     wind: sc.wind, current: sc.current, polar, tackPenalty: TACK_SECONDS,
   });
   const ms = performance.now() - began;
@@ -441,18 +445,18 @@ export function measure(polar, sc) {
     own = lat.slice(1).reduce((sum, _, i) => sum + time(offset([lat[i], lon[i]], [lat[i + 1], lon[i + 1]])).hours, 0);
   }
   const reference = exact ? Math.min(exact.hours, own) : ISOCHRONE[sc.name];
-  const sailed = replay(polar, sc, lat, lon, grid.cell);
+  const sailed = replay(polar, sc, lat, lon, cell);
   return {
     name: sc.name, group: sc.group, desc: sc.desc,
     hours: route.summary.hours, reference,
     gap: 100 * (route.summary.hours / reference - 1),
     // Over its own way: below zero, some piece was sailed quicker than it can be
     over: sc.uniform ? 100 * (route.summary.hours / own - 1) : 0,
-    // The route on the grid, before it is polished
+    // The route as the search has it, before it is polished
     grid: 100 * (first.summary.hours / reference - 1),
     replay: sailed.hours, drift: 100 * (sailed.hours / route.summary.hours - 1),
     pinched: 60 * sailed.pinched, aground: 60 * sailed.aground,
-    manoeuvres: route.manoeuvres.length, cell: grid.cell, ms, polished,
+    manoeuvres: route.manoeuvres.length, cell, ms, polished,
     // For drawing: the route, the quickest way where it is known, and the
     // legs that went wrong when sailed again
     points: route.points, turns: route.manoeuvres, best: exact ? exact.path : null, trouble: sailed.trouble,

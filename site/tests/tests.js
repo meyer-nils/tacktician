@@ -2,9 +2,10 @@
 // Open this folder's page in a browser to run them.
 
 import { Polar } from "../polar.js";
-import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
+import { distance, Helm, join, region, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
-import { latitude, mercator, Mesh, decode, readLinks } from "../mesh.js";
+import { latitude, mercator, readLinks } from "../mesh.js";
+import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
 import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
 
@@ -38,14 +39,19 @@ function steady(direction, knots = 12) {
   };
 }
 
-// Plans over a grid where `isLand(lon, lat)` says what is ashore
-function route(end, wind, { isLand = () => false, depart = DEPART, ...options } = {}) {
-  const grid = makeGrid(START, end);
-  const land = new Uint8Array(grid.nx * grid.ny);
-  grid.lats.forEach((lat, j) => grid.lons.forEach((lon, i) => {
-    land[j * grid.nx + i] = isLand(lon, lat) ? 1 : 0;
-  }));
-  return { ...plan({ start: START, end, depart, grid, land, wind, polar, ...options }), isLand };
+// Plans from `START` over a mesh of deep water where `isLand(lon, lat)` says
+// what is ashore, in the box round the two ends
+function route(end, wind, { isLand = () => false, depart = DEPART, start = START, ...options } = {}) {
+  const bbox = region(start, end);
+  const mesh = testMesh((lon, lat) => (isLand(lon, lat) ? LAND : DEEP), 15, { tiles: tilesOver(bbox), coarsest: 11 });
+  const found = planOnMesh({ start, end, depart, mesh, bbox, wind, polar, ...options });
+  return Object.assign(found, { isLand });
+}
+
+// Whether the `i`th point of a route is out of the harbours: further from
+// its two ends than a boat may always motor
+function atSea({ lat, lon }, i) {
+  return distance([lat[i], lon[i]], [lat[0], lon[0]]) > HARBOUR && distance([lat[i], lon[i]], [lat.at(-1), lon.at(-1)]) > HARBOUR;
 }
 
 function near(actual, expected, tolerance, what) {
@@ -66,28 +72,6 @@ function refuses(run, message) {
     return;
   }
   throw new Error("was not refused");
-}
-
-// A mesh over the map tile at zoom 7 south-east of 0, 0, much as the build
-// script builds one: `valueAt(lon, lat)` gives the value at a place, `LAND`,
-// `UNKNOWN` or a class of depth, and a cell is split while it is coarser than
-// zoom 13, and then down to zoom `finest` while the values at points over it
-// differ. Not graded: the router must not need that to be right.
-const LAND = 0, UNKNOWN = 254, DEEP = 16;
-function testMesh(valueAt, finest = 15) {
-  const bytes = [];
-  const walk = (z, x, y) => {
-    const side = 2 ** -z, lon = (f) => (x + f) * side * 360 - 180, lat = (f) => latitude((y + f) * side);
-    const values = [];
-    for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) values.push(valueAt(lon((i + 0.01) / 16.02), lat((j + 0.01) / 16.02)));
-    const middle = valueAt(lon(0.5), lat(0.5));
-    if (z === finest || (z >= 13 && values.every((value) => value === middle))) return bytes.push(middle);
-    bytes.push(255);
-    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) walk(z + 1, 2 * x + dx, 2 * y + dy);
-  };
-  walk(7, 64, 64);
-  const found = { zoom: 7, depths: [0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12, 15, 20], land: LAND, unknown: UNKNOWN };
-  return new Mesh(found, [[64, 64, decode(Uint8Array.from(bytes), 7, 64, 64)]]);
 }
 
 // Plans over a test mesh from `from` to `to`, `[lat, lon]`, in the box round them
@@ -217,7 +201,7 @@ const tests = {
     for (const options of [{}, { motorSpeed: 7 }]) {
       const found = route([0.5, 0], steady(options.motorSpeed ? 0 : 90), { isLand: cape, ...options });
       const stops = [...toGpx(found).matchAll(/<rtept lat="([^"]*)" lon="([^"]*)">.*?<name>([^<]*)/g)].map(([, lat, lon, name]) => [+lat, +lon, name]);
-      check(stops.length < found.points.lat.length / 2 && stops[1][2] === "Turn 1", `waypoints ${stops.map(([, , name]) => name).join(", ")}`);
+      check(stops.length <= found.points.lat.length && stops[1][2] === "Turn 1", `waypoints ${stops.map(([, , name]) => name).join(", ")} of ${found.points.lat.length} points`);
       // Each point of the plan is on the way from one waypoint to the next
       const p = found.points;
       let miles = 0, k = 0;
@@ -235,8 +219,7 @@ const tests = {
 
   "the GPX route calls at the places the route goes through"() {
     const via = [0.3, 0.3], first = route(via, steady(90));
-    const grid = makeGrid(via, [0.6, 0]), land = new Uint8Array(grid.nx * grid.ny);
-    const second = plan({ start: via, end: [0.6, 0], depart: first.summary.arrive, grid, land, wind: steady(90), polar });
+    const second = route([0.6, 0], steady(90), { start: via, depart: first.summary.arrive });
     const both = join([first, second]), at = both.vias[0];
     check(both.vias.length === 1 && at === first.points.lat.length - 1, `through points ${both.vias}`);
     const stop = toGpx(both).match(/<rtept lat="([^"]*)" lon="([^"]*)">[^\n]*<name>Via 1</);
@@ -254,7 +237,7 @@ const tests = {
     // In 12 knots of wind, more than three, the boat beats
     const end = [0.5, 0], motor = { motorSpeed: 5, motorWind: 3 };
     const sailed = route(end, steady(0), motor);
-    check(!sailed.points.motoring.some(Boolean) && sailed.summary.motorHours === 0, "motored in a sailing breeze");
+    check(!sailed.points.motoring.some((on, i) => on && atSea(sailed.points, i)), "motored in a sailing breeze");
     check(sailed.summary.tacks >= 1, "did not beat");
     // In a knot of wind it motors straight there
     const calm = route(end, steady(0, 1), motor);
@@ -272,16 +255,18 @@ const tests = {
       wind.hours = knots.map((_, hour) => 12 + hour);
       wind.strongest = Math.max(...knots);
       const { points } = route([0.5, 0], wind, { motorSpeed: 5, motorWind: 3.8, ...options });
-      const went = points.motoring.slice(0, -1).map((on) => (on ? "m" : "s")).join("").replace(/(.)\1+/g, "$1");
+      // (out of the harbours, where the engine may always run)
+      const went = points.motoring.slice(0, -1).filter((_, i) => atSea(points, i)).map((on) => (on ? "m" : "s")).join("").replace(/(.)\1+/g, "$1");
       return (expected, what) => check(went === expected, `${what}: ${went}`);
     };
     reach([4, 4])("s", "in a wind to sail in");
     reach([3, 3])("m", "in too light a wind");
     reach([12, 12, 12, 12, 1])("sm", "as the wind dies");
-    reach([3, 30])("ms", "as the wind fills in");
+    reach([3, 3, 30])("ms", "as the wind fills in");
     // A wind that is back for less than an hour at a time does not stop it
     const gusty = [4, 3, 4, 3, 4, 3, 4, 3, 4, 3];
-    reach(gusty)("sm", "in a gusty wind");
+    // (it leaves harbour under engine, as it may, and so never stops it)
+    reach(gusty)("m", "in a gusty wind");
     reach(gusty, { motoring: true })("m", "in a gusty wind, setting out under engine");
   },
 

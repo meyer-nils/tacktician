@@ -279,6 +279,7 @@ export async function loadMesh([west, south, east, north], near = null) {
 export class Mesh {
   constructor(found, given) {
     this.zoom = found.zoom;
+    this.finest = found.finest ?? 22; // the zoom of its finest cells
     this.depths = found.depths;
     this.land = found.land;
     this.unknown = found.unknown;

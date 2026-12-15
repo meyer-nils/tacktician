@@ -69,7 +69,7 @@ export function plot(sc, r) {
         <line x2="${bar * scale}" stroke="${INK}" stroke-width="2"/>
         <line y1="-5" y2="5" stroke="${INK}" stroke-width="2"/>
         <line x1="${bar * scale}" x2="${bar * scale}" y1="-5" y2="5" stroke="${INK}" stroke-width="2"/>
-        <text x="${bar * scale + 8}" y="4">${bar} nm · grid cell ${r.cell.toFixed(2)} nm</text>
+        <text x="${bar * scale + 8}" y="4">${bar} nm · finest cell ${r.cell.toFixed(2)} nm</text>
       </g>
     </svg>`;
 
