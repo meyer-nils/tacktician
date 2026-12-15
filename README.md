@@ -23,10 +23,11 @@ hard limits, so the route can actually be sailed, tacks and all.
   anywhere, and AROME, HARMONIE or MET Nordic where they reach the whole
   passage, for the two days they run.
 - **Set the options:** the seconds a tack or gybe costs, the least depth to
-  sail in, and how hard the boat is sailed, as a share of its polar's speeds.
-  In a wind lighter than you choose, the boat motors, at a speed of your
-  choosing, and sails again once the wind is back to hold for an hour;
-  the map shows those stretches dashed.
+  sail in, which starts at what the boat draws, and how hard the boat is
+  sailed, as a share of its polar's speeds. In a wind lighter than you choose,
+  the boat motors, at a speed of your choosing, and sails again once the wind
+  is back to hold for an hour; it may always motor within half a mile of A
+  and B, in and out of harbour. The map shows those stretches dashed.
 - **Play the passage back** on the timeline, or **download it as GPX**. A switch
   there sets what the map and the chart over the timeline show: the wind, the
   current, or the depth with the sea bed under the route.
@@ -34,31 +35,38 @@ hard limits, so the route can actually be sailed, tacks and all.
   model's ensemble are routed between the same points, and their routes and
   arrivals shown with the route's own.
 
-The route is on show within a second or two, then refined in steps the status
-line names: depth, polish, a close look at the coast, and in European waters
-finer depth data. Routes can be planned anywhere between 85° S and 85° N.
+The route is on show within a few seconds, a bar under the status showing how
+far the search has come, and is then polished. Routes can be planned in the
+seas of Europe, from 36° W to 43° E and 15° N to 85° N: where Tacktician has
+its own map of coast and depth.
 
 ## How it works
 
 Everything runs in the browser: [site/](site/) is plain HTML, CSS and
-JavaScript modules with no build step. The router ([router.js](site/router.js))
-runs A* over a grid of about 100,000 cells with 80 headings from each, timing
-every leg with the wind when the boat sets out and the current halfway along. A
+JavaScript modules with no build step. The router plans on a mesh of land and
+depth ([mesh.js](site/mesh.js)), built beforehand from OpenStreetMap's
+coastline and EMODnet's depths: the cells of a quadtree, some 40 metres across
+along the coast and up to 20 miles at sea. It runs A* over those cells
+([meshroute.js](site/meshroute.js)) with 80 headings from each, timing every
+leg with the wind when the boat sets out and the current halfway along. A
 current across the course makes the boat point up to hold it, so a cross tide
-can rule out one tack. The route found is then polished off the grid's
-headings, and its stretches near the coast are checked on a fine grid with the
-detailed coastline ([coast.js](site/coast.js)).
+can rule out one tack. The route found is then polished off the search's
+headings ([router.js](site/router.js)). A passage of more than 200 miles is
+planned with the mesh fine only round its ends and along the shortest way by
+water between them, which a coarse level of the mesh tells.
 
 An ensemble is run on a coarser grid than the forecast, so its forecasts are
 not routed as they are: each changes the forecast the route was planned with by
 as much as it differs from the ensemble's unperturbed one
 ([wind.js](site/wind.js)).
 
-**Limits:** on a long passage the grid is coarse and narrow channels may close.
-The depth grids (about 115 m in Europe, 450 m elsewhere) miss single rocks and
-know nothing of the tide; the current forecast misses the strongest streams
-round headlands. A route cannot cross the 180th meridian. Waves and traffic are
-not considered.
+**Limits:** water whose depth is not known is not sailed, so a harbour behind
+a channel the depth data does not show may be out of reach, and the route ends
+at the nearest water it can. Rivers and lakes count as land. The depth grid
+(about 115 m) misses single rocks and knows nothing of the tide; the current
+forecast misses the strongest streams round headlands. A route may pass
+within a cell, some 40 metres, of the charted coast. Waves and traffic are not
+considered.
 
 ## Develop
 
@@ -69,7 +77,9 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 Open <http://127.0.0.1:8000>. The tests run at `/tests/`; the benchmark at
 `/tests/bench.html` plans some thirty passages and compares them with the
 quickest possible. `python3 scripts/build_boats.py` rebuilds the boat data from
-`boats.json`. Every push to `main` publishes the site to GitHub Pages.
+`boats.json`; `uv run scripts/build_mesh.py` and then
+`uv run scripts/build_links.py` rebuild the mesh (see their docstrings for the
+data they need). Every push to `main` publishes the site to GitHub Pages.
 
 ## Data
 
@@ -82,7 +92,10 @@ quickest possible. `python3 scripts/build_boats.py` rebuilds the boat data from
 - **Depth:** [EMODnet Bathymetry](https://emodnet.ec.europa.eu/en/bathymetry)
   (CC BY 4.0) and [NOAA NCEI](https://www.ncei.noaa.gov/products/etopo-global-relief-model)
   ETOPO 2022 and DEM global mosaic (public domain)
-- **Coastline:** [OpenFreeMap](https://openfreemap.org) © OpenMapTiles, data ©
+- **Coastline:** for the router's mesh, OpenStreetMap's
+  [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html),
+  © OpenStreetMap contributors (ODbL), with EMODnet's depths; for the wind's
+  animation, [OpenFreeMap](https://openfreemap.org) © OpenMapTiles, data ©
   OpenStreetMap contributors (ODbL)
 - **Map, sea marks and place search:** © OpenStreetMap contributors (ODbL),
   [OpenSeaMap](https://www.openseamap.org), [Photon](https://photon.komoot.io)
