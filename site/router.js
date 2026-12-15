@@ -280,7 +280,6 @@ const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1,
 // and their hours, or null if it is no quicker.
 const STRETCH = 16; // corners of a route polished together
 const BRIEF = 0.25, SPARED = 0.01; // hours a board must last to be worth its tacks, and the share of a stretch's time given to be rid of a shorter one
-const TRUSTED = 0.01; // how far over the search's time a polished route's may be
 export function polish(corners, hours, sides, sail) {
   // The route as the grid has it, timed as the rest is: leg by leg, in
   // pieces. A leg that cannot be sailed so keeps the time the search gave it.
@@ -443,12 +442,8 @@ export function polish(corners, hours, sides, sail) {
   }
   // Quicker than the route of the search is when sailed so, in pieces. (The
   // search times each leg in one piece, which over a long passage comes out
-  // hours short: against that time no polishing would ever show.) But not
-  // more than `TRUSTED` over the search's own time: then some leg lies at
-  // the very edge of what the boat can point, where a little more tide
-  // stops it in one timing and not in the other, and the search's route is
-  // the better one to show.
-  if (!(arrival < was.at(-1) - 1e-6) || arrival > hours.at(-1) * (1 + TRUSTED)) return null;
+  // hours short: against that time no polishing would ever show.)
+  if (!(arrival < was.at(-1) - 1e-6)) return null;
 
   // The polished route, with a point at each corner and every few cells
   // between, as many as the route on the grid has: enough to tell how the
