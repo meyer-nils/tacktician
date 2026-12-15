@@ -8,6 +8,11 @@
 
 const FOLDER = new URL("./data/mesh/", import.meta.url);
 
+// The side of a cell at each zoom, in map units
+const SIDES = Float64Array.from({ length: 32 }, (_, zoom) => 2 ** -zoom);
+// Places are looked up as whole numbers of this many to the map's width
+const FINE = 30;
+
 // Where a latitude falls on the square Web Mercator map, from 0 at the top
 export function mercator(lat) {
   const sine = Math.sin((lat * Math.PI) / 180);
@@ -29,18 +34,29 @@ export function decode(bytes, zoom, x, y, split = 255) {
   const count = bytes.reduce((leaves, byte) => leaves + (byte === split ? 0 : 1), 0);
   const cells = { z: new Uint8Array(count), x: new Uint32Array(count), y: new Uint32Array(count), value: new Uint8Array(count) };
   const tree = new Int32Array(bytes.length);
-  // The nodes still to be read, last first: where each goes in the tree, and its place
-  const stack = [[0, zoom, x, y]];
-  let free = 1, leaf = 0;
+  // The nodes still to be read, last first, four numbers each: where it
+  // goes in the tree, and its place
+  let stack = new Int32Array(4 * 256), top = 4, free = 1, leaf = 0;
+  stack.set([0, zoom, x, y]);
   for (const byte of bytes) {
-    const [slot, z, cx, cy] = stack.pop();
+    top -= 4;
+    const slot = stack[top], z = stack[top + 1], cx = stack[top + 2], cy = stack[top + 3];
     if (byte === split) {
       const first = free;
       free += 4;
       tree[slot] = first;
+      if (top + 16 > stack.length) {
+        const more = new Int32Array(stack.length * 2);
+        more.set(stack);
+        stack = more;
+      }
       // (pushed so that north-west comes off first)
-      stack.push([first + 3, z + 1, 2 * cx + 1, 2 * cy + 1], [first + 2, z + 1, 2 * cx, 2 * cy + 1],
-        [first + 1, z + 1, 2 * cx + 1, 2 * cy], [first, z + 1, 2 * cx, 2 * cy]);
+      for (let k = 3; k >= 0; k--, top += 4) {
+        stack[top] = first + k;
+        stack[top + 1] = z + 1;
+        stack[top + 2] = 2 * cx + (k & 1);
+        stack[top + 3] = 2 * cy + (k >> 1);
+      }
       continue;
     }
     tree[slot] = -1 - leaf;
@@ -115,7 +131,15 @@ export class Mesh {
     this.x = new Uint32Array(count);
     this.y = new Uint32Array(count);
     this.value = new Uint8Array(count);
-    this.trees = new Map(); // by tile: its tree, and the number of its first cell
+    // The tiles, row by row over the box of the map they lie in: each one's
+    // tree, or null, and the number of its first cell
+    this.left = Math.min(...given.map(([x]) => x));
+    this.top = Math.min(...given.map(([, y]) => y));
+    this.wide = Math.max(...given.map(([x]) => x)) - this.left + 1;
+    this.high = Math.max(...given.map(([, y]) => y)) - this.top + 1;
+    this.trees = new Array(this.wide * this.high).fill(null);
+    this.bases = new Int32Array(this.wide * this.high);
+    this.stack = new Int32Array(4 * 128); // (for `within`)
     let base = 0;
     for (const [x, y, cells] of given) {
       if (!cells) continue;
@@ -123,28 +147,37 @@ export class Mesh {
       this.x.set(cells.x, base);
       this.y.set(cells.y, base);
       this.value.set(cells.value, base);
-      this.trees.set(x * 65536 + y, [cells.tree, base]);
+      const slot = (y - this.top) * this.wide + x - this.left;
+      this.trees[slot] = cells.tree;
+      this.bases[slot] = base;
       base += cells.z.length;
     }
+  }
+
+  // Where a tile is among the mesh's, or -1 if it has no cells
+  slot(tx, ty) {
+    const x = tx - this.left, y = ty - this.top;
+    if (x < 0 || x >= this.wide || y < 0 || y >= this.high) return -1;
+    return this.trees[y * this.wide + x] ? y * this.wide + x : -1;
   }
 
   // The number of the cell at a place, or -1 where there is none: on a tile
   // that is all land, or one not loaded
   at(px, py) {
-    const size = 2 ** this.zoom, tx = Math.floor(px * size), ty = Math.floor(py * size);
-    const found = this.trees.get(tx * 65536 + ty);
-    if (!found) return -1;
-    const [tree, base] = found;
+    if (!(px >= 0 && px < 1 && py >= 0 && py < 1)) return -1;
+    // Down the tile's tree by the bits of the place, as whole numbers
+    const ix = Math.floor(px * 2 ** FINE), iy = Math.floor(py * 2 ** FINE), shift = FINE - this.zoom;
+    const slot = this.slot(ix >>> shift, iy >>> shift);
+    if (slot < 0) return -1;
+    const tree = this.trees[slot];
     let node = 0;
-    for (let scale = size * 2; tree[node] >= 0; scale *= 2) {
-      node = tree[node] + 2 * (Math.floor(py * scale) & 1) + (Math.floor(px * scale) & 1);
-    }
-    return base - 1 - tree[node];
+    for (let bit = shift - 1; tree[node] >= 0; bit--) node = tree[node] + (((iy >>> bit) & 1) << 1) + ((ix >>> bit) & 1);
+    return this.bases[slot] - 1 - tree[node];
   }
 
   // The side of a cell, and its north-west corner and middle, in map units
   side(cell) {
-    return 2 ** -this.z[cell];
+    return SIDES[this.z[cell]];
   }
 
   middle(cell) {
@@ -154,23 +187,32 @@ export class Mesh {
 
   // Every cell within a box of map units, as numbers
   within(left, top, right, bottom) {
-    const size = 2 ** this.zoom, found = [];
+    const size = 2 ** this.zoom, found = [], { stack } = this;
     for (let ty = Math.floor(top * size); ty <= Math.floor(bottom * size); ty++) {
       for (let tx = Math.floor(left * size); tx <= Math.floor(right * size); tx++) {
-        const tile = this.trees.get(tx * 65536 + ty);
-        if (!tile) continue;
-        const [tree, base] = tile;
-        // Down the tree, into the nodes that reach into the box
-        const stack = [[0, this.zoom, tx, ty]];
-        while (stack.length) {
-          const [node, z, x, y] = stack.pop();
-          const side = 2 ** -z;
+        const slot = this.slot(tx, ty);
+        if (slot < 0) continue;
+        const tree = this.trees[slot], base = this.bases[slot];
+        // Down the tree, into the nodes that reach into the box: those
+        // still to look at are on the stack, four numbers each
+        stack[0] = 0;
+        stack[1] = this.zoom;
+        stack[2] = tx;
+        stack[3] = ty;
+        for (let n = 4; n > 0;) {
+          n -= 4;
+          const node = stack[n], z = stack[n + 1], x = stack[n + 2], y = stack[n + 3], side = SIDES[z];
           if (x * side > right || (x + 1) * side < left || y * side > bottom || (y + 1) * side < top) continue;
           if (tree[node] < 0) {
             found.push(base - 1 - tree[node]);
             continue;
           }
-          for (let k = 0; k < 4; k++) stack.push([tree[node] + k, z + 1, 2 * x + (k & 1), 2 * y + (k >> 1)]);
+          for (let k = 0; k < 4; k++, n += 4) {
+            stack[n] = tree[node] + k;
+            stack[n + 1] = z + 1;
+            stack[n + 2] = 2 * x + (k & 1);
+            stack[n + 3] = 2 * y + (k >> 1);
+          }
         }
       }
     }
@@ -224,11 +266,14 @@ export class Refined {
     this.land = mesh.land;
     this.unknown = mesh.unknown;
     this.finest = finest;
-    this.split = new Map(); // by the mesh's cell: the number of the first of the cells it is split into
+    // By the mesh's cell: the number of the first of the cells it is split into, or -1
+    this.first = new Int32Array(mesh.count).fill(-1);
+    const split = [];
     let added = 0;
     for (const cell of mesh.within(left, top, right, bottom)) {
       if (mesh.z[cell] >= finest || mesh.value[cell] === mesh.land) continue;
-      this.split.set(cell, mesh.count + added);
+      this.first[cell] = mesh.count + added;
+      split.push(cell);
       added += 4 ** (finest - mesh.z[cell]);
     }
     this.count = mesh.count + added;
@@ -241,7 +286,8 @@ export class Refined {
     this.y.set(mesh.y);
     this.value.set(mesh.value);
     // A cell split is numbered row by row from its north-west corner
-    for (const [cell, first] of this.split) {
+    for (const cell of split) {
+      const first = this.first[cell];
       const across = 2 ** (finest - mesh.z[cell]), x0 = mesh.x[cell] * across, y0 = mesh.y[cell] * across;
       for (let k = 0; k < across * across; k++) {
         this.z[first + k] = finest;
@@ -253,8 +299,10 @@ export class Refined {
   }
 
   at(px, py) {
-    const cell = this.mesh.at(px, py), first = this.split.get(cell);
-    if (first === undefined) return cell;
+    const cell = this.mesh.at(px, py);
+    if (cell < 0) return cell;
+    const first = this.first[cell];
+    if (first < 0) return cell;
     const across = 2 ** (this.finest - this.mesh.z[cell]), scale = 2 ** this.finest;
     const fx = Math.floor(px * scale) - this.mesh.x[cell] * across, fy = Math.floor(py * scale) - this.mesh.y[cell] * across;
     return first + Math.min(Math.max(fy, 0), across - 1) * across + Math.min(Math.max(fx, 0), across - 1);
@@ -263,8 +311,8 @@ export class Refined {
   within(left, top, right, bottom) {
     const found = [], scale = 2 ** this.finest;
     for (const cell of this.mesh.within(left, top, right, bottom)) {
-      const first = this.split.get(cell);
-      if (first === undefined) {
+      const first = this.first[cell];
+      if (first < 0) {
         found.push(cell);
         continue;
       }
