@@ -212,6 +212,7 @@ export class Helm {
     this.table = polar.table;
     this.motorSpeed = motorSpeed;
     this.engine = motorSpeed; // the speed under engine now: nothing while it is stopped
+    this.stowed = false; // the sails are down: the boat goes under engine alone, whatever the wind
     // For each row of the polar, once needed: the fastest the boat goes, and
     // the first whole degree off the wind it can sail
     this.tops = new Float64Array(polar.rows).fill(-1);
@@ -255,12 +256,14 @@ export class Helm {
   // 360: linear between whole degrees of the polar row starting at `row`, so
   // that within a degree of the no-go zone the boat slows to nothing
   sailingAt(row, angle) {
+    if (this.stowed) return 0;
     const whole = Math.floor(angle) % 360, f = angle - Math.floor(angle);
     return this.table[row + whole] * (1 - f) + this.table[row + (whole === 359 ? 0 : whole + 1)] * f;
   }
 
   // The speed through the water at a whole number of degrees off the wind
   wholeAt(row, angle) {
+    if (this.stowed) return this.engine;
     return Math.max(this.table[row + (angle < 0 ? angle + 360 : angle >= 360 ? angle - 360 : angle)], this.engine);
   }
 

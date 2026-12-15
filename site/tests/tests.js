@@ -5,7 +5,7 @@ import { Polar } from "../polar.js";
 import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { latitude, mercator, Mesh, decode } from "../mesh.js";
-import { planOnMesh } from "../meshroute.js";
+import { HARBOUR, planOnMesh } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
@@ -409,6 +409,27 @@ const tests = {
     check(p.motoring[last], "does not motor in");
     // and only there: out at sea, in this wind, it sails
     check(p.motoring.slice(0, -1).some((motoring, i) => !motoring && distance([p.lat[i], p.lon[i]], to) > 1), "motors all the way");
+    check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+  "on the mesh, the engine once started coming into harbour stays on to the end"() {
+    // A channel one cell of the finest wide, a fifth of a mile south through
+    // the land, into a lagoon with B a quarter of a mile east of its inner
+    // end; the wind from the south. The channel is dead to windward, so it is
+    // motored; across the lagoon, a reach, sailing would be quicker again
+    const middle = 1.0007; // (of a column of the finest cells)
+    const channel = (lon, lat) => Math.abs(lon - middle) < 0.0006 && lat > -1.0035;
+    const lagoon = (lon, lat) => lat < -1.003 && lat > -1.008 && lon > middle - 0.001 && lon < middle + 0.006;
+    const mesh = testMesh((lon, lat) => (lat < -1 && !channel(lon, lat) && !lagoon(lon, lat) ? LAND : DEEP), 18);
+    const from = [-0.9, middle], to = [-1.0055, middle + 0.004];
+    const route = meshRoute(mesh, from, to, steady(180), { motorSpeed: 5, motorWind: 3 });
+    const p = route.points, legs = p.lat.length - 1;
+    check(distance([p.lat.at(-1), p.lon.at(-1)], to) < 1e-6, "does not reach B");
+    const started = p.motoring.findIndex((motoring, i) => motoring && distance([p.lat[i], p.lon[i]], to) <= HARBOUR);
+    check(started >= 0 && started < legs - 1, "does not motor up the channel");
+    check(p.motoring.slice(started, legs).every(Boolean), `sails again after the engine was started: ${p.motoring.slice(started, legs).map(Number).join("")}`);
+    // and it is the reach that is motored: sailed, it would be quicker
+    check(p.speed[legs - 1] === 5, `the last leg at ${p.speed[legs - 1]} knots`);
     check(!offBad(route, mesh, (value) => value === LAND), "aground");
   },
 

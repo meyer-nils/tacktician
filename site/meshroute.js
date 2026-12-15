@@ -19,7 +19,7 @@ const UNIT_Z = 15; // the route is straightened in cells of this zoom: a third o
 const PIECE = 1; // nautical miles, at most, of a leg timed by the wind in one piece
 const POCKET = 20000; // cells of water round an end that are enough to be out of any pocket
 const SHARE = 40; // cells of water are no larger than the passage over this
-const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
+export const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
@@ -264,13 +264,30 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // always within `HARBOUR` of where the boat sets out and arrives, as in
   // and out of a harbour
   const setOut = latLon(START);
+  // (a place is no nearer the end than it is north or south of it)
+  const arriving = ([lat, lon]) => Math.abs(lat - goalAt[0]) * 60 <= HARBOUR + 1e-9 && distance([lat, lon], goalAt) <= HARBOUR;
   const engine = (running, tws, hour, [lat, lon]) => {
     if (!(motorSpeed > 0)) return 0;
-    if (tws < motorWind || distance([lat, lon], setOut) <= HARBOUR || distance([lat, lon], goalAt) <= HARBOUR) return 1;
+    if (tws < motorWind || distance([lat, lon], setOut) <= HARBOUR || arriving([lat, lon])) return 1;
     if (!running) return 0;
     air.at(hour + STEADY_HOURS, lat, lon);
     return Math.hypot(air.u, air.v) < motorWind ? 1 : 0;
   };
+  // Coming in, within `HARBOUR` of the end, the engine once it drives the
+  // boat stays on, though sailing would be quicker again: nobody hoists the
+  // sails for the last stretch into harbour. So there, whether the engine
+  // was running tells whether the boat `came` under it, not only whether it
+  // may be used; and if it did, the sails are down. Sets the helm for a
+  // place so, and gives whether the engine runs there.
+  const power = (came, tws, hour, at) => {
+    const running = engine(came, tws, hour, at);
+    helm.engine = running ? motorSpeed : 0;
+    helm.stowed = Boolean(came) && running > 0 && arriving(at);
+    return running;
+  };
+  // What is kept of the engine after a stretch the helm just held, to a
+  // place `near` the end or not
+  const kept = (near) => ((near ? helm.motoring : helm.engine > 0) ? 1 : 0);
 
   // The wind and current met setting out from a place, `hour` hours into
   // the forecast, and how they change in the `span` of hours the longest leg
@@ -321,14 +338,15 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     for (let k = from0; k < from0 + legs; k++) if (checked[k] !== 2 && flats[k] > longest) longest = flats[k];
     meet(hour0 + now, at, longest);
     const { tws, from, speeds, span, shift, edge, u, v, du, dv } = met;
-    const running = engine(state & 2 ? 1 : 0, tws, hour0 + now, at), under = 2 * running;
-    helm.engine = running ? motorSpeed : 0;
+    const running = power(state & 2, tws, hour0 + now, at), under = 2 * running;
     const fastest = helm.fastest(speeds) + Math.max(Math.hypot(u, v), Math.hypot(u + du, v + dv));
     for (let k = 0; k < legs; k++) {
       if (checked[from0 + k] === 2) continue;
       const to = reached[from0 + k], length = lengths[from0 + k];
       const soonest = now + length / fastest;
-      if (!(soonest < best[4 * to + under]) && !(soonest < best[4 * to + under + 1])) continue;
+      // (near the end the leg itself tells how the engine is left, see `power`)
+      const inbound = away[to] <= HARBOUR;
+      if (!inbound && !(soonest < best[4 * to + under]) && !(soonest < best[4 * to + under + 1])) continue;
       // (its course and unit vector, as `stretch` has them)
       const x = (lons[to] - lon) * 60 * Math.cos(radians((lat + lats[to]) / 2)), y = (lats[to] - lat) * 60;
       const course = ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
@@ -340,7 +358,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       if (!running && Math.min(late, 360 - late) < Math.min(off, edge) - 1e-9) continue;
       const onto = helm.motoring ? side : helm.relative < 180 ? 1 : 0;
       const arrival = now + hours + (onto === side ? 0 : penalty);
-      const target = 4 * to + under + onto;
+      const target = 4 * to + 2 * kept(inbound) + onto;
       if (!(arrival < best[target])) continue;
       if (checked[from0 + k] === 0) {
         checked[from0 + k] = mesh.clear(mapX[here], mapY[here], mapX[to], mapY[to], ok) ? 1 : 2;
@@ -369,7 +387,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     if (sea) sea.at(hour0 + hour, lat, lon);
     const tws = Math.hypot(air.u, air.v), row = polar.row(tws), from = directionFrom(air.u, air.v);
     const u = sea ? sea.u : 0, v = sea ? sea.v : 0;
-    helm.engine = engine(running, tws, hour0 + hour, [lat, lon]) ? motorSpeed : 0;
+    power(running, tws, hour0 + hour, [lat, lon]);
     return helm.hold(row, from, bearing, e, n, u, v);
   };
 
@@ -390,7 +408,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       const [piece, bearing, e, n] = stretch(here, there);
       if (trace) trace.push([s[0], s[1], hour + time, running]);
       const ground = makeGood(hour + time, here, running, bearing, e, n);
-      running = helm.engine > 0 ? 1 : 0;
+      running = kept(arriving(there));
       if (ground <= 0) return [Infinity, side + 2 * running];
       const onto = helm.motoring ? side : helm.relative < 180 ? 1 : 0;
       if (onto !== side) time += penalty;
@@ -418,9 +436,9 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       const [miles, bearing, e, n] = stretch(at, places[i + 1]);
       meet(hour0 + times[i], at, miles);
       const f = 0.5, { tws, from: twd } = met, u = met.u + met.du * f, v = met.v + met.dv * f;
-      left = engine(running, tws, hour0 + times[i], at);
-      helm.engine = left ? motorSpeed : 0;
+      power(running, tws, hour0 + times[i], at);
       helm.hold(met.speeds, twd, bearing, e, n, u, v);
+      left = kept(arriving(places[i + 1]));
       const took = times[i + 1] - times[i];
       points.heading.push(Math.round(helm.heading) % 360);
       points.tws.push(tws);
