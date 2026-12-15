@@ -9,7 +9,7 @@
 // the way: which the search looks at only for the legs it would take. The route found is then straightened and its corners fine-tuned
 // off the cells, as on the grid.
 
-import { latitude, loadMesh, mercator, Refined } from "./mesh.js";
+import { latitude, loadMesh, mercator, meshIndex, meshLinks, Refined } from "./mesh.js";
 import { directionFrom } from "./wind.js";
 import { distance, finish, Helm, LEG_KEYS, LEGS, MAX_SNAP, NoRouteError, polish, RouteError, STEADY_HOURS } from "./router.js";
 
@@ -79,41 +79,106 @@ function stretch([lat0, lon0], [lat1, lon1]) {
 // `minDepth` metres deep and of known depth. The rest is as for `plan` in
 // router.js: `wind` and `current` forecast fields, a time `depart`, the boat's
 // `polar`, its engine, and the time a tack or gybe costs.
+// The shortest way by water from `start` to `end`, `[lat, lon]` each, for a
+// boat that needs the `need` class of depth or deeper, over the `links` of
+// the mesh's coarse level (see `meshLinks` in mesh.js): the places it goes
+// through, the middles of the openings it takes and places along the way
+// between them, in no order, or none if there is no way or the two are in
+// one node. It is by distance, not by the wind: enough to tell which waters
+// a passage will need.
+export function wayByWater(links, start, end, need) {
+  const { lat, lon, first, to, depth, miles, openingsOf, zoom, way: wayOf, via, VIA } = links;
+  const home = ([la, lo]) => `${Math.floor(((lo + 180) / 360) * 2 ** zoom)}/${Math.floor(mercator(la) * 2 ** zoom)}`;
+  const outs = openingsOf.get(home(start)) ?? [], ins = openingsOf.get(home(end)) ?? [];
+  if (home(start) === home(end) || !outs.length || !ins.length) return [];
+  const best = new Float64Array(lat.length).fill(Infinity), came = new Int32Array(lat.length).fill(-1), by = new Int32Array(lat.length).fill(-1);
+  const last = new Float64Array(lat.length).fill(-1);
+  for (const opening of ins) last[opening] = distance([lat[opening], lon[opening]], end);
+  const queue = new Queue();
+  for (const opening of outs) queue.push((best[opening] = distance(start, [lat[opening], lon[opening]])), 0, opening);
+  let goal = -1, total = Infinity;
+  while (queue.size) {
+    const here = queue.pop(), so = best[here];
+    if (so >= total) break;
+    if (last[here] >= 0 && so + last[here] < total) [goal, total] = [here, so + last[here]];
+    for (let k = first[here]; k < first[here + 1]; k++) {
+      if (depth[k] < need || !(so + miles[k] < best[to[k]])) continue;
+      best[to[k]] = so + miles[k];
+      came[to[k]] = here;
+      by[to[k]] = wayOf[k];
+      queue.push(best[to[k]], 0, to[k]);
+    }
+  }
+  // (the places need be in no order: only the water near them matters)
+  const way = [];
+  for (let opening = goal; opening >= 0; opening = came[opening]) {
+    way.push([lat[opening], lon[opening]]);
+    for (let v = 0; by[opening] >= 0 && v < VIA; v++) way.push([via[2 * (by[opening] * VIA + v)], via[2 * (by[opening] * VIA + v) + 1]]);
+  }
+  return way;
+}
+
 // Plans a passage on the mesh over the input's `bbox`, as `planOnMesh` does
-// with the rest of the `input`. A long one cannot hold all of the mesh, so it
-// is planned in passes down the quadtree. The first is on a mesh fine only
-// round the two ends, and further off merged into larger cells for the best
-// of what they hold, so that no water is closed that is open. A route found
-// there that keeps to cells as the mesh has them is the route: nothing finer
-// could better it. Otherwise the mesh is read again, fine along that route
-// as well, and the passage planned anew; and so on, each pass finer where the
-// last one led, until a route keeps to the mesh's own cells. Should that not
-// come about in `PASSES`, the passage is planned once on a mesh merged for
-// the worst instead, less coarsely: that route crosses no land either, but
-// may miss a narrow way through. How each pass comes on is `told`, as
-// `{ pass, share }` (see `progress` in `planOnMesh`).
-const ROUGH = { full: 30, share: 400, best: true }; // miles in full round the ends, and how coarse beyond (see `detail` in mesh.js)
-const ALONG = { full: 10, share: 100, best: true }; // the same round the routes of the passes before
+// with the rest of the `input`. A long one cannot hold all of the mesh.
+//
+// A passage of more than `FAR` miles is planned on a mesh fine only round
+// the two ends and along the shortest way by water between them, which the
+// mesh's coarse level tells. Away from those the mesh is merged into larger
+// cells for the worst of what they hold: the route crosses no land, and is
+// the best but for narrow water far from that way. On a shorter passage
+// among islands the wind often leads another way than the shortest, and that
+// would cost too much.
+//
+// A shorter one, or one with no way on the coarse level or no route on that
+// mesh, is planned in passes. The mesh is fine only round the two ends at
+// first, and merged further off for the best of what the cells hold, so
+// that no water is closed that is open. A route found there that keeps to
+// cells as the mesh has them, or merged of water all deep enough, is the
+// route: nothing finer could better it. Otherwise the mesh is read again,
+// fine along that route as well, and the passage planned anew; and so on,
+// each pass finer where the last one led, until a route keeps to the mesh's
+// own cells. Should that not come about in `PASSES`, the passage is planned
+// once on a mesh merged for the worst, less coarsely. How the search comes
+// on is `told`, as `{ pass, share }` (see `progress` in `planOnMesh`).
+const FAR = 200; // nautical miles: a passage longer than this is planned along the way by water
+const WAY = { full: 5, share: 50 }; // miles in full round that way, and how coarse beyond (see `detail` in mesh.js): merged for the worst
+const ROUGH = { full: 30, share: 400, best: true }; // the same round the two ends, in the first of the passes
+const ALONG = { full: 10, share: 100, best: true }; // and round the routes of the passes before
 const CAUTIOUS = { full: 30, share: 800 };
 const PASSES = 6;
-const STEP = 5; // miles between the places taken along a route, at the most
+const STEP = 5; // miles between the places taken along a way, at the most
 export async function planFar(input, told = () => {}) {
-  const { bbox, start, end } = input, places = [start, end];
+  const { bbox, start, end, minDepth = 0 } = input, places = [start, end];
+  // The places every `STEP` miles along a way through some
+  const along = (way) => {
+    for (let i = 0; i + 1 < way.length; i++) {
+      const pieces = Math.max(1, Math.ceil(distance(way[i], way[i + 1]) / STEP));
+      for (let k = 0; k < pieces; k++) places.push([way[i][0] + ((way[i + 1][0] - way[i][0]) * k) / pieces, way[i][1] + ((way[i + 1][1] - way[i][1]) * k) / pieces]);
+    }
+  };
   const load = async (near) => {
     const mesh = await loadMesh(bbox, near);
     if (!mesh) throw new Error("No mesh here.");
     return mesh;
   };
+  const need = Math.max((await meshIndex()).depths.findIndex((depth) => depth >= minDepth), 0) + 1;
+  const links = distance(start, end) > FAR ? await meshLinks().catch(() => null) : null;
+  const way = links ? wayByWater(links, start, end, need) : [];
+  if (way.length) {
+    try {
+      return planOnMesh({ ...input, mesh: await load({ places: [...places, ...way], ...WAY }), progress: (share) => told({ pass: 0, share }) });
+    } catch (error) {
+      if (!(error instanceof NoRouteError)) throw error;
+    }
+  }
   for (let pass = 0; pass < PASSES; pass++) {
     const mesh = await load({ places, ...(pass ? ALONG : ROUGH) });
     const found = planOnMesh({ ...input, mesh, progress: (share) => told({ pass, share }) });
     const { lat, lon } = found.points, x = lon.map((value) => (value + 180) / 360), y = lat.map(mercator);
-    const asItIs = (cell) => !mesh.merged[cell];
+    // (a cell merged of water all deep enough hides nothing the boat could not sail)
+    const asItIs = (cell) => !mesh.merged[cell] || (mesh.merged[cell] !== 255 && mesh.merged[cell] >= need);
     if (lat.every((_, i) => i === 0 || mesh.clear(x[i - 1], y[i - 1], x[i], y[i], asItIs))) return found;
-    for (let i = 0; i + 1 < lat.length; i++) {
-      const pieces = Math.max(1, Math.ceil(distance([lat[i], lon[i]], [lat[i + 1], lon[i + 1]]) / STEP));
-      for (let k = 0; k < pieces; k++) places.push([lat[i] + ((lat[i + 1] - lat[i]) * k) / pieces, lon[i] + ((lon[i + 1] - lon[i]) * k) / pieces]);
-    }
+    along(lat.map((value, i) => [value, lon[i]]));
   }
   return planOnMesh({ ...input, mesh: await load({ places: [start, end], ...CAUTIOUS }) });
 }

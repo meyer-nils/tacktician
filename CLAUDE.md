@@ -26,6 +26,9 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
   EMODnet, downloaded to `~/.cache/tacktician` (see the script's docstring).
   `uv sync` sets up its environment in `.venv`. `site/tests/mesh.html` draws
   the mesh over the map.
+- `uv run scripts/build_links.py` builds the mesh's coarse level from the mesh,
+  into `site/data/mesh/links.bin`: which waters join, for planning passages of
+  more than 200 miles. Run it after `build_mesh.py`; it takes two minutes.
 - Every push to `main` publishes `site/` to GitHub Pages at
   <https://tacktician.app>.
 

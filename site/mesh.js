@@ -32,7 +32,8 @@ export function latitude(y) {
 // start, in the order above, or for a cell, -1 less its number.
 //
 // With `fine(z, x, y)` given, a node it refuses is not cut in four but read
-// as one cell, `merged`. It is then of the worst there is in it: land if it
+// as one cell, `merged`: not 0 there, but what it hides, 255 for land or
+// water of unknown depth and else the class of its shallowest water. It is then of the worst there is in it: land if it
 // holds any, else of unknown depth if it holds any such water, else as deep
 // as its shallowest; or with `best`, of the best: as deep as its deepest
 // water of known depth, else of unknown depth if it holds any water. The
@@ -59,6 +60,7 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
     top -= 4;
     const slot = stack[top], z = stack[top + 1], cx = stack[top + 2], cy = stack[top + 3];
     const merge = byte === split && fine && !fine(z, cx, cy);
+    let hides = 0;
     if (merge) {
       // All that is below it, read through to its end
       let shallowest = 255, deepest = -1, anyLand = false, anyUnknown = false;
@@ -75,6 +77,8 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
           }
         }
       }
+      // (what the one cell hides: 255 for land or water of unknown depth, else its shallowest water)
+      hides = anyLand || anyUnknown ? 255 : shallowest;
       if (best) byte = deepest >= 0 ? deepest : anyUnknown ? unknown : land;
       else byte = anyLand ? land : anyUnknown ? unknown : shallowest;
     }
@@ -101,7 +105,7 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
     cells.x[leaf] = cx;
     cells.y[leaf] = cy;
     cells.value[leaf] = byte;
-    cells.merged[leaf] = merge ? 1 : 0;
+    cells.merged[leaf] = merge ? hides : 0;
     leaf++;
   }
   if (fine) {
@@ -139,6 +143,88 @@ export function meshIndex() {
   }).then((found) => ({ ...found, have: new Set(found.tiles) }));
   index.catch(() => (index = null)); // (to be asked again)
   return index;
+}
+
+// The coarse level of the mesh, which scripts/build_links.py builds: how its
+// water hangs together. The map is cut into nodes, squares at zoom `LINK_Z`;
+// a node's openings are the runs of water of known depth along its edges,
+// and two are linked if water joins them inside it. Gives, by the number of
+// an opening: its `lat` and `lon`, at its middle; and its links, those of
+// opening `i` from `first[i]` up to `first[i + 1]`: the opening each leads
+// `to`, the deepest `depth` class that passes (255 across the edge two nodes
+// share, where any does), its length in `miles`, and its `way`: the number
+// of the `VIA` places along it, each a latitude and a longitude in `via`,
+// or -1. And `openingsOf`, a Map
+// from a node's `x + "/" + y` to the numbers of its openings.
+const LINK_Z = 9, VIA = 6, POOL = 8; // (as in scripts/build_links.py)
+let links = null;
+export function meshLinks() {
+  links ??= Promise.all([meshIndex(), fetch(new URL("links.bin", FOLDER)).then((response) => {
+    if (!response.ok) throw new Error("No links here.");
+    return response.arrayBuffer();
+  })]).then(([{ finest }, buffer]) => readLinks(buffer, 2 ** (finest - LINK_Z)));
+  links.catch(() => (links = null)); // (to be asked again)
+  return links;
+}
+
+// The links as `meshLinks` gives them, from the file's bytes (see
+// scripts/build_links.py for their layout); a node is `side` finest cells across
+export function readLinks(buffer, side) {
+  const data = new DataView(buffer), nodes = data.getUint32(0, true), across = 2 ** LINK_Z;
+  const lat = [], lon = [], from = [], to = [], depth = [], miles = [], way = [], via = [], openingsOf = new Map(), seams = new Map();
+  let at = 4;
+  for (let n = 0; n < nodes; n++) {
+    const x = data.getUint16(at, true), y = data.getUint16(at + 2, true), openings = data.getUint16(at + 4, true), count = data.getUint16(at + 6, true);
+    at += 8;
+    const base = lat.length;
+    openingsOf.set(`${x}/${y}`, Array.from({ length: openings }, (_, k) => base + k));
+    for (let k = 0; k < openings; k++, at += 5) {
+      const edge = data.getUint8(at), start = data.getUint16(at + 1, true), end = data.getUint16(at + 3, true), middle = (start + end) / 2;
+      // Where it is on the map, in finest cells: along a line running east (0) or south (1)
+      const gx = x * side + (edge < 2 ? middle : edge === 2 ? 0 : side), gy = y * side + (edge >= 2 ? middle : edge === 0 ? 0 : side);
+      lat.push(latitude(gy / (across * side)));
+      lon.push((gx / (across * side)) * 360 - 180);
+      const seam = edge < 2 ? `0/${gy}` : `1/${gx}`, along = (edge < 2 ? x : y) * side;
+      if (!seams.has(seam)) seams.set(seam, []);
+      seams.get(seam).push([along + start, along + end, base + k, n]);
+    }
+    for (let k = 0; k < count; k++, at += 7 + 2 * VIA) {
+      const a = base + data.getUint16(at, true), b = base + data.getUint16(at + 2, true), d = data.getUint8(at + 4), length = data.getUint16(at + 5, true) / 100;
+      from.push(a, b);
+      to.push(b, a);
+      depth.push(d, d);
+      miles.push(length, length);
+      way.push(via.length / (2 * VIA), via.length / (2 * VIA));
+      for (let v = 0; v < VIA; v++) {
+        const row = data.getUint8(at + 7 + 2 * v), column = data.getUint8(at + 8 + 2 * v);
+        via.push(latitude((y * side + (row + 0.5) * POOL) / (across * side)), ((x * side + (column + 0.5) * POOL) / (across * side)) * 360 - 180);
+      }
+    }
+  }
+  // Across an edge: the openings of the two nodes it parts that overlap along it
+  for (const group of seams.values()) {
+    group.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length && group[j][0] < group[i][1]; j++) {
+        if (group[i][3] === group[j][3]) continue;
+        from.push(group[i][2], group[j][2]);
+        to.push(group[j][2], group[i][2]);
+        depth.push(255, 255);
+        miles.push(0, 0);
+        way.push(-1, -1);
+      }
+    }
+  }
+  // (the links in the order of the openings they leave)
+  const order = Uint32Array.from(from.keys()).sort((a, b) => from[a] - from[b]);
+  const first = new Uint32Array(lat.length + 1);
+  for (const opening of from) first[opening + 1]++;
+  for (let i = 0; i < lat.length; i++) first[i + 1] += first[i];
+  return {
+    zoom: LINK_Z, lat: Float64Array.from(lat), lon: Float64Array.from(lon), first, openingsOf,
+    to: Uint32Array.from(order, (k) => to[k]), depth: Uint8Array.from(order, (k) => depth[k]), miles: Float32Array.from(order, (k) => miles[k]),
+    way: Int32Array.from(order, (k) => way[k]), via: Float32Array.from(via), VIA,
+  };
 }
 
 const tiles = new Map();
@@ -202,7 +288,7 @@ export class Mesh {
     this.x = new Uint32Array(count);
     this.y = new Uint32Array(count);
     this.value = new Uint8Array(count);
-    this.merged = new Uint8Array(count); // 1 for a cell read as one where the mesh has several
+    this.merged = new Uint8Array(count); // not 0 for a cell read as one where the mesh has several (see `decode`)
     // The tiles, row by row over the box of the map they lie in: each one's
     // tree, or null, and the number of its first cell
     this.left = Math.min(...given.map(([x]) => x));

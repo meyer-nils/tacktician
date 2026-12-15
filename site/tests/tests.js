@@ -4,8 +4,8 @@
 import { Polar } from "../polar.js";
 import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
-import { latitude, mercator, Mesh, decode } from "../mesh.js";
-import { HARBOUR, planOnMesh } from "../meshroute.js";
+import { latitude, mercator, Mesh, decode, readLinks } from "../mesh.js";
+import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
@@ -431,6 +431,34 @@ const tests = {
     // and it is the reach that is motored: sailed, it would be quicker
     check(p.speed[legs - 1] === 5, `the last leg at ${p.speed[legs - 1]} knots`);
     check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+  "on the mesh's coarse level, the way by water goes through the openings that join, for a boat they are deep enough for"() {
+    // Three nodes in a row at zoom 9, as scripts/build_links.py writes them:
+    // the first with an opening on its east edge, the last with one on its
+    // west, and the middle one with an opening on either side, linked inside
+    // it by water of class 9 over twenty miles, through six places
+    const nodes = [
+      [256, 256, [[3, 100, 200]], []],
+      [257, 256, [[2, 150, 250], [3, 300, 400]], [[0, 1, 9, 2000]]],
+      [258, 256, [[2, 350, 450]], []],
+    ];
+    const bytes = [0, 0, 0, 0], two = (value) => bytes.push(value & 255, value >> 8);
+    bytes[0] = nodes.length;
+    for (const [x, y, openings, links] of nodes) {
+      [x, y, openings.length, links.length].forEach(two);
+      for (const [edge, start, end] of openings) bytes.push(edge), two(start), two(end);
+      for (const [a, b, depth, length] of links) two(a), two(b), bytes.push(depth), two(length), bytes.push(...Array.from({ length: 12 }, (_, k) => 20 + k));
+    }
+    const links = readLinks(Uint8Array.from(bytes).buffer, 1024);
+    const middle = (x, y) => [latitude((y + 0.5) / 512), ((x + 0.5) / 512) * 360 - 180];
+    const from = middle(256, 256), to = middle(258, 256);
+    const way = wayByWater(links, from, to, 5);
+    // The four openings, and the six places between the middle node's two
+    check(way.length === 10, `${way.length} places on the way`);
+    check(way.every(([lat, lon]) => lon > from[1] - 0.01 && lon < to[1] + 0.01 && Math.abs(lat - from[0]) < 0.7), "a place off the way");
+    check(wayByWater(links, from, to, 10).length === 0, "a way through water too shallow");
+    check(wayByWater(links, from, middle(256, 256), 5).length === 0, "a way within one node");
   },
 
     "a departure outside the forecast is refused"() {
