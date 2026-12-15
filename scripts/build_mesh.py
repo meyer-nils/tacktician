@@ -3,7 +3,11 @@ that are small along coasts and over changing depths, and large at sea.
 
     uv run scripts/build_mesh.py [west south east north]
 
-in the project's environment, which `uv sync` sets up from pyproject.toml.
+in the project's environment, which `uv sync` sets up from pyproject.toml. With
+no region, it builds all of EMODnet's: the seas of Europe, from 36 degrees
+west to 43 east and 15 degrees north to 85. It works map tile by tile in
+`WORKERS` processes: first each tile's cells, kept in the cache, then each
+tile graded with the tiles round it and written out.
 
 The sources are downloaded to ~/.cache/tacktician (or $TACKTICIAN_CACHE):
 
@@ -25,11 +29,13 @@ class of the shallowest depth in it, or `UNKNOWN` for water of unknown depth,
 such as a harbour the depth grid takes for land.
 """
 
+import hashlib
 import json
-import math
 import os
+import shutil
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import h5py
@@ -46,7 +52,11 @@ CACHE = Path(os.environ.get("TACKTICIAN_CACHE", Path.home() / ".cache" / "tackti
 LAND_POLYGONS = CACHE / "osm" / "land-polygons-split-4326" / "land_polygons.shp"
 EMODNET = CACHE / "emodnet"
 
-REGION = (-9.0, 58.5, 8.0, 63.5)  # west, south, east, north: the test region
+REGION = (-36.0, 15.0, 43.0, 85.0)  # west, south, east, north: EMODnet's grid, as far north as the map goes
+WORKERS = 6  # processes at work at once; each may need a gigabyte
+# Stage one's cells are kept here between builds, under the rules they were
+# made by: this script's own text
+STAGE = CACHE / "build" / hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 TILE_Z = 7  # the zoom of the map tiles the mesh is stored in
 COARSEST_Z = 9  # no cell of water is larger: some 21 nautical miles at 60 degrees north
 DEPTH_Z = 16  # changes in depth are resolved down to this zoom, some 300 metres there,
@@ -59,14 +69,19 @@ LAND, UNKNOWN, SPLIT = 0, 254, 255
 # least `DEPTHS[k]` metres deep, and less than the next
 DEPTHS = [0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12, 15, 20]
 DRYING = 5  # metres: the depth grid's heights up to this may still be sea, drying at low tide
-# Metres from the depth grid's sea within which water it has no depth for, as
-# where its coastline and OpenStreetMap's differ, takes the nearest sounding
+# Metres within which water the depth grid has no depth for, as where its
+# coastline and OpenStreetMap's differ, or only a doubtful one (see
+# `INTERPOLATED`), takes the nearest depth that is not doubtful: a sounding,
+# or one the grid interpolated but that can be trusted. Doubtful water is
+# read no shallower than the grid has it, or a single rock would spread over
+# the water round it
 NEAREST = 250
 # Metres from the coast within which a depth the grid interpolated, having no
-# soundings there, counts as unknown if it is shallower than `TRUSTED`:
-# between its coastline and soundings further out it makes harbour entrances
-# look shallower than they are, but water it has deeper than that is deep
-# enough for a cruising boat
+# soundings there, is doubtful if it is shallower than `TRUSTED`: between its
+# coastline and soundings further out it makes harbour entrances look
+# shallower than they are, but water it has deeper than that is deep enough
+# for a cruising boat. Doubtful water with no better depth near is of
+# unknown depth
 INTERPOLATED = 500
 TRUSTED = 10  # metres
 # Metres from the coast within which the depth grid's heights of 0 to `DRYING`
@@ -172,6 +187,8 @@ def classify(depth):
 def values(x, y, depths):
     """The value of each finest cell of a tile, rows from the north."""
     land = land_raster(x, y)
+    if (land == 1).all():
+        return np.full(land.shape, LAND, np.uint8)
     n = 2 ** TILE_Z
     middles = (np.arange(PIXELS) + 0.5) / PIXELS
     lats = latitude((y + middles) / n)
@@ -186,17 +203,22 @@ def values(x, y, depths):
     # neither soundings nor interpolation: no depth either.
     elevation[elevation > DRYING] = np.nan
     elevation[(elevation >= 0) & ((ashore <= COAST_RIM) | bare)] = np.nan
-    # Nor is a shallow depth the grid interpolated close to the coast
+    # Nor is a shallow depth the grid interpolated close to the coast to be relied on
     doubtful = guessed & (ashore <= INTERPOLATED) & (elevation > -TRUSTED)
     # Along the coast the depth grid's coastline and OpenStreetMap's differ: a
-    # rim of water has no depth, and takes the nearest sounding, if near
-    missing = np.isnan(elevation)
+    # rim of water has no depth. That and the doubtful water take the nearest
+    # depth that is not doubtful, if one is near; doubtful water with none is
+    # of unknown depth. Where the grid's own doubtful depth is the deeper of
+    # the two it stands: it errs to the shallow side, and the other may be the
+    # sounding of a rock.
+    wanting = np.isnan(elevation) | doubtful
     sounded = (elevation < 0) & ~doubtful
-    if missing.any() and sounded.any():
+    filled = np.zeros(elevation.shape, bool)
+    if wanting.any() and sounded.any():
         away, (rows, columns) = ndimage.distance_transform_edt(~sounded, return_indices=True)
-        near = missing & (away * metres <= NEAREST)
-        elevation[near] = elevation[rows[near], columns[near]]
-    elevation[doubtful & ~missing] = np.nan
+        filled = wanting & (away * metres <= NEAREST)
+        elevation[filled] = np.fmin(elevation[rows[filled], columns[filled]], elevation[filled])  # (the rim has none of its own)
+    elevation[doubtful & ~filled] = np.nan
     depth = np.where(np.isnan(elevation), np.nan, np.maximum(-elevation, 0))
     value = classify(depth)
     value[land == 1] = LAND
@@ -293,43 +315,98 @@ def encode(cells, x, y):
 
 # ------------------------------------------------------------------- main
 
+# Each process's own reader of the depth grid
+_depths = None
+
+
+def _start():
+    global _depths
+    _depths = Depths()
+
+
+def stage_file(x, y):
+    """Where stage one keeps a tile's cells: an empty file for a tile that is all land."""
+    return STAGE / f"{x}_{y}.npz"
+
+
+def cells_of(tile):
+    """Stage one, for a tile: its cells, before grading, saved in the cache
+    for stage two; gives whether it has any water. Kept from an earlier build
+    with the same rules, unless that is gone."""
+    x, y = tile
+    path = stage_file(x, y)
+    if path.exists():
+        return path.stat().st_size > 0
+    value = values(x, y, _depths)
+    if (value == LAND).all():
+        path.write_bytes(b"")
+        return False
+    found = leaves(value, x, y)
+    keys = np.array(list(found), dtype=np.uint32).reshape(-1, 3)
+    unfinished = path.with_suffix(".tmp.npz")
+    np.savez(unfinished, cells=keys, values=np.array(list(found.values()), dtype=np.uint8))
+    unfinished.rename(path)
+    return True
+
+
+def load_cells(x, y):
+    """The cells of a tile saved by stage one, as a dict, empty if it has none."""
+    path = stage_file(x, y)
+    if not path.exists() or path.stat().st_size == 0:
+        return {}
+    data = np.load(path)
+    return dict(zip(map(tuple, data["cells"].tolist()), data["values"].tolist()))
+
+
+def write_tile(tile):
+    """Stage two, for a tile: graded with the cells of the tiles round it, so
+    that the grading carries across their borders, and written out. Gives
+    the bytes written and the count of its cells at each zoom."""
+    x, y = tile
+    cells = {}
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            cells.update(load_cells(x + dx, y + dy))
+    balance(cells)
+    data = encode(cells, x, y)
+    path = OUT / str(x) / f"{y}.bin"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return len(data), Counter(z for z, cx, cy in cells if (cx >> (z - TILE_Z), cy >> (z - TILE_Z)) == (x, y))
+
+
 def main():
+    from concurrent.futures import ProcessPoolExecutor
+
     region = tuple(map(float, sys.argv[1:5])) if len(sys.argv) >= 5 else REGION
     started = time.time()
-    depths = Depths()
-    print(f"depth tiles: {', '.join(f'{a}{b}' for a, b in sorted(depths.files)) or 'none'}")
-    cells, kept = {}, []
+    print(f"depth tiles: {', '.join(f'{a}{b}' for a, b in sorted(Depths().files)) or 'none'}")
+    STAGE.mkdir(parents=True, exist_ok=True)
     wanted = tiles(region)
-    for k, (x, y) in enumerate(wanted, 1):
-        value = values(x, y, depths)
-        if (value == LAND).all():
-            continue  # all land: no file
-        found = leaves(value, x, y)
-        cells.update(found)
-        kept.append((x, y))
-        print(f"tile {k}/{len(wanted)} {x},{y}: {len(found)} cells, {time.time() - started:.0f} s", flush=True)
-    before = len(cells)
-    balance(cells)
-    print(f"graded: {before} cells to {len(cells)}, {time.time() - started:.0f} s")
-
-    OUT.mkdir(parents=True, exist_ok=True)
-    total = 0
-    for x, y in kept:
-        data = encode(cells, x, y)
-        path = OUT / str(x) / f"{y}.bin"
-        path.parent.mkdir(exist_ok=True)
-        path.write_bytes(data)
-        total += len(data)
+    kept = []
+    with ProcessPoolExecutor(WORKERS, initializer=_start) as pool:
+        for k, (tile, water) in enumerate(zip(wanted, pool.map(cells_of, wanted, chunksize=1)), 1):
+            if water:
+                kept.append(tile)
+            if k % 25 == 0 or k == len(wanted):
+                print(f"cells: {k}/{len(wanted)} tiles, {len(kept)} with water, {time.time() - started:.0f} s", flush=True)
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    total, levels = 0, Counter()
+    with ProcessPoolExecutor(WORKERS) as pool:
+        for k, (size, counts) in enumerate(pool.map(write_tile, kept, chunksize=1), 1):
+            total += size
+            levels.update(counts)
+            if k % 25 == 0 or k == len(kept):
+                print(f"graded and written: {k}/{len(kept)} tiles, {time.time() - started:.0f} s", flush=True)
     index = {
         "zoom": TILE_Z, "coarsest": COARSEST_Z, "finest": FINEST_Z, "depthZoom": DEPTH_Z,
         "depths": DEPTHS, "land": LAND, "unknown": UNKNOWN, "split": SPLIT,
-        "region": region, "tiles": [f"{x}/{y}" for x, y in kept],
+        "region": region, "tiles": [f"{x}/{y}" for x, y in sorted(kept)],
     }
     (OUT / "index.json").write_text(json.dumps(index, separators=(",", ":")) + "\n")
-    levels = {}
-    for z, _, _ in cells:
-        levels[z] = levels.get(z, 0) + 1
-    print(f"{len(kept)} tiles, {len(cells)} cells, {total / 1e6:.1f} MB; cells by zoom: "
+    cells = sum(levels.values())
+    print(f"{len(kept)} tiles, {cells} cells, {total / 1e6:.1f} MB; cells by zoom: "
           + " ".join(f"{z}:{levels[z]}" for z in sorted(levels)))
     print(f"done in {time.time() - started:.0f} s")
 
