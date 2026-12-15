@@ -106,8 +106,10 @@ export class Polar {
 export class Boats {
   static async load(folder = "data/") {
     const [index, polars] = await Promise.all([
-      fetch(`${folder}boats.json`).then((response) => response.json()),
-      fetch(`${folder}polars.bin`).then((response) => response.arrayBuffer()),
+      // (asked of the server each time, which says if they are unchanged: a
+      // browser's kept copy of the list may be older than this page)
+      fetch(`${folder}boats.json`, { cache: "no-cache" }).then((response) => response.json()),
+      fetch(`${folder}polars.bin`, { cache: "no-cache" }).then((response) => response.arrayBuffer()),
     ]);
     return new Boats(index, polars);
   }
