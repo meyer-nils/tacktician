@@ -278,6 +278,8 @@ const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1,
 // the tack the boat ends on, and with a `trace` adds where and when each piece
 // of the way starts, and whether under engine. Returns the new route's points
 // and their hours, or null if it is no quicker.
+const STRETCH = 16; // corners of a route polished together
+const BRIEF = 0.25, SPARED = 0.01; // hours a board must last to be worth its tacks, and the share of a stretch's time given to be rid of a shorter one
 const TRUSTED = 0.01; // how far over the search's time a polished route's may be
 export function polish(corners, hours, sides, sail) {
   // The route as the grid has it, timed as the rest is: leg by leg, in
@@ -324,8 +326,9 @@ export function polish(corners, hours, sides, sail) {
     if (trace) trace.push([...keep[i - 1], times[i - 1]]);
     return held[i];
   };
-  const retime = () => {
-    for (let i = 1; i < keep.length; i++) {
+  // (from the corner `from` on: those before it are reached as they were)
+  const retime = (from = 1) => {
+    for (let i = from; i < keep.length; i++) {
       const [leg, side] = stage(i);
       times[i] = times[i - 1] + leg;
       tacks[i] = side;
@@ -334,31 +337,44 @@ export function polish(corners, hours, sides, sail) {
   };
   let arrival = retime();
   for (let sweep = 0; sweep < 4; sweep++) {
-    // Moving a corner changes when the boat reaches those after it, which in
-    // a changing wind or tide can leave a later stretch unsailable: then the
-    // sweep is undone
-    const saved = [keep.slice(), times.slice(), tacks.slice(), held.slice()];
+    const began = arrival;
+    let spared = false;
+    // The route is gone over a stretch of `STRETCH` corners at a time, from
+    // `lo` up to `hi`. Moving a corner changes when the boat reaches those
+    // after it, which in a changing wind or tide can leave a later leg
+    // unsailable or slower: then what was done to the stretch is undone, and
+    // that alone. (Undone for the whole route at once, a long passage kept
+    // none of its polish for one such leg.)
+    for (let lo = 1, hi; lo < keep.length - 1; lo = Math.max(hi, lo + 1)) {
+    hi = Math.min(lo + STRETCH, keep.length - 1);
+    const saved = [keep.slice(), times.slice(), tacks.slice(), held.slice()], top = hi;
+    let given = 0; // hours given away to be rid of brief boards
     // Drop a corner the boat can sail straight past no slower
-    for (let i = 1; i < keep.length - 1; i++) {
+    for (let i = lo; i < Math.min(hi, keep.length - 1); i++) {
       if (held[i] || held[i + 1]) continue;
       const [leg, side] = sail(keep[i - 1], keep[i + 1], times[i - 1], tacks[i - 1], times[i + 1] + 1e-9);
       if (!(leg < Infinity)) continue;
       for (const list of [keep, times, tacks, held]) list.splice(i, 1);
       [times[i], tacks[i]] = [times[i - 1] + leg, side];
       i--;
+      hi--;
     }
     // (the corners after a change are reached at other times than they were: timed afresh, before more is changed)
-    retime();
+    retime(lo);
     // Spare tacks where that is no slower: a tack out and back twice over,
     // four legs, sailed with the legs of one kind laid end to end. Both
     // kinds so make one corner of three; or only the second and the fourth,
     // or the first and the third, which makes two, and leaves the other legs
     // their own headings where the wind differs along the way. A search over
     // cells leaves such steps. (Where the wind swings to and fro the steps
-    // are tacks on its shifts, and quicker: those stay.)
-    for (let i = 1; i < keep.length - 3; i++) {
+    // are tacks on its shifts, and quicker: those stay, unless one is so
+    // brief that nobody would sail it.)
+    for (let i = lo; i < Math.min(hi, keep.length - 3); i++) {
       if (held[i] || held[i + 1] || held[i + 2] || held[i + 3]) continue;
-      const [a, b, c, d, e] = keep.slice(i - 1, i + 4), until = times[i + 3] + 1e-9;
+      const [a, b, c, d, e] = keep.slice(i - 1, i + 4), whole = times[i + 3] - times[i - 1];
+      // (a board of a few minutes is not worth its two tacks, though it gain a little: to be rid of one the stretch may take `SPARED` longer)
+      const brief = Math.min(times[i + 1] - times[i], times[i + 2] - times[i + 1]) < BRIEF;
+      const until = times[i + 3] + (brief ? whole * SPARED : 1e-9);
       const add = (p, from, to) => [p[0] + to[0] - from[0], p[1] + to[1] - from[1]];
       const ways = [[add(b, c, d)], [add(add(a, b, c), d, e)], [b, add(c, d, e)], [b, add(b, c, d)], [add(a, b, c), d]];
       for (const way of ways) {
@@ -373,16 +389,18 @@ export function polish(corners, hours, sides, sail) {
           from = p;
         }
         if (at.length <= way.length) continue;
+        given += Math.max(time - times[i + 3], 0);
         keep.splice(i, 3, ...way);
         times.splice(i, 4, ...at);
         tacks.splice(i, 4, ...on);
         held.splice(i, 3, ...way.map(() => null));
         i--;
+        hi -= 3 - way.length;
         break;
       }
     }
-    retime();
-    for (let i = 1; i < keep.length - 1; i++) {
+    retime(lo);
+    for (let i = lo; i < Math.min(hi, keep.length - 1); i++) {
       if (held[i] || held[i + 1]) continue;
       // Through `p` to the next corner: when the boat is at each, and on what tack
       const via = (p, until = Infinity) => {
@@ -415,12 +433,13 @@ export function polish(corners, hours, sides, sail) {
       }
     }
     const before = arrival;
-    arrival = retime();
-    if (!(arrival <= before)) {
+    arrival = retime(lo);
+    if (!(arrival <= before + given)) {
       [keep, times, tacks, held] = saved;
-      arrival = before;
+      [arrival, hi] = [before, top];
+    } else if (given) spared = true;
     }
-    if (!(before - arrival > 1e-5)) break;
+    if (!(began - arrival > 1e-5) && !spared) break;
   }
   // Quicker than the route of the search is when sailed so, in pieces. (The
   // search times each leg in one piece, which over a long passage comes out
