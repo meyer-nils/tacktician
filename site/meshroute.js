@@ -209,6 +209,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     if (x <= right && x + side >= left && y <= lower && y + side >= upper) node[cell] = -2;
   }
   const ok = (cell) => node[cell] !== -1;
+  const beside = []; // (the cells round one, looked up for a great many: one list for them all)
 
   // The nodes of the search are the start, the end, and each cell the
   // search comes to, numbered as it does: few of the cells in the box, on a
@@ -273,7 +274,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     const seen = new Set([cell]), queue = [cell];
     for (let at = 0; at < queue.length && seen.size < POCKET; at++) {
       const here = queue[at], [hx, hy] = mesh.middle(here);
-      for (const other of mesh.around(here)) {
+      for (const other of mesh.around(here, beside)) {
         if (!ok(other) || seen.has(other)) continue;
         const [ox, oy] = mesh.middle(other);
         if (!mesh.clear(hx, hy, ox, oy, ok)) continue;
@@ -327,12 +328,13 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // only once it would be the quickest way yet to where it leads, most never
   // being that: `checked` holds 0 for a leg not looked at, 1 for one that is
   // clear and 2 for one that is not. Each leg's length in miles is kept with
-  // it, as `stretch` has it, and as it is on a flat map with the scale of
-  // the latitude it starts at, by which the longest from a node is found.
+  // it, as `stretch` has it. (Its length on a flat map with the scale of the
+  // latitude it starts at, by which the longest from a node is found, is
+  // worked out as needed: kept, it was a third of all the search holds.)
   // They are kept in blocks of `BLOCK`, made as they fill, a node's legs all
   // in one: a long passage has tens of millions, too many to copy over to
   // make room for more.
-  const reaches = [], checks = [], lengthses = [], flatses = [];
+  const reaches = [], checks = [], lengthses = [];
   let used = 0, fresh = new Int32Array(1024), found0 = 0;
   const legsFrom = (at) => {
     if (firstLeg[at] >= 0) return;
@@ -349,9 +351,9 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       const other = mesh.at(mx + dx * side, my + dy * side);
       if (other >= 0 && other !== cell && ok(other)) leg(nodeOf(other));
     }
-    for (const other of mesh.around(cell)) if (ok(other)) leg(nodeOf(other));
+    for (const other of mesh.around(cell, beside)) if (ok(other)) leg(nodeOf(other));
     if (cell === goal || legTo[nodeOf(goal)] === at) leg(END);
-    const lat = lats[at], lon = lons[at], cosine = Math.cos(radians(lat));
+    const lat = lats[at], lon = lons[at];
     // (in the block with room for them all)
     if ((used & (BLOCK - 1)) + found0 > BLOCK) used = (used | (BLOCK - 1)) + 1;
     const block = used >> BLOCK_BITS, start = used & (BLOCK - 1);
@@ -359,14 +361,12 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       reaches.push(new Int32Array(BLOCK));
       checks.push(new Uint8Array(BLOCK));
       lengthses.push(new Float32Array(BLOCK));
-      flatses.push(new Float32Array(BLOCK));
     }
-    const reached = reaches[block], lengths = lengthses[block], flats = flatses[block];
+    const reached = reaches[block], lengths = lengthses[block];
     for (let k = 0; k < found0; k++) {
       const to = fresh[k], x = (lons[to] - lon) * 60 * Math.cos(radians((lat + lats[to]) / 2)), y = (lats[to] - lat) * 60;
       reached[start + k] = to;
       lengths[start + k] = Math.hypot(x, y) || 1e-12;
-      flats[start + k] = Math.hypot((lons[to] - lon) * cosine, lats[to] - lat) * 60;
     }
     firstLeg[at] = used;
     legCount[at] = found0;
@@ -458,12 +458,17 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     }
     legsFrom(here);
     const lat = lats[here], lon = lons[here], at = [lat, lon], from0 = firstLeg[here] & (BLOCK - 1), legs = legCount[here];
-    const block = firstLeg[here] >> BLOCK_BITS, reached = reaches[block], checked = checks[block], lengths = lengthses[block], flats = flatses[block];
+    const block = firstLeg[here] >> BLOCK_BITS, reached = reaches[block], checked = checks[block], lengths = lengthses[block];
     // The longest leg still open (the latitude in the middle of a leg, for
     // the scale of its longitude, is near enough that at its start, over the
     // shortest of them)
     let longest = 1e-9;
-    for (let k = from0; k < from0 + legs; k++) if (checked[k] !== 2 && flats[k] > longest) longest = flats[k];
+    const cosine = Math.cos(radians(lat));
+    for (let k = from0; k < from0 + legs; k++) {
+      if (checked[k] === 2) continue;
+      const to = reached[k], flat = Math.hypot((lons[to] - lon) * cosine, lats[to] - lat) * 60;
+      if (flat > longest) longest = flat;
+    }
     meet(hour0 + now, at, longest);
     const { tws, from, speeds, span, shift, edge, u, v, du, dv } = met;
     const running = power(state & 2, tws, hour0 + now, at), under = 2 * running;

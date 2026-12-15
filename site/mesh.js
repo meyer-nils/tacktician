@@ -344,9 +344,12 @@ export class Mesh {
     return [(this.x[cell] + 0.5) * side, (this.y[cell] + 0.5) * side];
   }
 
-  // Every cell within a box of map units, as numbers
-  within(left, top, right, bottom) {
-    const size = 2 ** this.zoom, found = [], { stack } = this;
+  // Every cell within a box of map units, as numbers: in a list of its own,
+  // or in the list `found`, emptied first, where one is asked for so often
+  // that a new list each time would be a great many
+  within(left, top, right, bottom, found = []) {
+    const size = 2 ** this.zoom, { stack } = this;
+    found.length = 0;
     for (let ty = Math.floor(top * size); ty <= Math.floor(bottom * size); ty++) {
       for (let tx = Math.floor(left * size); tx <= Math.floor(right * size); tx++) {
         const slot = this.slot(tx, ty);
@@ -379,9 +382,12 @@ export class Mesh {
   }
 
   // The cells touching a cell, along a side or at a corner
-  around(cell) {
+  // (in `found`, as `within` has it)
+  around(cell, found = []) {
     const side = this.side(cell), left = this.x[cell] * side, top = this.y[cell] * side, e = side * 1e-6;
-    return this.within(left - e, top - e, left + side + e, top + side + e).filter((other) => other !== cell);
+    this.within(left - e, top - e, left + side + e, top + side + e, found);
+    found.splice(found.indexOf(cell), 1);
+    return found;
   }
 
   // Whether a straight line on the map, from one place to another, stays on
@@ -425,6 +431,7 @@ export class Refined {
     this.land = mesh.land;
     this.unknown = mesh.unknown;
     this.finest = finest;
+    this.inner = []; // (the mesh's cells in a box, for `within`)
     // By the mesh's cell: the number of the first of the cells it is split into, or -1
     this.first = new Int32Array(mesh.count).fill(-1);
     const split = [];
@@ -467,9 +474,10 @@ export class Refined {
     return first + Math.min(Math.max(fy, 0), across - 1) * across + Math.min(Math.max(fx, 0), across - 1);
   }
 
-  within(left, top, right, bottom) {
-    const found = [], scale = 2 ** this.finest;
-    for (const cell of this.mesh.within(left, top, right, bottom)) {
+  within(left, top, right, bottom, found = []) {
+    const scale = 2 ** this.finest;
+    found.length = 0;
+    for (const cell of this.mesh.within(left, top, right, bottom, this.inner)) {
       const first = this.first[cell];
       if (first < 0) {
         found.push(cell);
