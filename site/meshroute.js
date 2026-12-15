@@ -6,7 +6,7 @@
 // the boat may sail instead of a grid: deep enough, and of known depth. From
 // each cell legs run to the cells some way off in 80 directions, as far as
 // five of its sides, and to those beside it, each clear of anything else all
-// the way. The route found is then straightened and its corners fine-tuned
+// the way: which the search looks at only for the legs it would take. The route found is then straightened and its corners fine-tuned
 // off the cells, as on the grid.
 
 import { latitude, mercator, Refined } from "./mesh.js";
@@ -159,11 +159,27 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     }
     return seen;
   };
+  // (each pocket is looked at once: every cell found in one is known to be in it)
+  const pockets = new Map();
+  const waterOf = (cell) => {
+    if (!pockets.has(cell)) {
+      const water = pocket(cell);
+      for (const other of water) if (water.size < POCKET || !pockets.has(other)) pockets.set(other, water);
+    }
+    return pockets.get(cell);
+  };
   const froms = near(start, "A"), tos = near(end, "B");
   let origin = -1, goal = -1;
+  // (nor is a pocket that held no end for the route tried again from another
+  // of its cells, or the nearest open water to B looked for twice)
+  const tried = new Set();
+  let open = null;
   for (const from of froms) {
-    const water = pocket(from);
-    const to = water.size < POCKET ? tos.find((cell) => water.has(cell)) : tos.find((cell) => pocket(cell).size >= POCKET);
+    const water = waterOf(from), shut = water.size < POCKET;
+    if (shut && tried.has(water)) continue;
+    tried.add(water);
+    if (!shut) open ??= [tos.find((cell) => waterOf(cell).size >= POCKET)];
+    const to = shut ? tos.find((cell) => water.has(cell)) : open[0];
     if (to === undefined) continue;
     [origin, goal] = [from, to];
     break;
@@ -176,12 +192,15 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   if (distance(latLon(START), latLon(END)) < 0.01) throw new RouteError("A and B are too close together.");
 
   // The legs from each node, worked out as the search first comes to it:
-  // the nodes they reach, one after another in `reached`, those from a node
-  // starting at its `firstLeg` and `legCount` of them. From the start they run
-  // as from the cell it is in, and to the end from wherever they would run to
-  // its cell.
+  // the nodes they might reach, one after another in `reached`, those from a
+  // node starting at its `firstLeg` and `legCount` of them. From the start
+  // they run as from the cell it is in, and to the end from wherever they
+  // would run to its cell. Whether a leg is clear all the way is looked at
+  // only once it would be the quickest way yet to where it leads, most never
+  // being that: `checked` holds 0 for a leg not looked at, 1 for one that is
+  // clear and 2 for one that is not.
   const firstLeg = new Int32Array(nodes).fill(-1), legCount = new Uint16Array(nodes);
-  let reached = new Int32Array(1 << 20), used = 0;
+  let reached = new Int32Array(1 << 20), checked = new Uint8Array(1 << 20), used = 0;
   const legsFrom = (at) => {
     if (firstLeg[at] >= 0) return;
     const cell = at === START ? origin : cellOf[at], side = mesh.side(cell), [mx, my] = place(at), targets = new Set();
@@ -192,17 +211,13 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     for (const other of mesh.around(cell)) if (ok(other)) targets.add(node[other]);
     if (cell === goal || targets.has(node[goal])) targets.add(END);
     if (used + targets.size > reached.length) {
-      const more = new Int32Array(reached.length * 2);
+      const more = new Int32Array(reached.length * 2), flags = new Uint8Array(reached.length * 2);
       more.set(reached);
-      reached = more;
+      flags.set(checked);
+      [reached, checked] = [more, flags];
     }
     firstLeg[at] = used;
-    for (const other of targets) {
-      if (other === at) continue;
-      const [tx, ty] = place(other);
-      if (!mesh.clear(mx, my, tx, ty, ok)) continue;
-      reached[used++] = other;
-    }
+    for (const other of targets) if (other !== at) reached[used++] = known(other);
     legCount[at] = used - firstLeg[at];
   };
 
@@ -273,6 +288,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     // is near enough that at its start, over the shortest of them)
     let longest = 1e-9;
     for (let k = 0; k < legs; k++) {
+      if (checked[from0 + k] === 2) continue;
       const to = reached[from0 + k];
       longest = Math.max(longest, Math.hypot((lons[to] - at[1]) * cosine, lats[to] - at[0]) * 60);
     }
@@ -282,6 +298,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     helm.engine = running ? motorSpeed : 0;
     const fastest = helm.fastest(speeds) + Math.max(Math.hypot(u, v), Math.hypot(u + du, v + dv));
     for (let k = 0; k < legs; k++) {
+      if (checked[from0 + k] === 2) continue;
       const to = reached[from0 + k];
       const [length, course, east, north] = stretch(at, latLon(to));
       const soonest = now + length / fastest;
@@ -296,6 +313,10 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       const arrival = now + hours + (onto === side ? 0 : penalty);
       const target = under + onto * nodes + to;
       if (!(arrival < best[target])) continue;
+      if (checked[from0 + k] === 0) {
+        checked[from0 + k] = mesh.clear(mapX[here], mapY[here], mapX[to], mapY[to], ok) ? 1 : 2;
+        if (checked[from0 + k] === 2) continue;
+      }
       best[target] = arrival;
       cameFrom[target] = state;
       queue.push(arrival + remaining(to), arrival, target);

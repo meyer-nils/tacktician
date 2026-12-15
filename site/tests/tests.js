@@ -346,6 +346,24 @@ const tests = {
     check(Math.abs(crossing + 1.3) < 0.002, `crosses the barrier at ${crossing}, not through the gap`);
   },
 
+  "on the mesh, a boat beats up a long, narrow channel, tacking from bank to bank"() {
+    // A band of land twelve miles wide across the whole tile, and a channel
+    // through it, straight east and then one askew to the cells, the wind
+    // blowing straight down each: the only way is to tack all the way up, for
+    // which the search must have places to turn at across the channel
+    for (const [slope, width] of [[0, 0.006], [0.3, 0.012]]) {
+      const middle = (lon) => -1.3037 + slope * (lon - 1);
+      const mesh = testMesh((lon, lat) => (Math.abs(lon - 1) < 0.1 && Math.abs(lat - middle(lon)) > width / 2 ? LAND : DEEP), 18);
+      const from = [middle(0.8), 0.8], to = [middle(1.2), 1.2];
+      const route = meshRoute(mesh, from, to, steady(90 - (Math.atan(slope) * 180) / Math.PI));
+      check(!offBad(route, mesh, (value) => value === LAND), `aground: ${offBad(route, mesh, (value) => value === LAND)}`);
+      check(distance([route.points.lat.at(-1), route.points.lon.at(-1)], to) < 1e-6, "does not reach B");
+      // No more than a fifth longer than a beat over open water, tacks and all
+      const beat = (distance(from, to) * Math.SQRT2) / 6;
+      check(route.summary.hours < beat * 1.2, `${route.summary.hours} hours, for a beat of ${beat}`);
+    }
+  },
+
   "on the mesh, water too shallow or of unknown depth is not sailed, and a pin there is moved off it"() {
     // A shoal of one metre and a patch of unknown depth across the direct line,
     // and B in more water of unknown depth, half a mile from water known deep
