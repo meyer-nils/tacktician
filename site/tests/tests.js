@@ -8,6 +8,7 @@ import { latitude, mercator, readLinks } from "../mesh.js";
 import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
 import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
+import { perturbed } from "../wind.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -444,6 +445,14 @@ const tests = {
     check(way.every(([lat, lon]) => lon > from[1] - 0.01 && lon < to[1] + 0.01 && Math.abs(lat - from[0]) < 0.7), "a place off the way");
     check(wayByWater(links, from, to, 10).length === 0, "a way through water too shallow");
     check(wayByWater(links, from, middle(256, 256), 5).length === 0, "a way within one node");
+  },
+
+  "a forecast of the ensemble changes the forecast by as much as it differs"() {
+    // A north wind of 12 knots, and a difference of 3 knots from the west on a coarser grid
+    const forecast = steady(0), difference = { start: forecast.start, hours: [0, 48], lats: [-5, 5], lons: [-5, 5], u: new Float32Array(8).fill(3), v: new Float32Array(8) };
+    const changed = perturbed(forecast, difference);
+    check(changed.u.every((u, i) => Math.abs(u - forecast.u[i] - 3) < 1e-6) && changed.v.every((v, i) => v === forecast.v[i]), "the difference is not added");
+    near(changed.strongest, Math.hypot(12, 3), 1e-6, "strongest wind");
   },
 
     "a departure outside the forecast is refused"() {
