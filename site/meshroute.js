@@ -9,7 +9,7 @@
 // the way: which the search looks at only for the legs it would take. The route found is then straightened and its corners fine-tuned
 // off the cells, as on the grid.
 
-import { latitude, mercator, Refined } from "./mesh.js";
+import { latitude, loadMesh, mercator, Refined } from "./mesh.js";
 import { directionFrom } from "./wind.js";
 import { distance, finish, Helm, LEG_KEYS, LEGS, MAX_SNAP, NoRouteError, polish, RouteError, STEADY_HOURS } from "./router.js";
 
@@ -19,6 +19,7 @@ const UNIT_Z = 15; // the route is straightened in cells of this zoom: a third o
 const PIECE = 1; // nautical miles, at most, of a leg timed by the wind in one piece
 const POCKET = 20000; // cells of water round an end that are enough to be out of any pocket
 const SHARE = 40; // cells of water are no larger than the passage over this
+const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
 export const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
@@ -78,6 +79,45 @@ function stretch([lat0, lon0], [lat1, lon1]) {
 // `minDepth` metres deep and of known depth. The rest is as for `plan` in
 // router.js: `wind` and `current` forecast fields, a time `depart`, the boat's
 // `polar`, its engine, and the time a tack or gybe costs.
+// Plans a passage on the mesh over the input's `bbox`, as `planOnMesh` does
+// with the rest of the `input`. A long one cannot hold all of the mesh, so it
+// is planned in passes down the quadtree. The first is on a mesh fine only
+// round the two ends, and further off merged into larger cells for the best
+// of what they hold, so that no water is closed that is open. A route found
+// there that keeps to cells as the mesh has them is the route: nothing finer
+// could better it. Otherwise the mesh is read again, fine along that route
+// as well, and the passage planned anew; and so on, each pass finer where the
+// last one led, until a route keeps to the mesh's own cells. Should that not
+// come about in `PASSES`, the passage is planned once on a mesh merged for
+// the worst instead, less coarsely: that route crosses no land either, but
+// may miss a narrow way through.
+const ROUGH = { full: 30, share: 400, best: true }; // miles in full round the ends, and how coarse beyond (see `detail` in mesh.js)
+const ALONG = { full: 10, share: 100, best: true }; // the same round the routes of the passes before
+const CAUTIOUS = { full: 30, share: 800 };
+const PASSES = 6;
+const STEP = 5; // miles between the places taken along a route, at the most
+export async function planFar(input, told = () => {}) {
+  const { bbox, start, end } = input, places = [start, end];
+  const load = async (near) => {
+    const mesh = await loadMesh(bbox, near);
+    if (!mesh) throw new Error("No mesh here.");
+    return mesh;
+  };
+  for (let pass = 0; pass < PASSES; pass++) {
+    const mesh = await load({ places, ...(pass ? ALONG : ROUGH) });
+    const found = planOnMesh({ ...input, mesh });
+    const { lat, lon } = found.points, x = lon.map((value) => (value + 180) / 360), y = lat.map(mercator);
+    const asItIs = (cell) => !mesh.merged[cell];
+    told({ pass, cells: mesh.count });
+    if (lat.every((_, i) => i === 0 || mesh.clear(x[i - 1], y[i - 1], x[i], y[i], asItIs))) return found;
+    for (let i = 0; i + 1 < lat.length; i++) {
+      const pieces = Math.max(1, Math.ceil(distance([lat[i], lon[i]], [lat[i + 1], lon[i + 1]]) / STEP));
+      for (let k = 0; k < pieces; k++) places.push([lat[i] + ((lat[i + 1] - lat[i]) * k) / pieces, lon[i] + ((lon[i + 1] - lon[i]) * k) / pieces]);
+    }
+  }
+  return planOnMesh({ ...input, mesh: await load({ places: [start, end], ...CAUTIOUS }) });
+}
+
 export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, late = false }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
@@ -224,18 +264,21 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // clear and 2 for one that is not. Each leg's length in miles is kept with
   // it, as `stretch` has it, and as it is on a flat map with the scale of
   // the latitude it starts at, by which the longest from a node is found.
-  let reached = new Int32Array(1 << 18), checked = new Uint8Array(1 << 18), used = 0;
-  let lengths = new Float64Array(1 << 18), flats = new Float64Array(1 << 18);
+  // They are kept in blocks of `BLOCK`, made as they fill, a node's legs all
+  // in one: a long passage has tens of millions, too many to copy over to
+  // make room for more.
+  const reaches = [], checks = [], lengthses = [], flatses = [];
+  let used = 0, fresh = new Int32Array(1024), found0 = 0;
   const legsFrom = (at) => {
     if (firstLeg[at] >= 0) return;
     const cell = cellOf[at], side = mesh.side(cell), mx = mapX[at], my = mapY[at];
-    firstLeg[at] = used;
+    found0 = 0;
     // (`legTo` marks the nodes this node already has a leg to)
     const leg = (other) => {
       if (legTo[other] === at || other === at) return;
       legTo[other] = at;
-      if (used === reached.length) [reached, checked, lengths, flats] = [reached, checked, lengths, flats].map((list) => more(list));
-      reached[used++] = other;
+      if (found0 === fresh.length) fresh = more(fresh);
+      fresh[found0++] = other;
     };
     for (const { dx, dy } of LEGS) {
       const other = mesh.at(mx + dx * side, my + dy * side);
@@ -244,12 +287,25 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     for (const other of mesh.around(cell)) if (ok(other)) leg(nodeOf(other));
     if (cell === goal || legTo[nodeOf(goal)] === at) leg(END);
     const lat = lats[at], lon = lons[at], cosine = Math.cos(radians(lat));
-    for (let k = firstLeg[at]; k < used; k++) {
-      const to = reached[k], x = (lons[to] - lon) * 60 * Math.cos(radians((lat + lats[to]) / 2)), y = (lats[to] - lat) * 60;
-      lengths[k] = Math.hypot(x, y) || 1e-12;
-      flats[k] = Math.hypot((lons[to] - lon) * cosine, lats[to] - lat) * 60;
+    // (in the block with room for them all)
+    if ((used & (BLOCK - 1)) + found0 > BLOCK) used = (used | (BLOCK - 1)) + 1;
+    const block = used >> BLOCK_BITS, start = used & (BLOCK - 1);
+    if (block === reaches.length) {
+      reaches.push(new Int32Array(BLOCK));
+      checks.push(new Uint8Array(BLOCK));
+      lengthses.push(new Float32Array(BLOCK));
+      flatses.push(new Float32Array(BLOCK));
     }
-    legCount[at] = used - firstLeg[at];
+    const reached = reaches[block], lengths = lengthses[block], flats = flatses[block];
+    for (let k = 0; k < found0; k++) {
+      const to = fresh[k], x = (lons[to] - lon) * 60 * Math.cos(radians((lat + lats[to]) / 2)), y = (lats[to] - lat) * 60;
+      reached[start + k] = to;
+      lengths[start + k] = Math.hypot(x, y) || 1e-12;
+      flats[start + k] = Math.hypot((lons[to] - lon) * cosine, lats[to] - lat) * 60;
+    }
+    firstLeg[at] = used;
+    legCount[at] = found0;
+    used += found0;
   };
 
 
@@ -330,7 +386,8 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       break;
     }
     legsFrom(here);
-    const lat = lats[here], lon = lons[here], at = [lat, lon], from0 = firstLeg[here], legs = legCount[here];
+    const lat = lats[here], lon = lons[here], at = [lat, lon], from0 = firstLeg[here] & (BLOCK - 1), legs = legCount[here];
+    const block = firstLeg[here] >> BLOCK_BITS, reached = reaches[block], checked = checks[block], lengths = lengthses[block], flats = flatses[block];
     // The longest leg still open (the latitude in the middle of a leg, for
     // the scale of its longitude, is near enough that at its start, over the
     // shortest of them)

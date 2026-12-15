@@ -7,8 +7,7 @@
 // that is no quicker. The page stops a search it no longer needs by ending
 // the worker and starting another.
 
-import { loadMesh } from "./mesh.js";
-import { planOnMesh } from "./meshroute.js";
+import { planFar } from "./meshroute.js";
 import { Boats } from "./polar.js";
 import { NoRouteError, plan, RouteError } from "./router.js";
 
@@ -28,9 +27,7 @@ self.onmessage = async ({ data: { id, ask, input, boat, pace = 1 } }) => {
       // On the mesh, over its cells in the input's `bbox`, which the page
       // has found it covers
       last = null;
-      const mesh = await loadMesh(input.bbox);
-      if (!mesh) throw new Error("No mesh here.");
-      last = planOnMesh({ ...input, mesh, polar: (await boats).polar(boat).scaled(pace) });
+      last = await planFar({ ...input, polar: (await boats).polar(boat).scaled(pace) });
       postMessage({ id, route: bare(last) });
     } else {
       const better = last && last.polish();

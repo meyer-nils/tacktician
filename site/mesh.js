@@ -30,17 +30,54 @@ export function latitude(y) {
 // cell's zoom, x and y on the map at that zoom, and value; and the tree, one
 // number for each node: for a node cut in four, where its four children
 // start, in the order above, or for a cell, -1 less its number.
-export function decode(bytes, zoom, x, y, split = 255) {
+//
+// With `fine(z, x, y)` given, a node it refuses is not cut in four but read
+// as one cell, `merged`. It is then of the worst there is in it: land if it
+// holds any, else of unknown depth if it holds any such water, else as deep
+// as its shallowest; or with `best`, of the best: as deep as its deepest
+// water of known depth, else of unknown depth if it holds any water. The
+// values `land` and `unknown` are then needed.
+export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false, land = 0, unknown = 254) {
   const count = bytes.reduce((leaves, byte) => leaves + (byte === split ? 0 : 1), 0);
-  const cells = { z: new Uint8Array(count), x: new Uint32Array(count), y: new Uint32Array(count), value: new Uint8Array(count) };
-  const tree = new Int32Array(bytes.length);
+  // (read with `fine`, a tile may come to a small part of its cells: it is
+  // read into room kept from one tile to the next, and what there is of it
+  // copied out)
+  if (fine && room.tree.length < bytes.length) {
+    const most = bytes.length; // (no tile has more cells than bytes)
+    room = { z: new Uint8Array(most), x: new Uint32Array(most), y: new Uint32Array(most), value: new Uint8Array(most), merged: new Uint8Array(most), tree: new Int32Array(most) };
+  }
+  let cells = fine
+    ? { z: room.z, x: room.x, y: room.y, value: room.value, merged: room.merged }
+    : { z: new Uint8Array(count), x: new Uint32Array(count), y: new Uint32Array(count), value: new Uint8Array(count), merged: new Uint8Array(count) };
+  let tree = fine ? room.tree : new Int32Array(bytes.length);
   // The nodes still to be read, last first, four numbers each: where it
   // goes in the tree, and its place
   let stack = new Int32Array(4 * 256), top = 4, free = 1, leaf = 0;
   stack.set([0, zoom, x, y]);
-  for (const byte of bytes) {
+  for (let at = 0; at < bytes.length; at++) {
+    let byte = bytes[at];
     top -= 4;
     const slot = stack[top], z = stack[top + 1], cx = stack[top + 2], cy = stack[top + 3];
+    const merge = byte === split && fine && !fine(z, cx, cy);
+    if (merge) {
+      // All that is below it, read through to its end
+      let shallowest = 255, deepest = -1, anyLand = false, anyUnknown = false;
+      for (let open = 4; open > 0;) {
+        const below = bytes[++at];
+        if (below === split) open += 3;
+        else {
+          open--;
+          if (below === land) anyLand = true;
+          else if (below === unknown) anyUnknown = true;
+          else {
+            if (below < shallowest) shallowest = below;
+            if (below > deepest) deepest = below;
+          }
+        }
+      }
+      if (best) byte = deepest >= 0 ? deepest : anyUnknown ? unknown : land;
+      else byte = anyLand ? land : anyUnknown ? unknown : shallowest;
+    }
     if (byte === split) {
       const first = free;
       free += 4;
@@ -64,9 +101,32 @@ export function decode(bytes, zoom, x, y, split = 255) {
     cells.x[leaf] = cx;
     cells.y[leaf] = cy;
     cells.value[leaf] = byte;
+    cells.merged[leaf] = merge ? 1 : 0;
     leaf++;
   }
+  if (fine) {
+    cells = Object.fromEntries(Object.entries(cells).map(([key, list]) => [key, list.slice(0, leaf)]));
+    tree = tree.slice(0, free);
+  }
   return { ...cells, tree };
+}
+let room = { tree: new Int32Array(0) };
+
+// How fine the mesh is read, as `decode` asks, where only the water near
+// some `places`, each `[x, y]` in map units, matters: in full within `full`
+// miles of any of them, and further off in cells no smaller than their
+// distance from the nearest over `share`. A long passage has no use for every
+// rock of a coast it passes a hundred miles off, and could not hold them all.
+export function detail(places, full, share) {
+  return (z, x, y) => {
+    const side = SIDES[z], mx = (x + 0.5) * side, my = (y + 0.5) * side;
+    const miles = (21600 * side) / Math.cosh(Math.PI * (1 - 2 * my)); // (the node's side at its latitude)
+    let away = Infinity;
+    for (const [px, py] of places) away = Math.min(away, Math.hypot(mx - px, my - py));
+    // (from its nearest point, at the least, and for the cells it would be cut into)
+    const off = (away / side - 0.71) * miles;
+    return off <= full || miles / 2 >= off / share;
+  };
 }
 
 let index = null;
@@ -84,9 +144,11 @@ export function meshIndex() {
 const tiles = new Map();
 
 // The cells of the tile at the index's zoom, `x` and `y`, or null where the
-// mesh has none, being all land or outside it
-export async function meshTile(x, y) {
-  const { zoom, have, split } = await meshIndex();
+// mesh has none, being all land or outside it; as fine as `fine` allows, if
+// given, and merged for the `best` or the worst (see `decode`). The tile's
+// file is fetched once and kept.
+export async function meshTile(x, y, fine = null, best = false) {
+  const { zoom, have, split, land, unknown } = await meshIndex();
   const key = `${x}/${y}`;
   if (!have.has(key)) return null;
   if (!tiles.has(key)) {
@@ -95,15 +157,16 @@ export async function meshTile(x, y) {
         if (!response.ok) throw new Error(`mesh tile ${key}: ${response.status}`);
         return response.arrayBuffer();
       })
-      .then((buffer) => decode(new Uint8Array(buffer), zoom, x, y, split)));
+      .then((buffer) => new Uint8Array(buffer)));
     tiles.get(key).catch(() => tiles.delete(key));
   }
-  return tiles.get(key);
+  return decode(await tiles.get(key), zoom, x, y, split, fine, best, land, unknown);
 }
 
 // The mesh over a `[west, south, east, north]` box, or null if the mesh does
-// not cover all of it
-export async function loadMesh([west, south, east, north]) {
+// not cover all of it. With `near` given, `{ places, full, share, best }`, it
+// is fine only near those `[lat, lon]` places (see `detail` and `decode`).
+export async function loadMesh([west, south, east, north], near = null) {
   const found = await meshIndex().catch(() => null);
   if (!found) return null;
   const [w, s, e, n] = found.region;
@@ -113,7 +176,15 @@ export async function loadMesh([west, south, east, north]) {
   const y0 = Math.floor(mercator(north) * size), y1 = Math.floor(mercator(south) * size);
   const wanted = [];
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) wanted.push([x, y]);
-  const loaded = await Promise.all(wanted.map(([x, y]) => meshTile(x, y)));
+  // (for each tile, only the places that can be the nearest to any of it)
+  const places = near && near.places.map(([lat, lon]) => [(lon + 180) / 360, mercator(lat)]);
+  const fineOn = (x, y) => {
+    if (!near) return null;
+    const mx = (x + 0.5) / size, my = (y + 0.5) / size, reach = 1.5 / size;
+    const nearest = places.reduce((least, [px, py]) => Math.min(least, Math.hypot(mx - px, my - py)), Infinity);
+    return detail(places.filter(([px, py]) => Math.hypot(mx - px, my - py) <= nearest + reach), near.full, near.share);
+  };
+  const loaded = await Promise.all(wanted.map(([x, y]) => meshTile(x, y, fineOn(x, y), near?.best)));
   return new Mesh(found, wanted.map(([x, y], k) => [x, y, loaded[k]]));
 }
 
@@ -131,6 +202,7 @@ export class Mesh {
     this.x = new Uint32Array(count);
     this.y = new Uint32Array(count);
     this.value = new Uint8Array(count);
+    this.merged = new Uint8Array(count); // 1 for a cell read as one where the mesh has several
     // The tiles, row by row over the box of the map they lie in: each one's
     // tree, or null, and the number of its first cell
     this.left = Math.min(...given.map(([x]) => x));
@@ -147,6 +219,7 @@ export class Mesh {
       this.x.set(cells.x, base);
       this.y.set(cells.y, base);
       this.value.set(cells.value, base);
+      if (cells.merged) this.merged.set(cells.merged, base);
       const slot = (y - this.top) * this.wide + x - this.left;
       this.trees[slot] = cells.tree;
       this.bases[slot] = base;
