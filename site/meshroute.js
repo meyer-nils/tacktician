@@ -17,8 +17,9 @@ const HOUR = 3600000;
 const MILES = 21600; // nautical miles around the equator, the width of the map
 const UNIT_Z = 15; // the route is straightened in cells of this zoom: a third of a mile at 60 degrees
 const PIECE = 1; // nautical miles, at most, of a leg timed by the wind in one piece
-const POCKET = 20000; // cells of water round an end that are enough to be out of any pocket
-const SHARE = 80; // cells of water are no larger than the passage over this
+const POCKET = 20000; // cells of the mesh round an end, of water, that are enough to be out of any pocket
+const SHARE = 80; // cells of water are no larger than the passage over this,
+const SHORT = 100, SHORT_SHARE = 160; // or for a passage of up to so many miles, over this: finer, where that is soon searched
 const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
 export const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
 
@@ -192,7 +193,8 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // shorter one those in the box are split, so that it has room to tack
   const [left, right] = [(bbox[0] + 180) / 360, (bbox[2] + 180) / 360];
   const [upper, lower] = [mercator(bbox[3]), mercator(bbox[1])];
-  const largest = Math.max(distance(start, end) / SHARE, 0.02); // nautical miles
+  const passage = distance(start, end);
+  const largest = Math.max(passage / (passage <= SHORT ? SHORT_SHARE : SHARE), 0.02); // nautical miles
   const across = MILES * Math.cos(radians(Math.max(Math.abs(bbox[1]), Math.abs(bbox[3]))));
   // (never finer than the mesh's own finest cells: those are its coasts and channels, as fine as they are known)
   const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), whole.finest), [left, upper, right, lower]);
@@ -272,17 +274,20 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // another, and straight from its middle to the other's, as legs are, not
   // across a corner between land
   const pocket = (cell) => {
-    const seen = new Set([cell]), queue = [cell];
-    for (let at = 0; at < queue.length && seen.size < POCKET; at++) {
+    // (counted as the mesh has them, however finely this search splits them)
+    const seen = new Set([cell]), queue = [cell], own = new Set([mesh.whole(cell)]);
+    for (let at = 0; at < queue.length && own.size < POCKET; at++) {
       const here = queue[at], [hx, hy] = mesh.middle(here);
       for (const other of mesh.around(here, beside)) {
         if (!ok(other) || seen.has(other)) continue;
         const [ox, oy] = mesh.middle(other);
         if (!mesh.clear(hx, hy, ox, oy, ok)) continue;
         seen.add(other);
+        own.add(mesh.whole(other));
         queue.push(other);
       }
     }
+    seen.open = own.size >= POCKET;
     return seen;
   };
   // (each pocket is looked at once: every cell found in one is known to be in it)
@@ -290,7 +295,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   const waterOf = (cell) => {
     if (!pockets.has(cell)) {
       const water = pocket(cell);
-      for (const other of water) if (water.size < POCKET || !pockets.has(other)) pockets.set(other, water);
+      for (const other of water) if (!water.open || !pockets.has(other)) pockets.set(other, water);
     }
     return pockets.get(cell);
   };
@@ -301,10 +306,10 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   const tried = new Set();
   let open = null;
   for (const from of froms) {
-    const water = waterOf(from), shut = water.size < POCKET;
+    const water = waterOf(from), shut = !water.open;
     if (shut && tried.has(water)) continue;
     tried.add(water);
-    if (!shut) open ??= [tos.find((cell) => waterOf(cell).size >= POCKET)];
+    if (!shut) open ??= [tos.find((cell) => waterOf(cell).open)];
     const to = shut ? tos.find((cell) => water.has(cell)) : open[0];
     if (to === undefined) continue;
     [origin, goal] = [from, to];
@@ -550,7 +555,10 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       if (hour + time + piece / ground > until) return [Infinity, side + 2 * running];
       const later = makeGood(hour + time + piece / ground, there, running, bearing, e, n);
       if (later <= 0) return [Infinity, side + 2 * running];
-      time += (piece / ground + piece / later) / 2;
+      // (at the mean of the two speeds, not of the two times: a boat that
+      // comes to the edge of what it can point at one end of a piece does
+      // not stand still for half of it)
+      time += piece / ((ground + later) / 2);
     }
     return [time, side + 2 * running];
   };

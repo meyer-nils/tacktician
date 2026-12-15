@@ -444,6 +444,7 @@ export class Refined {
       added += 4 ** (finest - mesh.z[cell]);
     }
     this.count = mesh.count + added;
+    this.parent = new Int32Array(added); // by a split cell's number less the mesh's count: the mesh's cell it is of
     this.z = new Uint8Array(this.count);
     this.x = new Uint32Array(this.count);
     this.y = new Uint32Array(this.count);
@@ -456,6 +457,7 @@ export class Refined {
     for (const cell of split) {
       const first = this.first[cell];
       const across = 2 ** (finest - mesh.z[cell]), x0 = mesh.x[cell] * across, y0 = mesh.y[cell] * across;
+      this.parent.fill(cell, first - mesh.count, first - mesh.count + across * across);
       for (let k = 0; k < across * across; k++) {
         this.z[first + k] = finest;
         this.x[first + k] = x0 + (k % across);
@@ -463,6 +465,11 @@ export class Refined {
         this.value[first + k] = mesh.value[cell];
       }
     }
+  }
+
+  // The mesh's own cell that a cell is, or is split from
+  whole(cell) {
+    return cell < this.mesh.count ? cell : this.parent[cell - this.mesh.count];
   }
 
   at(px, py) {

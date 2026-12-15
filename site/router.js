@@ -278,7 +278,7 @@ const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1,
 // the tack the boat ends on, and with a `trace` adds where and when each piece
 // of the way starts, and whether under engine. Returns the new route's points
 // and their hours, or null if it is no quicker.
-const SPARED = 0.01; // the share of a stretch's time given away to sail it with two tacks fewer
+const TRUSTED = 0.01; // how far over the search's time a polished route's may be
 export function polish(corners, hours, sides, sail) {
   // The route as the grid has it, timed as the rest is: leg by leg, in
   // pieces. A leg that cannot be sailed so keeps the time the search gave it.
@@ -338,7 +338,6 @@ export function polish(corners, hours, sides, sail) {
     // a changing wind or tide can leave a later stretch unsailable: then the
     // sweep is undone
     const saved = [keep.slice(), times.slice(), tacks.slice(), held.slice()];
-    let given = 0; // hours given away to spare tacks
     // Drop a corner the boat can sail straight past no slower
     for (let i = 1; i < keep.length - 1; i++) {
       if (held[i] || held[i + 1]) continue;
@@ -350,17 +349,16 @@ export function polish(corners, hours, sides, sail) {
     }
     // (the corners after a change are reached at other times than they were: timed afresh, before more is changed)
     retime();
-    // Spare tacks where that is hardly slower: a tack out and back twice
-    // over, four legs, sailed with the legs of one kind laid end to end.
-    // Both kinds so make one corner of three; or only the second and the
-    // fourth, or the first and the third, which makes two, and leaves the
-    // other legs their own headings where the wind differs along the way. A
-    // search over cells leaves such steps, and so does a wind that shifts a
-    // little; nobody tacks four times to gain the `SPARED` share of the
-    // stretch.
+    // Spare tacks where that is no slower: a tack out and back twice over,
+    // four legs, sailed with the legs of one kind laid end to end. Both
+    // kinds so make one corner of three; or only the second and the fourth,
+    // or the first and the third, which makes two, and leaves the other legs
+    // their own headings where the wind differs along the way. A search over
+    // cells leaves such steps. (Where the wind swings to and fro the steps
+    // are tacks on its shifts, and quicker: those stay.)
     for (let i = 1; i < keep.length - 3; i++) {
       if (held[i] || held[i + 1] || held[i + 2] || held[i + 3]) continue;
-      const [a, b, c, d, e] = keep.slice(i - 1, i + 4), until = times[i + 3] + (times[i + 3] - times[i - 1]) * SPARED;
+      const [a, b, c, d, e] = keep.slice(i - 1, i + 4), until = times[i + 3] + 1e-9;
       const add = (p, from, to) => [p[0] + to[0] - from[0], p[1] + to[1] - from[1]];
       const ways = [[add(b, c, d)], [add(add(a, b, c), d, e)], [b, add(c, d, e)], [b, add(b, c, d)], [add(a, b, c), add(c, d, e)]];
       for (const way of ways) {
@@ -375,7 +373,6 @@ export function polish(corners, hours, sides, sail) {
           from = p;
         }
         if (at.length <= way.length) continue;
-        given += Math.max(time - times[i + 3], 0);
         keep.splice(i, 3, ...way);
         times.splice(i, 4, ...at);
         tacks.splice(i, 4, ...on);
@@ -419,16 +416,20 @@ export function polish(corners, hours, sides, sail) {
     }
     const before = arrival;
     arrival = retime();
-    if (!(arrival <= before + given)) {
+    if (!(arrival <= before)) {
       [keep, times, tacks, held] = saved;
       arrival = before;
     }
-    if (!(before - arrival > 1e-5) && !given) break;
+    if (!(before - arrival > 1e-5)) break;
   }
   // Quicker than the route of the search is when sailed so, in pieces. (The
   // search times each leg in one piece, which over a long passage comes out
-  // hours short: against that time no polishing would ever show.)
-  if (!(arrival < was.at(-1) - 1e-6)) return null;
+  // hours short: against that time no polishing would ever show.) But not
+  // more than `TRUSTED` over the search's own time: then some leg lies at
+  // the very edge of what the boat can point, where a little more tide
+  // stops it in one timing and not in the other, and the search's route is
+  // the better one to show.
+  if (!(arrival < was.at(-1) - 1e-6) || arrival > hours.at(-1) * (1 + TRUSTED)) return null;
 
   // The polished route, with a point at each corner and every few cells
   // between, as many as the route on the grid has: enough to tell how the
