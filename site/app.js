@@ -710,6 +710,7 @@ function showDeparture() {
   $("earlier").disabled = $("depart").value === $("depart").min;
   $("soonest").disabled = Number($("depart").value) === soonest;
   $("later").disabled = $("depart").value === $("depart").max;
+  readStart(); // (with no route, the instruments read at A at the departure)
 }
 
 function fitDeparture() {
@@ -758,7 +759,7 @@ $("depart").onchange = () => plan();
 // as a chart above it. It is read from a forecast the page holds that reaches
 // the start, the route's or the map's, and else from one of a few points
 // fetched for it alone.
-const startWind = { key: "", field: null }; // the points fetched for the start alone, once asked for
+const startWind = { key: "", field: null, found: null }; // the points fetched for the start alone, once asked for, and the field last found for it
 async function drawDepartureWind() {
   const box = $("depart-wind"), [lat, lon] = state.stops[0].at, model = useModel().id;
   const covers = (field) => field?.model === model && along(field.lons, lon) !== null && along(field.lats, lat) !== null;
@@ -816,6 +817,8 @@ async function drawDepartureWind() {
   svg.querySelector(".line").setAttribute("d", line);
   svg.querySelector(".with").setAttribute("d", `${line}L${x(hours)},100L0,100Z`);
   box.hidden = false;
+  startWind.found = field;
+  readStart(); // (the instruments read the wind at A from it, with no route)
 }
 
 // The numbers of the route and the motor, as they were left on the last
@@ -1019,6 +1022,7 @@ async function loadView(kind) {
       bounds: L.latLngBounds([field.lats[0], field.lons[0]], [field.lats.at(-1), field.lons.at(-1)]),
     };
     chartWind();
+    readStart(); // (with no route, the instruments may read at A from it)
     if (kind === "wind") drawDepartureWind();
     else if (state.show === "waves") drawTrace(); // (where the route's own forecast has no waves)
   } catch {
@@ -1658,8 +1662,7 @@ function clear() {
   routeLayer.clearLayers();
   showLegend();
   fitTimeline();
-  $("gauges").hidden = true;
-  $("g-clock").textContent = "";
+  readStart(); // (with no route, the instruments read at A)
   if (state.polarDot) state.polarDot.setAttribute("visibility", "hidden");
   for (const label of state.polarTacks ?? []) label.classList.remove("on");
   $("polar").classList.remove("motoring");
@@ -1793,7 +1796,12 @@ function seabed(route) {
 function bandAt(route, hours) {
   const mesh = seabed(route);
   if (!mesh) return null;
-  const { lat, lon } = whereAt(route, hours), cell = mesh.at((lon + 180) / 360, mercator(lat));
+  const { lat, lon } = whereAt(route, hours);
+  return bandOf(mesh, lat, lon);
+}
+// (the same at a `lat`, `lon` place on a `mesh`)
+function bandOf(mesh, lat, lon) {
+  const cell = mesh.at((lon + 180) / 360, mercator(lat));
   if (cell < 0) return null;
   const value = mesh.value[cell];
   if (value === mesh.land) return [0, 0];
@@ -1934,12 +1942,25 @@ function daylightAt(route, hours) {
 // with the boat on the `i`th leg of the `route`: as the gauges in its
 // cockpit would read
 const wideScreen = window.matchMedia("(min-width: 721px)"); // (where there are instruments: a small screen does without)
+// (what the gauges show, as they show it)
+const gauge = (id, text) => ($(id).innerHTML = text);
+const knots = (value) => `${value.toFixed(1)}<small> kn</small>`;
+const bearing = (degrees) => `${String(Math.round(((degrees % 360) + 360) % 360) % 360).padStart(3, "0")}°`;
+// (as the router's class of depth there: a band, the shallowest about in it;
+// with the mesh not yet there, nothing)
+const depthText = (mesh, band) => !mesh ? "–" : !band ? "?" : band[1] === Infinity ? `&gt; ${band[0]}<small> m</small>`
+  : band[1] > 0 ? `${band[0]}–${band[1]}<small> m</small>` : "–";
+// (the waves' period, and how they meet a boat heading `heading`, if it is under way)
+const waveText = ([height, period, u, v], heading = null) => [period === period && `${period.toFixed(0)} s`,
+  heading !== null && u === u && Math.hypot(u, v) > height / 2 && seaOn(directionFrom(u, v), heading)].filter(Boolean).join(" ");
+const sentence = (parts) => {
+  const text = parts.filter(Boolean).join(" · ");
+  return text && text[0].toUpperCase() + text.slice(1);
+};
+
 function readGauges(route, i) {
   if (!wideScreen.matches) return;
-  const p = route.points, hours = state.hours;
-  const html = (id, text) => ($(id).innerHTML = text);
-  const knots = (value) => `${value.toFixed(1)}<small> kn</small>`;
-  const bearing = (degrees) => `${String(Math.round(((degrees % 360) + 360) % 360) % 360).padStart(3, "0")}°`;
+  const p = route.points, hours = state.hours, html = gauge;
   // (an angle off the bow, positive with the wind over the port side)
   const off = (angle) => `${Math.round(Math.abs(angle))}°<small> ${angle > 0 ? "P" : "S"}</small>`;
   html("g-stw", knots(p.speed[i]));
@@ -1960,26 +1981,59 @@ function readGauges(route, i) {
   html("g-current", `${Math.abs(along) < 0.05 ? "" : along > 0 ? "+" : "−"}${Math.abs(along).toFixed(1)}<small> kn</small>`);
   const sea = wavesAt(route, hours);
   html("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
-  // (as the router's class of depth there: a band, the shallowest about in it)
-  const band = bandAt(route, hours);
-  html("g-depth", !seabed(route) ? "–" : !band ? "?" : band[1] === Infinity ? `&gt; ${band[0]}<small> m</small>`
-    : band[1] > 0 ? `${band[0]}–${band[1]}<small> m</small>` : "–");
+  html("g-depth", depthText(seabed(route), bandAt(route, hours)));
   // Over them, the moment they read; under them, whether the boat has arrived
   // or sails on past the forecast, in what light, and the waves' period and
   // how they meet the boat (the tack, and the engine, are the polar's to show)
-  const [height, period, u, v] = sea ?? [];
-  const waves = sea && [period === period && `${period.toFixed(0)} s`, u === u && Math.hypot(u, v) > height / 2 && seaOn(directionFrom(u, v), p.heading[i])]
-    .filter(Boolean).join(" ");
+  const waves = sea && waveText(sea, p.heading[i]);
   const time = route.summary.depart + hours * HOUR;
   $("g-clock").textContent = clock.format(new Date(time));
-  const note = [
+  $("g-note").textContent = sentence([
     hours >= route.summary.hours && timelineHours() > route.summary.hours ? "arrived, the ensemble sails on" : time >= forecastRange()[1] && "beyond the forecast",
     daylightAt(route, hours), waves && `waves ${waves}`,
-  ].filter(Boolean).join(" · ");
-  $("g-note").textContent = note[0].toUpperCase() + note.slice(1);
+  ]);
   $("gauges").hidden = false;
 }
-wideScreen.addEventListener("change", () => seek(state.hours));
+wideScreen.addEventListener("change", () => (state.route ? seek(state.hours) : readStart()));
+
+// With no route to show, the instruments read as they would at A at the
+// departure, the boat not yet under way: the wind, the current, the waves,
+// the depth and the light there, from what forecasts there are for it, and
+// nothing that needs the boat to sail
+const startSea = { key: "", mesh: null }; // the mesh about A, for its depth
+function readStart() {
+  if (!wideScreen.matches || state.route) return;
+  const [lat, lon] = state.stops[0].at, time = departTime();
+  // The first of some fields that reaches A, read there at the departure
+  const first = (fields, names) => {
+    for (const field of fields) {
+      const here = field && readAt(field, time, names)(lon, lat);
+      if (here && here[0] === here[0]) return here;
+    }
+    return null;
+  };
+  const model = useModel().id;
+  const wind = first([state.routeWind, startWind.found, state.views.wind?.field].filter((field) => field?.model === model), ["u", "v"]);
+  const flow = first([state.routeCurrent, state.views.current?.field], ["u", "v"]);
+  const sea = first(waveFields(), WAVE_SERIES);
+  // (the depth: the mesh's tile there, once loaded)
+  const key = `${lat},${lon}`;
+  if (startSea.key !== key) {
+    Object.assign(startSea, { key, mesh: null });
+    meshOver([[lat, lon]]).then((mesh) => startSea.key === key && ((startSea.mesh = mesh), readStart()), () => {});
+  }
+  for (const id of ["g-stw", "g-sog", "g-hdg", "g-cog", "g-twa", "g-aws", "g-awa"]) gauge(id, "–");
+  gauge("g-tws", wind ? knots(Math.hypot(wind[0], wind[1])) : "–");
+  gauge("g-twd", wind ? bearing(directionFrom(wind[0], wind[1])) : "–");
+  // (the current's drift: there is no course yet for it to help or hinder)
+  gauge("g-current", flow ? knots(Math.hypot(flow[0], flow[1])) : "–");
+  gauge("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
+  gauge("g-depth", depthText(startSea.mesh, startSea.mesh && bandOf(startSea.mesh, lat, lon)));
+  $("g-clock").textContent = clock.format(new Date(time));
+  const waves = sea && waveText(sea);
+  $("g-note").textContent = sentence(["at A, before setting out", light(sunAt(time)(lat, lon)), waves && `waves ${waves}`]);
+  $("gauges").hidden = false;
+}
 
 // Where a route is `hours` after it set out, and the wind it has there; once
 // it has arrived, its end
