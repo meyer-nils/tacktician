@@ -235,6 +235,35 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #boat-list li small, .place-list li small { display: block; color: var(--muted); }
 #boat-list li.empty, .place-list li.empty { color: var(--muted); cursor: default; }
 
+/* The settings of the route, folded away: their defaults do for most
+   passages. Their heading reads as the panel's others, with an arrowhead
+   of the icons' lines, down to open and up to fold. */
+#settings { margin-bottom: 12px; }
+#settings > summary {
+  display: flex;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+#settings > summary::-webkit-details-marker { display: none; }
+#settings > summary::after {
+  width: 6px;
+  height: 6px;
+  margin: 0 0 3px 8px;
+  content: "";
+  border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+#settings[open] > summary { margin-bottom: 8px; }
+#settings[open] > summary::after { margin-bottom: -3px; transform: rotate(-135deg); }
+#settings > summary:hover { color: var(--ink); }
+
 #polar-box { padding-top: 12px; margin: 12px 0; border-top: 1px solid var(--line); }
 #polar-box h2 {
   margin: 0 0 8px;

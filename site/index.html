@@ -56,55 +56,58 @@
       </div>
     </label>
 
-    <div class="options extra">
-      <label class="field" title="Time lost in each tack or gybe. More of it makes for fewer of them.">
-        <span>Time lost per tack</span>
-        <div class="unit" data-unit="s">
-          <input id="penalty" type="number" min="0" max="900" step="5" value="30" inputmode="numeric">
-        </div>
-      </label>
-      <label class="field" title="Least depth of water to sail in. Empty: any.">
-        <span>Minimum depth</span>
-        <div class="unit" data-unit="m">
-          <input id="draft" type="number" min="0" max="50" step="0.05" value="2.5" placeholder="any" inputmode="decimal">
-        </div>
-      </label>
-    </div>
+    <details id="settings" class="extra">
+      <summary>Route settings</summary>
+      <div class="options">
+        <label class="field" title="Time lost in each tack or gybe. More of it makes for fewer of them.">
+          <span>Time lost per tack</span>
+          <div class="unit" data-unit="s">
+            <input id="penalty" type="number" min="0" max="900" step="5" value="30" inputmode="numeric">
+          </div>
+        </label>
+        <label class="field" title="Least depth of water to sail in. Empty: any.">
+          <span>Minimum depth</span>
+          <div class="unit" data-unit="m">
+            <input id="draft" type="number" min="0" max="50" step="0.05" value="2.5" placeholder="any" inputmode="decimal">
+          </div>
+        </label>
+      </div>
 
-    <div class="options extra">
-      <label class="field" title="The boat motors where the wind is lighter than this, and sails again once the wind is back to hold for an hour. Empty: never.">
-        <span>Motor in wind below</span>
-        <div class="unit" data-unit="kn">
-          <input id="motor-wind" type="number" min="0" max="30" step="0.5" value="6" placeholder="never" inputmode="decimal">
-        </div>
-      </label>
-      <label class="field" title="The boat's speed under motor.">
-        <span>Motoring speed</span>
-        <div class="unit" data-unit="kn">
-          <input id="motor-speed" type="number" min="0" max="30" step="0.5" value="5" inputmode="decimal">
-        </div>
-      </label>
-    </div>
+      <div class="options">
+        <label class="field" title="The boat motors where the wind is lighter than this, and sails again once the wind is back to hold for an hour. Empty: never.">
+          <span>Motor in wind below</span>
+          <div class="unit" data-unit="kn">
+            <input id="motor-wind" type="number" min="0" max="30" step="0.5" value="6" placeholder="never" inputmode="decimal">
+          </div>
+        </label>
+        <label class="field" title="The boat's speed under motor. Choosing a boat sets it from the boat's length.">
+          <span>Motoring speed</span>
+          <div class="unit" data-unit="kn">
+            <input id="motor-speed" type="number" min="0" max="30" step="0.5" value="5" inputmode="decimal">
+          </div>
+        </label>
+      </div>
 
-    <div class="options extra">
-      <label class="field" title="The route keeps out of wind stronger than this, where and when the forecast has it. It does not wait for the weather to pass: try other departures for that. Empty: any.">
-        <span>Most wind</span>
-        <div class="unit" data-unit="kn">
-          <input id="max-wind" type="number" min="5" max="80" step="1" value="35" placeholder="any" inputmode="decimal">
-        </div>
-      </label>
-      <label class="field" title="The route keeps out of waves higher than this, their significant height (some single waves are twice as high), where and when the marine forecast has them. Empty: any.">
-        <span>Highest waves</span>
-        <div class="unit" data-unit="m">
-          <input id="max-waves" type="number" min="0.5" max="15" step="0.5" value="5" placeholder="any" inputmode="decimal">
-        </div>
-      </label>
-    </div>
+      <div class="options">
+        <label class="field" title="The route keeps out of wind stronger than this, where and when the forecast has it. It does not wait for the weather to pass: try other departures for that. Empty: any.">
+          <span>Most wind</span>
+          <div class="unit" data-unit="kn">
+            <input id="max-wind" type="number" min="5" max="80" step="1" value="35" placeholder="any" inputmode="decimal">
+          </div>
+        </label>
+        <label class="field" title="The route keeps out of waves higher than this, their significant height (some single waves are twice as high), where and when the marine forecast has them. Empty: any.">
+          <span>Highest waves</span>
+          <div class="unit" data-unit="m">
+            <input id="max-waves" type="number" min="0.5" max="15" step="0.5" value="5" placeholder="any" inputmode="decimal">
+          </div>
+        </label>
+      </div>
 
-    <div class="field extra" title="How hard the boat is sailed. A certificate's speeds are those of a racing crew in flat water; a cruising crew makes less.">
-      <span class="heading">Performance<output id="pace-label" for="pace"></output></span>
-      <input id="pace" type="range" min="50" max="100" step="5" value="90" aria-label="Boat speed, as a share of the polar's">
-    </div>
+      <div class="field" title="How hard the boat is sailed. A certificate's speeds are those of a racing crew in flat water; a cruising crew makes less.">
+        <span class="heading">Performance<output id="pace-label" for="pace"></output></span>
+        <input id="pace" type="range" min="50" max="100" step="5" value="90" aria-label="Boat speed, as a share of the polar's">
+      </div>
+    </details>
 
     <p id="status" role="status"></p>
 

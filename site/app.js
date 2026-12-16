@@ -150,6 +150,7 @@ function remember() {
     depth: $("draft").value,
     motor: [$("motor-wind").value, $("motor-speed").value],
     limits: [$("max-wind").value, $("max-waves").value],
+    settings: $("settings").open,
   }));
 }
 
@@ -230,12 +231,13 @@ if (state.show === "depth") depthLayer.addTo(map);
 // timeline show: the wind or the current, as particles that move with it over
 // a shading by its strength, the waves, as crests that run with them over a
 // shading by their height, the depth, or the daylight, as a shading of the
-// night under the wind's particles. By default the map has the wind's
-// particles alone, and there is no chart.
+// night under the wind's particles. By default, under Speed, the map has
+// the wind's particles alone, the route coloured by its speed over the
+// ground, and there is no chart.
 const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", daylight: "wind" })[state.show] ?? null; // what the particles follow
 // (the waves come with the currents)
 const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
-for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
+for (const [value, text] of [["default", "Speed"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -647,6 +649,14 @@ function draftOf(boat) {
   $("draft").value = boat.draft;
   remember();
 }
+// The boat's speed under motor, from its length: three quarters of its hull
+// speed, 2.43 √(waterline in metres) knots, the waterline taken as 0.88 of
+// the length overall; to the half knot
+function motorOf(boat) {
+  if (!(boat.length > 0)) return;
+  $("motor-speed").value = Math.round(2 * 0.75 * 2.43 * Math.sqrt(0.88 * boat.length)) / 2;
+  remember();
+}
 
 function boatName(boat) {
   return boat.name ? `${boat.type} · ${boat.name}` : boat.type;
@@ -668,6 +678,7 @@ const search = debounce(() => {
       list.hidden = true;
       chooseBoat(boat.id);
       draftOf(boat);
+      motorOf(boat);
       $("boat").blur();
       plan();
     };
@@ -816,6 +827,10 @@ async function drawDepartureWind() {
 
 // The numbers of the route and the motor, as they were left on the last
 // visit: empty ones too
+// The route's settings stay open or folded as they were left
+$("settings").open = saved.settings === true;
+$("settings").ontoggle = () => state.boat && remember(); // (not before the boat is known: what is kept would lose it)
+
 const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]],
   ["max-wind", left("limits")?.[0]], ["max-waves", left("limits")?.[1]]];
 for (const [id, was] of numbers) {
@@ -2374,8 +2389,10 @@ $("time").oninput = () => {
     list.find((boat) => boat.sailnumber === shared.boat.sailnumber && boat.type === shared.boat.type) ??
     list.find((boat) => boat.type === shared.boat.type));
   chooseBoat(theirs?.id ?? list[saved.boat]?.id ?? any(any([...models.values()])));
-  // (unless a depth was kept from the last visit, or came with a shared plan)
+  // (unless a depth or a speed under motor was kept from the last visit, or
+  // came with a shared plan)
   if (left("depth") === undefined) draftOf(state.boat);
+  if (left("motor")?.[1] === undefined) motorOf(state.boat);
   plan();
   // From here on a change is kept, the shared plan with it
   borrowed = false;

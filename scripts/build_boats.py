@@ -3,7 +3,7 @@
     python3 scripts/build_boats.py
 
 `site/data/boats.json` lists every boat for the search, with its type, name,
-sail number and draft in metres, and which of them are
+sail number, and draft and length overall in metres, and which of them are
 typical production cruisers to start a first visit with; and
 `site/data/polars.bin` holds each boat's polar as 84 little-endian 16-bit
 numbers, in hundredths: the speed at every angle and wind speed, then the beat
@@ -67,6 +67,7 @@ def main():
                 (boat.get("name") or "").strip(),
                 boat.get("sailnumber") or "",
                 round(boat["boat"].get("sizes", {}).get("draft") or 0, 2),
+                round(boat["boat"].get("sizes", {}).get("loa") or 0, 2),
             ]
         )
 
