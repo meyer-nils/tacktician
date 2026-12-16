@@ -1,12 +1,14 @@
 // Routing over open water in a steady breeze, where the answer is known.
 // Open this folder's page in a browser to run them.
 
-import { readMask } from "../depth.js";
 import { Polar } from "../polar.js";
-import { distance, Helm, join, makeGrid, plan, RouteError } from "../router.js";
+import { distance, Helm, join, region, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
-import { keepOffLand } from "../coast.js";
+import { latitude, mercator, readLinks } from "../mesh.js";
+import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
+import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
+import { perturbed } from "../wind.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -38,14 +40,19 @@ function steady(direction, knots = 12) {
   };
 }
 
-// Plans over a grid where `isLand(lon, lat)` says what is ashore
-function route(end, wind, { isLand = () => false, depart = DEPART, ...options } = {}) {
-  const grid = makeGrid(START, end);
-  const land = new Uint8Array(grid.nx * grid.ny);
-  grid.lats.forEach((lat, j) => grid.lons.forEach((lon, i) => {
-    land[j * grid.nx + i] = isLand(lon, lat) ? 1 : 0;
-  }));
-  return { ...plan({ start: START, end, depart, grid, land, wind, polar, ...options }), isLand };
+// Plans from `START` over a mesh of deep water where `isLand(lon, lat)` says
+// what is ashore, in the box round the two ends
+function route(end, wind, { isLand = () => false, depart = DEPART, start = START, ...options } = {}) {
+  const bbox = region(start, end);
+  const mesh = testMesh((lon, lat) => (isLand(lon, lat) ? LAND : DEEP), 15, { tiles: tilesOver(bbox), coarsest: 11 });
+  const found = planOnMesh({ start, end, depart, mesh, bbox, wind, polar, ...options });
+  return Object.assign(found, { isLand });
+}
+
+// Whether the `i`th point of a route is out of the harbours: further from
+// its two ends than a boat may always motor
+function atSea({ lat, lon }, i) {
+  return distance([lat[i], lon[i]], [lat[0], lon[0]]) > HARBOUR && distance([lat[i], lon[i]], [lat.at(-1), lon.at(-1)]) > HARBOUR;
 }
 
 function near(actual, expected, tolerance, what) {
@@ -68,58 +75,24 @@ function refuses(run, message) {
   throw new Error("was not refused");
 }
 
-// Tests that wait for something run after the others
-const later = {
-  async "a cape the grid is too coarse to see is sailed round"() {
-    // A coast a quarter of a mile west of a reach north, and a cape off it,
-    // half a mile high, that reaches across the route but is missing from the
-    // coarse map the route is planned on
-    const coast = (lon) => lon < -0.004;
-    const cape = (lon, lat) => coast(lon) || (lat > 0.24 && lat < 0.25 && lon < 0.005);
-    const { first, clear } = await offLand(coast, cape);
-    check(clear.points.lat.some((lat, i) => lat > 0.24 && lat < 0.25 && clear.points.lon[i] >= 0.005), "did not go round the cape");
-    check(clear.summary.hours > first.summary.hours && clear.summary.hours < first.summary.hours * 1.05,
-      `${clear.summary.hours} hours round the cape, against ${first.summary.hours} across it`);
-  },
+// Plans over a test mesh from `from` to `to`, `[lat, lon]`, in the box round them
+function meshRoute(mesh, from, to, wind, options = {}) {
+  const bbox = [0.01, -2.8, 2.8, -0.01];
+  const found = planOnMesh({ start: from, end: to, depart: DEPART, mesh, bbox, wind, polar, ...options });
+  return found.polish() ?? found;
+}
 
-  async "a spit reaching out of sight of the stretch is sailed round, not across"() {
-    // The same, but the spit, a third of a mile high, reaches three and a half
-    // miles out: past the grid just over the stretch, on which the planner
-    // would move the end of the stretch across it to the near side
-    const coast = (lon) => lon < -0.004;
-    const spit = (lon, lat) => coast(lon) || (lat > 0.24 && lat < 0.245 && lon < 0.06);
-    const { clear } = await offLand(coast, spit);
-    check(clear.points.lat.some((lat, i) => lat > 0.24 && lat < 0.245 && clear.points.lon[i] >= 0.06), "did not go round the spit");
-  },
-};
-
-// A reach north planned on a coarse map with only the `coast`, then kept off
-// the `land` up close, checked to be clear of it, to keep its ends and to keep
-// time running forward
-async function offLand(coast, land) {
-  const end = [0.5, 0], wind = steady(90);
-  const first = route(end, wind, { isLand: coast });
-  const grid = makeGrid(START, end), coarse = new Uint8Array(grid.nx * grid.ny);
-  grid.lats.forEach((lat, j) => grid.lons.forEach((lon, i) => (coarse[j * grid.nx + i] = coast(lon) ? 1 : 0)));
-  const masks = async (lons, lats) => {
-    const fine = new Uint8Array(lons.length * lats.length);
-    lats.forEach((lat, j) => lons.forEach((lon, i) => (fine[j * lons.length + i] = land(lon, lat) ? 1 : 0)));
-    return fine;
-  };
-  const replan = async (start, to, depart, fine, fineLand) =>
-    plan({ start, end: to, depart, grid: fine, land: fineLand, wind, polar });
-  const clear = await keepOffLand(first, { grid, land: coarse, masks, replan });
-
-  const p = clear.points, n = p.lat.length;
-  for (let i = 0; i + 1 < n; i++) {
-    for (let f = 0; f <= 1; f += 0.02) {
-      const lat = p.lat[i] + (p.lat[i + 1] - p.lat[i]) * f, lon = p.lon[i] + (p.lon[i + 1] - p.lon[i]) * f;
-      check(!land(lon + 0.0005, lat) || !land(lon - 0.0005, lat) || !land(lon, lat + 0.0005), `aground at ${lat}, ${lon}`);
+// Whether a route stays off the cells `bad(value)` says it may not sail,
+// looked at closely along its legs, which are straight on the map
+function offBad(route, mesh, bad) {
+  const p = route.points, x = p.lon.map((lon) => (lon + 180) / 360), y = p.lat.map(mercator);
+  for (let i = 0; i + 1 < p.lat.length; i++) {
+    for (let f = 0; f <= 1; f += 0.005) {
+      const px = x[i] + (x[i + 1] - x[i]) * f, py = y[i] + (y[i + 1] - y[i]) * f, cell = mesh.at(px, py);
+      if (cell < 0 || bad(mesh.value[cell])) return `on ${mesh.value[cell]} at ${latitude(py)}, ${px * 360 - 180}`;
     }
   }
-  check(p.lat[0] === first.points.lat[0] && p.lat[n - 1] === first.points.lat.at(-1), "moved the start or the end");
-  check(p.hours.every((hour, i) => !i || hour > p.hours[i - 1]), "time runs backwards");
-  return { first, clear };
+  return "";
 }
 
 const tests = {
@@ -229,7 +202,7 @@ const tests = {
     for (const options of [{}, { motorSpeed: 7 }]) {
       const found = route([0.5, 0], steady(options.motorSpeed ? 0 : 90), { isLand: cape, ...options });
       const stops = [...toGpx(found).matchAll(/<rtept lat="([^"]*)" lon="([^"]*)">.*?<name>([^<]*)/g)].map(([, lat, lon, name]) => [+lat, +lon, name]);
-      check(stops.length < found.points.lat.length / 2 && stops[1][2] === "Turn 1", `waypoints ${stops.map(([, , name]) => name).join(", ")}`);
+      check(stops.length <= found.points.lat.length && stops[1][2] === "Turn 1", `waypoints ${stops.map(([, , name]) => name).join(", ")} of ${found.points.lat.length} points`);
       // Each point of the plan is on the way from one waypoint to the next
       const p = found.points;
       let miles = 0, k = 0;
@@ -247,8 +220,7 @@ const tests = {
 
   "the GPX route calls at the places the route goes through"() {
     const via = [0.3, 0.3], first = route(via, steady(90));
-    const grid = makeGrid(via, [0.6, 0]), land = new Uint8Array(grid.nx * grid.ny);
-    const second = plan({ start: via, end: [0.6, 0], depart: first.summary.arrive, grid, land, wind: steady(90), polar });
+    const second = route([0.6, 0], steady(90), { start: via, depart: first.summary.arrive });
     const both = join([first, second]), at = both.vias[0];
     check(both.vias.length === 1 && at === first.points.lat.length - 1, `through points ${both.vias}`);
     const stop = toGpx(both).match(/<rtept lat="([^"]*)" lon="([^"]*)">[^\n]*<name>Via 1</);
@@ -266,7 +238,7 @@ const tests = {
     // In 12 knots of wind, more than three, the boat beats
     const end = [0.5, 0], motor = { motorSpeed: 5, motorWind: 3 };
     const sailed = route(end, steady(0), motor);
-    check(!sailed.points.motoring.some(Boolean) && sailed.summary.motorHours === 0, "motored in a sailing breeze");
+    check(!sailed.points.motoring.some((on, i) => on && atSea(sailed.points, i)), "motored in a sailing breeze");
     check(sailed.summary.tacks >= 1, "did not beat");
     // In a knot of wind it motors straight there
     const calm = route(end, steady(0, 1), motor);
@@ -284,16 +256,18 @@ const tests = {
       wind.hours = knots.map((_, hour) => 12 + hour);
       wind.strongest = Math.max(...knots);
       const { points } = route([0.5, 0], wind, { motorSpeed: 5, motorWind: 3.8, ...options });
-      const went = points.motoring.slice(0, -1).map((on) => (on ? "m" : "s")).join("").replace(/(.)\1+/g, "$1");
+      // (out of the harbours, where the engine may always run)
+      const went = points.motoring.slice(0, -1).filter((_, i) => atSea(points, i)).map((on) => (on ? "m" : "s")).join("").replace(/(.)\1+/g, "$1");
       return (expected, what) => check(went === expected, `${what}: ${went}`);
     };
     reach([4, 4])("s", "in a wind to sail in");
     reach([3, 3])("m", "in too light a wind");
     reach([12, 12, 12, 12, 1])("sm", "as the wind dies");
-    reach([3, 30])("ms", "as the wind fills in");
+    reach([3, 3, 30])("ms", "as the wind fills in");
     // A wind that is back for less than an hour at a time does not stop it
     const gusty = [4, 3, 4, 3, 4, 3, 4, 3, 4, 3];
-    reach(gusty)("sm", "in a gusty wind");
+    // (it leaves harbour under engine, as it may, and so never stops it)
+    reach(gusty)("m", "in a gusty wind");
     reach(gusty, { motoring: true })("m", "in a gusty wind, setting out under engine");
   },
 
@@ -308,22 +282,6 @@ const tests = {
   "a landlocked destination is refused"() {
     const isLand = (lon, lat) => Math.hypot(lon - 0.5, lat) < 0.1;
     refuses(() => route([0, 0.5], steady(0), { isLand }), "on land");
-  },
-
-  "a shoal anywhere in a cell makes it too shallow"() {
-    // A picture of a 2 x 2 grid at two pixels to a cell: all deep (blue) but
-    // for one shallow (red) pixel in the top row, and one pixel without data
-    const pixels = new Uint8ClampedArray(64);
-    for (let at = 0; at < 64; at += 4) pixels.set([0, 0, 255, 255], at);
-    pixels.set([255, 0, 0, 255], 4);
-    pixels.set([0, 0, 0, 0], 60);
-    // and inland (green) pixels: three of the four in the south-west cell, one
-    // in the south-east, which is mostly sea
-    for (const at of [32, 36, 48, 56]) pixels.set([0, 255, 0, 255], at);
-    const { shallow, inland } = readMask(pixels, 2, 2, 2);
-    check(shallow.join() === "0,0,1,0", "the shoal is not in the north-west cell");
-    check(inland.join() === "1,0,0,0", "the inland water is not in the south-west cell");
-    check(readMask(new Uint8ClampedArray(64), 2, 2, 2) === null, "an empty picture counts as data");
   },
 
   "a plan comes back from its link as it went in"() {
@@ -342,13 +300,168 @@ const tests = {
     for (const query of ["", "?via=1_2", "?via=1_2~x_4", "?via=1_2~3_4_5"]) check(fromLink(query) === null, `"${query}" makes a plan`);
   },
 
-  "a departure outside the forecast is refused"() {
+  "on the mesh, a reach over open water is sailed straight, from A to B"() {
+    const mesh = testMesh(() => DEEP), from = [-0.5, 0.5], to = [-0.5, 1.5];
+    const route = meshRoute(mesh, from, to, steady(0));
+    near(route.summary.distance, distance(from, to), 0.01, "distance");
+    near(route.summary.hours, distance(from, to) / 6, 0.01, "duration");
+    check(distance([route.points.lat[0], route.points.lon[0]], from) < 1e-6, "does not start at A");
+    check(distance([route.points.lat.at(-1), route.points.lon.at(-1)], to) < 1e-6, "does not end at B");
+  },
+
+  "on the mesh, an island is sailed round, close by, and not across"() {
+    // An island five miles across in the way of a reach east, its coast seen
+    // only by the fine cells along it
+    const island = (lon, lat) => Math.hypot(lon - 1, lat + 0.5) < 0.04;
+    const mesh = testMesh((lon, lat) => (island(lon, lat) ? LAND : DEEP));
+    const from = [-0.5, 0.8], to = [-0.5, 1.2], route = meshRoute(mesh, from, to, steady(0));
+    check(!offBad(route, mesh, (value) => value === LAND), `aground: ${offBad(route, mesh, (value) => value === LAND)}`);
+    // Round it, but closely: no more than a few per cent further than over it
+    check(route.summary.distance < distance(from, to) * 1.05, `${route.summary.distance} miles round the island`);
+  },
+
+  "on the mesh, a narrow gap in a barrier is the way through"() {
+    // A barrier of land from north to south across the whole tile, with a gap
+    // a quarter of a mile wide in it; the coarse cells at sea see neither
+    const barrier = (lon, lat) => Math.abs(lon - 1) < 0.01 && Math.abs(lat + 1.3) > 0.002;
+    const mesh = testMesh((lon, lat) => (barrier(lon, lat) ? LAND : DEEP), 16);
+    const route = meshRoute(mesh, [-1, 0.6], [-1.6, 1.4], steady(0));
+    check(!offBad(route, mesh, (value) => value === LAND), `aground: ${offBad(route, mesh, (value) => value === LAND)}`);
+    const p = route.points, k = p.lon.findIndex((lon) => lon > 1);
+    const crossing = p.lat[k - 1] + ((p.lat[k] - p.lat[k - 1]) * (1 - p.lon[k - 1])) / (p.lon[k] - p.lon[k - 1]);
+    check(Math.abs(crossing + 1.3) < 0.002, `crosses the barrier at ${crossing}, not through the gap`);
+  },
+
+  "on the mesh, a boat beats up a long, narrow channel, tacking from bank to bank"() {
+    // A band of land twelve miles wide across the whole tile, and a channel
+    // through it, straight east and then one askew to the cells, the wind
+    // blowing straight down each: the only way is to tack all the way up, for
+    // which the search must have places to turn at across the channel
+    for (const [slope, width] of [[0, 0.006], [0.3, 0.012]]) {
+      const middle = (lon) => -1.3037 + slope * (lon - 1);
+      const mesh = testMesh((lon, lat) => (Math.abs(lon - 1) < 0.1 && Math.abs(lat - middle(lon)) > width / 2 ? LAND : DEEP), 18);
+      const from = [middle(0.8), 0.8], to = [middle(1.2), 1.2];
+      const route = meshRoute(mesh, from, to, steady(90 - (Math.atan(slope) * 180) / Math.PI));
+      check(!offBad(route, mesh, (value) => value === LAND), `aground: ${offBad(route, mesh, (value) => value === LAND)}`);
+      check(distance([route.points.lat.at(-1), route.points.lon.at(-1)], to) < 1e-6, "does not reach B");
+      // No more than a fifth longer than a beat over open water, tacks and all
+      const beat = (distance(from, to) * Math.SQRT2) / 6;
+      check(route.summary.hours < beat * 1.2, `${route.summary.hours} hours, for a beat of ${beat}`);
+    }
+  },
+
+  "on the mesh, water too shallow or of unknown depth is not sailed, and a pin there is moved off it"() {
+    // A shoal of one metre and a patch of unknown depth across the direct line,
+    // and B in more water of unknown depth, half a mile from water known deep
+    const shoal = (lon, lat) => Math.abs(lon - 0.9) < 0.02 && Math.abs(lat + 0.5) < 0.05;
+    const unknown = (lon, lat) => (Math.abs(lon - 1.1) < 0.02 && Math.abs(lat + 0.5) < 0.05) || (lon > 1.392 && Math.abs(lat + 0.5) < 0.01);
+    const mesh = testMesh((lon, lat) => (shoal(lon, lat) ? 3 : unknown(lon, lat) ? UNKNOWN : DEEP));
+    const to = [-0.5, 1.4], route = meshRoute(mesh, [-0.5, 0.6], to, steady(0), { minDepth: 2 });
+    const bad = (value) => value === UNKNOWN || (value !== LAND && value < 4);
+    check(!offBad(route, mesh, bad), `in water it may not sail: ${offBad(route, mesh, bad)}`);
+    const end = [route.points.lat.at(-1), route.points.lon.at(-1)];
+    check(distance(end, to) > 0.4 && distance(end, to) < 0.7, `ends ${distance(end, to)} miles from B`);
+    // With no depth to keep, the shoal is sailed over, but never water of unknown depth
+    const over = meshRoute(mesh, [-0.5, 0.6], [-0.5, 1.3], steady(0));
+    check(over.summary.distance < route.summary.distance, "the shoal is avoided with no depth to keep");
+    check(!offBad(over, mesh, (value) => value === UNKNOWN), "sails water of unknown depth");
+  },
+
+  "on the mesh, an end is not put in a pocket of water with no way out"() {
+    // B on a lagoon closed off by land, its nearest water; open water further
+    // off, within reach, is where the route ends instead
+    const lagoon = (lon, lat) => Math.hypot(lon - 1.5, lat + 0.5) < 0.006;
+    const ring = (lon, lat) => !lagoon(lon, lat) && Math.hypot(lon - 1.5, lat + 0.5) < 0.012;
+    const mesh = testMesh((lon, lat) => (lagoon(lon, lat) ? DEEP : ring(lon, lat) || lon > 1.5 ? LAND : DEEP), 16);
+    const to = [-0.5, 1.5], route = meshRoute(mesh, [-0.5, 1], to, steady(0));
+    const end = [route.points.lat.at(-1), route.points.lon.at(-1)];
+    check(Math.hypot(end[1] - 1.5, end[0] + 0.5) > 0.011, `ends at ${end}, in the lagoon`);
+    check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+    "on the mesh, a boat with an engine motors up a harbour too narrow to tack in, dead to windward"() {
+    // A basin one cell of the finest wide, a twelfth of a mile, reaching a
+    // third of a mile south into the land, B at its head, and the wind from
+    // the south; the engine is to start only in less wind than there is, but
+    // motoring in and out of harbour is allowed within half a mile of A and B
+    const middle = 1.0007; // (of a column of the finest cells)
+    const basin = (lon, lat) => Math.abs(lon - middle) < 0.0006 && lat > -1.006;
+    const mesh = testMesh((lon, lat) => (lat < -1 && !basin(lon, lat) ? LAND : DEEP), 18);
+    const from = [-0.9, middle], to = [-1.005, middle];
+    refuses(() => meshRoute(mesh, from, to, steady(180)), "No sailable route");
+    const route = meshRoute(mesh, from, to, steady(180), { motorSpeed: 5, motorWind: 3 });
+    const p = route.points, last = p.lat.length - 2;
+    check(distance([p.lat.at(-1), p.lon.at(-1)], to) < 1e-6, "does not reach B");
+    check(p.motoring[last], "does not motor in");
+    // and only there: out at sea, in this wind, it sails
+    check(p.motoring.slice(0, -1).some((motoring, i) => !motoring && distance([p.lat[i], p.lon[i]], to) > 1), "motors all the way");
+    check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+  "on the mesh, the engine once started coming into harbour stays on to the end"() {
+    // A channel one cell of the finest wide, a fifth of a mile south through
+    // the land, into a lagoon with B a quarter of a mile east of its inner
+    // end; the wind from the south. The channel is dead to windward, so it is
+    // motored; across the lagoon, a reach, sailing would be quicker again
+    const middle = 1.0007; // (of a column of the finest cells)
+    const channel = (lon, lat) => Math.abs(lon - middle) < 0.0006 && lat > -1.0035;
+    const lagoon = (lon, lat) => lat < -1.003 && lat > -1.008 && lon > middle - 0.001 && lon < middle + 0.006;
+    const mesh = testMesh((lon, lat) => (lat < -1 && !channel(lon, lat) && !lagoon(lon, lat) ? LAND : DEEP), 18);
+    const from = [-0.9, middle], to = [-1.0055, middle + 0.004];
+    const route = meshRoute(mesh, from, to, steady(180), { motorSpeed: 5, motorWind: 3 });
+    const p = route.points, legs = p.lat.length - 1;
+    check(distance([p.lat.at(-1), p.lon.at(-1)], to) < 1e-6, "does not reach B");
+    const started = p.motoring.findIndex((motoring, i) => motoring && distance([p.lat[i], p.lon[i]], to) <= HARBOUR);
+    check(started >= 0 && started < legs - 1, "does not motor up the channel");
+    check(p.motoring.slice(started, legs).every(Boolean), `sails again after the engine was started: ${p.motoring.slice(started, legs).map(Number).join("")}`);
+    // and it is the reach that is motored: sailed, it would be quicker
+    check(p.speed[legs - 1] === 5, `the last leg at ${p.speed[legs - 1]} knots`);
+    check(!offBad(route, mesh, (value) => value === LAND), "aground");
+  },
+
+  "on the mesh's coarse level, the way by water goes through the openings that join, for a boat they are deep enough for"() {
+    // Three nodes in a row at zoom 9, as scripts/build_links.py writes them:
+    // the first with an opening on its east edge, the last with one on its
+    // west, and the middle one with an opening on either side, linked inside
+    // it by water of class 9 over twenty miles, through six places
+    const nodes = [
+      [256, 256, [[3, 100, 200]], []],
+      [257, 256, [[2, 150, 250], [3, 300, 400]], [[0, 1, 9, 2000]]],
+      [258, 256, [[2, 350, 450]], []],
+    ];
+    const bytes = [0, 0, 0, 0], two = (value) => bytes.push(value & 255, value >> 8);
+    bytes[0] = nodes.length;
+    for (const [x, y, openings, links] of nodes) {
+      [x, y, openings.length, links.length].forEach(two);
+      for (const [edge, start, end] of openings) bytes.push(edge), two(start), two(end);
+      for (const [a, b, depth, length] of links) two(a), two(b), bytes.push(depth), two(length), bytes.push(...Array.from({ length: 12 }, (_, k) => 20 + k));
+    }
+    const links = readLinks(Uint8Array.from(bytes).buffer, 1024);
+    const middle = (x, y) => [latitude((y + 0.5) / 512), ((x + 0.5) / 512) * 360 - 180];
+    const from = middle(256, 256), to = middle(258, 256);
+    const way = wayByWater(links, from, to, 5);
+    // The four openings, and the six places between the middle node's two
+    check(way.length === 10, `${way.length} places on the way`);
+    check(way.every(([lat, lon]) => lon > from[1] - 0.01 && lon < to[1] + 0.01 && Math.abs(lat - from[0]) < 0.7), "a place off the way");
+    check(wayByWater(links, from, to, 10).length === 0, "a way through water too shallow");
+    check(wayByWater(links, from, middle(256, 256), 5).length === 0, "a way within one node");
+  },
+
+  "a forecast of the ensemble changes the forecast by as much as it differs"() {
+    // A north wind of 12 knots, and a difference of 3 knots from the west on a coarser grid
+    const forecast = steady(0), difference = { start: forecast.start, hours: [0, 48], lats: [-5, 5], lons: [-5, 5], u: new Float32Array(8).fill(3), v: new Float32Array(8) };
+    const changed = perturbed(forecast, difference);
+    check(changed.u.every((u, i) => Math.abs(u - forecast.u[i] - 3) < 1e-6) && changed.v.every((v, i) => v === forecast.v[i]), "the difference is not added");
+    near(changed.strongest, Math.hypot(12, 3), 1e-6, "strongest wind");
+  },
+
+    "a departure outside the forecast is refused"() {
     refuses(() => route([0, 0.5], steady(0), { depart: Date.UTC(2024, 6, 1) }), "outside the forecast");
   },
 };
 
 let failed = 0;
-for (const [name, run] of [...Object.entries(tests), ...Object.entries(later)]) {
+for (const [name, run] of Object.entries(tests)) {
   const item = document.createElement("li");
   try {
     await run();

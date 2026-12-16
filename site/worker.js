@@ -1,14 +1,15 @@
 // Plans routes away from the page, so that the map and its animation carry on
 // while the search runs.
 //
-// Asked to `plan`, with the router's input, a boat's number and the `pace` it
-// is sailed at, a share of its polar's speeds, it answers
-// with the route; asked to `polish`, with the last route polished, or null if
-// that is no quicker. The page stops a search it no longer needs by ending
-// the worker and starting another.
+// Asked to plan on the `mesh`, with the router's input, a boat's number and
+// the `pace` it is sailed at, a share of its polar's speeds, it answers with
+// the route, and tells meanwhile how the search comes on; asked to `polish`,
+// with the last route polished, or null if that is no quicker. The page stops
+// a search it no longer needs by ending the worker and starting another.
 
+import { planFar } from "./meshroute.js";
 import { Boats } from "./polar.js";
-import { NoRouteError, plan, RouteError } from "./router.js";
+import { NoRouteError, RouteError } from "./router.js";
 
 const boats = Boats.load();
 let last = null; // the last route planned, which `polish` works on
@@ -18,9 +19,11 @@ const bare = ({ polish, ...route }) => route;
 
 self.onmessage = async ({ data: { id, ask, input, boat, pace = 1 } }) => {
   try {
-    if (ask === "plan") {
+    if (ask === "mesh") {
+      // On the mesh, over its cells in the input's `bbox`, which the page
+      // has found it covers
       last = null;
-      last = plan({ ...input, polar: (await boats).polar(boat).scaled(pace) });
+      last = await planFar({ ...input, polar: (await boats).polar(boat).scaled(pace) }, (progress) => postMessage({ id, progress }));
       postMessage({ id, route: bare(last) });
     } else {
       const better = last && last.polish();

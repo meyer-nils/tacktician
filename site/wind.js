@@ -278,26 +278,6 @@ export async function fetchEnsemble(box, until) {
   return fields;
 }
 
-// A forecast with a difference from `fetchEnsemble` added: a field on the
-// forecast's own points and hours. Past the hours the difference runs, its
-// last one holds.
-export function perturbed(forecast, difference) {
-  const { lats, lons, hours } = forecast, frame = lats.length * lons.length;
-  const added = new GridWind(difference, lats, lons), offset = (forecast.start - difference.start) / HOUR;
-  const u = new Float32Array(forecast.u.length), v = new Float32Array(forecast.v.length);
-  let strongest = 0;
-  for (let step = 0; step < hours.length; step++) {
-    for (let cell = 0; cell < frame; cell++) {
-      const at = step * frame + cell;
-      added.at(hours[step] + offset, cell);
-      u[at] = forecast.u[at] + added.u;
-      v[at] = forecast.v[at] + added.v;
-      strongest = Math.max(strongest, Math.hypot(u[at], v[at]));
-    }
-  }
-  return { start: forecast.start, hours, lats, lons, u, v, strongest };
-}
-
 // Which two points of an ascending axis a value lies between, and how far
 // along. Values beyond the axis take its nearest end.
 function bracket(points, value) {
@@ -359,4 +339,24 @@ export class GridWind {
     this.u = u0[cell] * (1 - f) + u1[cell] * f;
     this.v = v0[cell] * (1 - f) + v1[cell] * f;
   }
+}
+
+// A forecast with a difference from `fetchEnsemble` added: a field on the
+// forecast's own points and hours. Past the hours the difference runs, its
+// last one holds.
+export function perturbed(forecast, difference) {
+  const { lats, lons, hours } = forecast, frame = lats.length * lons.length;
+  const added = new GridWind(difference, lats, lons), offset = (forecast.start - difference.start) / HOUR;
+  const u = new Float32Array(forecast.u.length), v = new Float32Array(forecast.v.length);
+  let strongest = 0;
+  for (let step = 0; step < hours.length; step++) {
+    for (let cell = 0; cell < frame; cell++) {
+      const at = step * frame + cell;
+      added.at(hours[step] + offset, cell);
+      u[at] = forecast.u[at] + added.u;
+      v[at] = forecast.v[at] + added.v;
+      strongest = Math.max(strongest, Math.hypot(u[at], v[at]));
+    }
+  }
+  return { start: forecast.start, hours, lats, lons, u, v, strongest };
 }

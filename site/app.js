@@ -1,9 +1,9 @@
-import { chartTile, depthsAt, DepthError, shallowMask } from "./depth.js";
-import { keepOffLand } from "./coast.js";
+import { chartTile, depthsAt } from "./depth.js";
+import { meshIndex } from "./mesh.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
-import { distance, join, makeGrid, NoRouteError, RouteError, waters } from "./router.js";
+import { distance, join, NoRouteError, region, RouteError } from "./router.js";
 import { fromLink, toLink } from "./share.js";
 import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, useModel, WeatherError } from "./wind.js";
 
@@ -27,9 +27,14 @@ if (shared) history.replaceState(null, "", location.pathname);
 // What a field starts with: the shared plan's value, else the last visit's
 const left = (name) => (shared && name in shared ? shared[name] : saved[name]);
 
-// The map and the routes keep away from the poles, where the map's projection
-// ends, and to one turn round the globe
-const LIMITS = [-180, -85, 180, 85]; // west, south, east, north
+// Routes are planned only where the mesh of coast and depth reaches, the seas
+// of Europe for now, so the pins, the places searched for and the map keep
+// to its region. Should its index not load, nothing can be planned anyway;
+// they keep then only away from the poles, where the map's projection ends,
+// and to one turn round the globe.
+const WORLD = [-180, -85, 180, 85]; // west, south, east, north
+const LIMITS = await meshIndex().then(({ region }) => region, () => WORLD);
+const VIEW_MARGIN = 15; // degrees of the map shown beyond that, to bring a place at its edge clear of the panel
 function covered(point) {
   const [west, south, east, north] = LIMITS;
   return Array.isArray(point) && point[0] >= south && point[0] <= north && point[1] >= west && point[1] <= east;
@@ -150,9 +155,20 @@ function remember() {
 const map = L.map("map", {
   zoomControl: false,
   minZoom: 4,
-  maxBounds: [[LIMITS[1], LIMITS[0]], [LIMITS[3], LIMITS[2]]],
+  maxBounds: [
+    [Math.max(LIMITS[1] - VIEW_MARGIN, WORLD[1]), Math.max(LIMITS[0] - VIEW_MARGIN, WORLD[0])],
+    [Math.min(LIMITS[3] + VIEW_MARGIN, WORLD[3]), Math.min(LIMITS[2] + VIEW_MARGIN, WORLD[2])],
+  ],
   maxBoundsViscosity: 1,
 }).setView(state.stops[0].at, 10);
+// What lies beyond the region is shaded: the whole map, with the region a hole in it
+{
+  const [west, south, east, north] = LIMITS;
+  L.polygon([
+    [[-90, -360], [90, -360], [90, 360], [-90, 360]],
+    [[south, west], [north, west], [north, east], [south, east]],
+  ], { stroke: false, fillColor: "#0f172a", fillOpacity: 0.2, interactive: false }).addTo(map);
+}
 L.control.zoom({ position: "topright" }).addTo(map);
 // A quiet reminder in the credits line at the foot of the map
 map.attributionControl.setPrefix(
@@ -255,30 +271,19 @@ const whole = (legs) => (legs.length > 1 ? join(legs) : legs[0]);
 let markers = [], fields = []; // the pin on the map and the search field of each stop
 const toPlan = L.layerGroup().addTo(map); // legs still to be planned
 
-// Which water cells of a grid lie on lakes or rivers, where the depth is
-// unknown. The depth grid reads high ground both for the surface of a lake and
-// for a harbour too small for it; the two are told apart by what the water
-// connects to. Water joined to any cell with sea depths is sea; water with no
-// sea depths anywhere is a lake.
-function lakes(grid, land, inland) {
-  const label = waters(grid, land), sea = new Set();
-  label.forEach((water, cell) => water >= 0 && !inland[cell] && sea.add(water));
-  return label.map((water) => (water >= 0 && !sea.has(water) ? 1 : 0));
-}
-
 // A pin the route could not start or end on, being ashore or in water too
 // shallow, is moved to where the route does; returns what was said about it.
 // `ends` are the stops the route starts and ends on; a stop left out stays.
-function snapPins(found, grid, deep, ends) {
+// `known` adds to the words for the water, as " of known depth".
+function snapPins(found, deep, ends, known = "") {
   const notes = [];
   for (const [which, at] of [[ends[0], 0], [ends[1], found.points.lat.length - 1]]) {
     if (which === null) continue;
     const to = [found.points.lat[at], found.points.lon[at]];
     const away = distance(state.stops[which].at, to);
-    // On a coarse grid, as for a long passage, the cell is too rough a place
-    if (away <= Math.max(grid.cell, 0.05) || grid.cell > 0.25) continue;
+    if (away <= 0.05) continue; // (close enough)
     place(which, L.latLng(to), state.stops[which].name); // (still the place searched for)
-    notes.push(`Moved ${letter(which)} ${away.toFixed(2)} nm to ${deep ? `${deep} m of water` : "open water"}.`);
+    notes.push(`Moved ${letter(which)} ${away.toFixed(2)} nm to ${deep ? `${deep} m of water` : "open water"}${known}.`);
   }
   return notes.join(" ");
 }
@@ -287,12 +292,12 @@ function snapPins(found, grid, deep, ends) {
 // else where it is
 const label = (which) => (fields[which].field.value = state.stops[which].name || coordinates(state.stops[which].at));
 
-// Moves a pin, unless that would take it too near a pole: to a place searched
-// for, if given its `name`
+// Moves a pin, unless that would take it out of the region: to a place
+// searched for, if given its `name`
 function place(which, latlng, name = "") {
   if (!covered([latlng.lat, latlng.lng])) {
     markers[which].setLatLng(state.stops[which].at);
-    status("Too near the pole to plan.", true);
+    status(onlyWithin(LIMITS), true);
     return false;
   }
   state.stops[which] = { at: [latlng.lat, latlng.lng], name };
@@ -353,6 +358,11 @@ function listStops() {
     fields.push({ field, list });
 
     const marker = L.marker(one.at, { icon: pin(role(which), letter(which)), draggable: true, zIndexOffset: 500 }).addTo(map);
+    // A pin being dragged stops at the edge of the region
+    marker.on("drag", () => {
+      const { lat, lng } = marker.getLatLng(), [west, south, east, north] = LIMITS;
+      if (!covered([lat, lng])) marker.setLatLng([Math.min(Math.max(lat, south), north), Math.min(Math.max(lng, west), east)]);
+    });
     marker.on("dragend", () => {
       if (!place(which, marker.getLatLng())) return;
       state.framing = "never"; // the view stays where the pin was dragged to
@@ -410,8 +420,10 @@ map.on("click", ({ latlng }) => {
   }
 });
 
-// Offers to move a pin to a point of the map, or to add a waypoint there
+// Offers to move a pin to a point of the map, or to add a waypoint there,
+// if it lies in the region
 function offer(latlng) {
+  if (!covered([latlng.lat, latlng.lng])) return status(onlyWithin(LIMITS), true);
   const choice = document.createElement("div");
   choice.className = "place";
   const button = (text, act) => {
@@ -449,9 +461,9 @@ let placeSearch = 0;
 const searchPlaces = debounce(async (which) => {
   const { field, list } = fields[which], words = field.value.trim(), ticket = ++placeSearch;
   if (words.length < 3 || document.activeElement !== field) return (list.hidden = true);
-  // Places near what the map shows come first
+  // Only places in the region are asked for, and those near what the map shows come first
   const { lat, lng } = map.getCenter();
-  const query = new URLSearchParams({ q: words, limit: 12, lang: "en", lat: lat.toFixed(2), lon: lng.toFixed(2) });
+  const query = new URLSearchParams({ q: words, limit: 12, lang: "en", lat: lat.toFixed(2), lon: lng.toFixed(2), bbox: LIMITS.join(",") });
   for (const tag of Object.keys(KINDS)) query.append("osm_tag", tag);
   let found = [];
   try {
@@ -622,6 +634,14 @@ function chooseBoat(id) {
   remember();
 }
 
+// The least depth sailed starts at what a boat draws: when another boat is
+// picked, whatever stood there before
+function draftOf(boat) {
+  if (!(boat.draft > 0)) return;
+  $("draft").value = boat.draft;
+  remember();
+}
+
 function boatName(boat) {
   return boat.name ? `${boat.type} · ${boat.name}` : boat.type;
 }
@@ -641,6 +661,7 @@ const search = debounce(() => {
       event.preventDefault();
       list.hidden = true;
       chooseBoat(boat.id);
+      draftOf(boat);
       $("boat").blur();
       plan();
     };
@@ -1188,6 +1209,7 @@ function showWeather() {
 // to plan offers to try again; anything else that changes replans by itself.
 function status(text, isError = false, retry = false) {
   $("status").textContent = text;
+  $("status").style.removeProperty("--progress");
   $("status").classList.toggle("error", isError);
   $("status").classList.toggle("busy", text.endsWith("…"));
   if (retry) {
@@ -1199,23 +1221,26 @@ function status(text, isError = false, retry = false) {
   }
 }
 
-// How far around the direct line to look, as a share of its length, and with
-// how many cells: wider each time nothing is found, for the way round a cape
-// or a whole peninsula
-const SEARCHES = [[0.5, 100_000], [1.5, 200_000], [4, 300_000]];
+// How far around the direct line to look, as a share of its length: wider
+// each time nothing is found, for the way round a cape or a whole peninsula
+const MARGINS = [0.5, 1.5, 4];
 
 // The router works in a worker of its own, so that the map and its animation
 // carry on while it searches. A newer request stops a search under way, whose
 // answer would only be thrown away.
 let router = null, asked = 0;
+const loaded = Date.now(); // when the page was
 const waiting = new Map(); // what to do with each answer still to come, by question
 
 // Stopped: what a question gets when the search it waits on is stopped
 class Stopped extends Error {}
 
 function startRouter() {
-  router = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-  router.onmessage = ({ data: { id, route, error } }) => {
+  // (asked for afresh with each page: a browser may keep a worker's script
+  // past a reload, and an older router would not answer this page)
+  router = new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
+  router.onmessage = ({ data: { id, route, error, progress } }) => {
+    if (progress) return waiting.get(id)?.told?.(progress);
     const answer = waiting.get(id);
     waiting.delete(id);
     if (!answer) return;
@@ -1230,11 +1255,12 @@ function startRouter() {
 }
 startRouter();
 
-// Asks the router to `plan` a route or `polish` the last one
-function ask(question) {
+// Asks the router to `plan` a route or `polish` the last one; how its
+// search comes on meanwhile is `told`, if that is given
+function ask(question, told = null) {
   return new Promise((resolve, reject) => {
     const id = ++asked;
-    waiting.set(id, { resolve, reject });
+    waiting.set(id, { resolve, reject, told });
     router.postMessage({ id, ...question });
   });
 }
@@ -1275,12 +1301,12 @@ async function plan() {
           said[k] = text && { text: naming(k) + text, isError };
         },
       };
-      for (const [attempt, [margin, maxCells]] of SEARCHES.entries()) {
+      for (const [attempt, margin] of MARGINS.entries()) {
         try {
-          await planWithin(request, margin, maxCells, attempt === SEARCHES.length - 1, leg);
+          await planWithin(request, margin, leg);
           break;
         } catch (error) {
-          if (!(error instanceof NoRouteError) || attempt === SEARCHES.length - 1) throw error;
+          if (!(error instanceof NoRouteError) || attempt === MARGINS.length - 1) throw error;
           if (request !== state.request) return;
           status(`${naming(k)}Searching a wider area…`);
         }
@@ -1321,195 +1347,92 @@ function sayPlan(more = "") {
   ].filter(Boolean).join(" "), state.said[1]);
 }
 
-// Plans one leg of the route within one region and shows the route with it,
-// or throws if there is none. The `leg` is the `k`th, from stop `k` to the
-// next, setting out at `depart`; the `legs` before it are planned, and it
-// has its own `say` on the status.
-async function planWithin(request, margin, maxCells, lastTry, leg) {
-  const { k } = leg, status = leg.say;
+// Plans one leg of the route over the mesh, within the region round the
+// direct line that `margin` makes, as a share of its length, but no larger
+// than the mesh: shows the route with it, or throws if there is none. The
+// `leg` is the `k`th, from stop `k` to the next, setting out at `depart`; the
+// `legs` before it are planned, and it has its own `say` on the status.
+async function planWithin(request, margin, leg) {
+  const { k } = leg;
   // (as placed, before any is moved to water)
   const pins = { start: state.stops[k].at, end: state.stops[k + 1].at };
-  const grid = makeGrid(pins.start, pins.end, { margin, maxCells, within: LIMITS });
-  // A little more forecast than the region, so that nudging a pin reuses it,
-  // and more forecast points over a large region
-  const [west, south, east, north] = grid.bbox;
+  const reach = await meshIndex().then(({ region }) => region, () => null);
+  if (!reach) throw new LandError("Could not load the map of coast and depth.");
+  const [west, south, east, north] = reach;
+  const inside = ([lat, lon]) => lon >= west && lon <= east && lat >= south && lat <= north;
+  if (!inside(pins.start) || !inside(pins.end)) throw new RouteError(onlyWithin(reach));
+  const box = region(pins.start, pins.end, margin);
+  const bbox = [Math.max(box[0], west), Math.max(box[1], south), Math.min(box[2], east), Math.min(box[3], north)];
+  return planMeshLeg(request, bbox, leg, pins);
+}
+
+// What to say of a place outside the `[west, south, east, north]` box that routes are planned in
+function onlyWithin([west, south, east, north]) {
+  const lat = (value) => `${Math.abs(value)}°${value < 0 ? "S" : "N"}`, lon = (value) => `${Math.abs(value)}°${value < 0 ? "W" : "E"}`;
+  return `Routes can be planned only where Tacktician has its map of coast and depth, so far from ${lat(south)} to ${lat(north)} and ${lon(west)} to ${lon(east)}.`;
+}
+
+// The forecast for a leg's region: a little more than the region, so that
+// nudging a pin reuses it, and more forecast points over a large region; and
+// the currents, or null if there are none to be had
+async function forecastFor([west, south, east, north]) {
   const span = Math.max(east - west, north - south), slack = 0.15 * span;
-  // The depths are asked for first but not waited for: without them the
-  // route is still planned, and says so below. NOAA's come first, quick and
-  // everywhere; EMODnet's finer ones refine the route at the end.
-  const draft = minDepth();
-  const depth = draft && shallowMask(grid.lons, grid.lats, draft, "noaa")
-    .catch((error) => (error instanceof DepthError ? null : Promise.reject(error)));
   const box = [west - slack, south - slack, east + slack, north + slack], perSide = span > 8 ? 9 : undefined;
-  const [wind, land, current] = await Promise.all([
-    fetchWind(box, perSide),
-    landMask(grid.lons, grid.lats),
-    // Without the currents the route is still planned, and says so below
-    fetchWind(box, perSide, "current").catch(() => null),
-  ]);
-  if (request !== state.request) return; // a newer request is on its way
+  return Promise.all([fetchWind(box, perSide), fetchWind(box, perSide, "current").catch(() => null)]);
+}
+
+// Plans the `leg` on the mesh, over its cells in the region `bbox`, with the
+// coast and the depths as they are: from A and to B, or the nearest water of
+// known depth deep enough. Shows the route, then the route polished, and
+// says what there is to say of it.
+async function planMeshLeg(request, bbox, leg, pins) {
+  const { k } = leg, status = leg.say, draft = minDepth();
+  const [wind, current] = await forecastFor(bbox);
+  if (request !== state.request) return;
   state.routeWind = wind;
   state.routeCurrent = current;
-  // What the ensemble needs to route this leg again; the land takes on the
-  // shallows below
-  leg.contexts[k] = { grid, land, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor() };
-  const route = (ashore) => ask({ // `ashore` says what a pin was in, for errors
-    ask: "plan",
+  const context = leg.contexts[k] = { bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), minDepth: draft };
+  const found = await ask({
+    ask: "mesh",
     boat: state.boat.id, pace: pace(),
     input: {
-      start: pins.start,
-      end: pins.end,
-      depart: leg.depart,
+      start: pins.start, end: pins.end, depart: leg.depart, bbox, wind, current,
+      tackPenalty: context.tackPenalty, motorSpeed: context.motorSpeed, motorWind: context.motorWind, minDepth: draft,
       late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
       motoring: k > 0 && Boolean(leg.legs[k - 1].points.motoring.at(-1)), // (and under motor, if the last ended so)
-      grid,
-      land,
-      wind,
-      current,
-      tackPenalty: Number($("penalty").value) || 0,
-      ...motor(),
-      ashore,
     },
+  }, ({ pass, share }) => {
+    // A bar under the status for how far the search has come: rough, and for
+    // a long passage planned in several passes, begun anew with each
+    if (request !== state.request) return;
+    status(pass ? `Planning, pass ${pass + 1}…` : "Planning…");
+    $("status").style.setProperty("--progress", share.toFixed(2));
   });
-  // (the end of the forecast is noted once the whole route is planned: see
-  // sayPlan)
-  const note = !current && "Currents unavailable: left out.";
-  // Shows a better route in place of the one on show, keeping the place on
-  // the timeline
-  const replace = (better) => {
-    const first = k === 0 && !leg.legs[0], moment = state.hours; // a new route starts at its start
-    leg.legs[k] = better;
+  if (request !== state.request) return;
+  // Shows a route in place of the one on show, keeping the place on the timeline
+  const replace = (route) => {
+    const first = k === 0 && !leg.legs[0], moment = state.hours;
+    leg.legs[k] = route;
     show(whole(leg.legs));
     if (first) refreshWind();
     else seek(moment);
-    // The legs still to come, as dots from pin to pin
     toPlan.clearLayers();
     const rest = state.stops.slice(k + 1).map(({ at }) => at);
     if (rest.length > 1) L.polyline(rest, { className: "to-plan", color: "#1b2733", weight: 3, interactive: false }).addTo(toPlan);
   };
-  // The steps after a route is on show each make it a little better, and the
-  // status says which is under way, after the notes on the route.
-  let notes = "";
-  const doing = (what) => request === state.request && status([notes, what].filter(Boolean).join(" "));
-  // Only the start of the whole route is moved to where a leg starts: a
-  // waypoint was put where the leg before it ends
-  const ends = [k === 0 ? 0 : null, k + 1];
-  // Straightens the route on show and fine-tunes its tacks off the grid, and
-  // shows that if it is quicker
-  const polish = async (shown) => {
-    doing("Polishing the route…");
-    const better = await ask({ ask: "polish" });
-    if (request !== state.request) throw new Stopped();
-    if (better) replace(better);
-    return better ?? shown;
-  };
-  // Looks at the route near the coast up close, with the depths from
-  // `source`, and shows what that changes. The leg's context keeps the source
-  // of the last look, for a route of another departure to be looked at so.
-  const closeLook = async (shown, source) => {
-    leg.contexts[k].look = source;
-    const clear = await lookClose(shown, leg.contexts[k], () => {
-      if (request !== state.request) throw new Stopped();
-    });
-    if (clear !== shown) replace(clear);
-    return clear;
-  };
-
-  let found = await route("on land");
-  if (request !== state.request) return;
   replace(found);
-  if (!draft) {
-    notes = [snapPins(found, grid, 0, ends), note].filter(Boolean).join(" ");
-    found = await polish(found);
-    doing("Checking the coast up close…");
-    await closeLook(found, null);
-    return status(notes);
-  }
-
-  // Route again once the depth is known, keeping the place on the timeline
-  status("Checking depth…");
-  const masks = await depth;
-  if (request !== state.request) return;
-  if (!masks) return status("Depth data unavailable: depth limit ignored.", true);
-  const lake = lakes(grid, land, masks.inland);
-  const dry = land.slice(); // the land alone, for when finer depths come
-  masks.shallow.forEach((marked, cell) => marked && (land[cell] = 1));
-  const ashore = `on land or in under ${draft} m of water`;
-  // What kept a route from being found with the depth limit: water may well
-  // connect the two points, only not water deep enough
-  const tooShallow = (error) =>
-    (error instanceof NoRouteError ? `No water at least ${draft} m deep connects A and B.` : error.message);
-  // Lakes and rivers have no depth data, so there the minimum depth is not kept
-  // (a pin in water too shallow is only moved at the end, to where the route
-  // with the best depths to be had starts or ends: the first depths are
-  // coarse, and may call a channel shallow that the finer ones show deep)
-  const { nx, lats, lons } = grid, dLat = lats[1] - lats[0], dLon = lons[1] - lons[0];
-  const describe = (shown, last = false) => {
-    const inland = shown.points.lat.some((lat, i) =>
-      lake[Math.round((lat - lats[0]) / dLat) * nx + Math.round((shown.points.lon[i] - lons[0]) / dLon)]);
-    return [last && snapPins(shown, grid, draft, ends), inland && "No depth data on lakes and rivers.", note].filter(Boolean).join(" ");
-  };
-  // Without a route that keeps the depth: a wider region may hold a way round
-  // the shallows; failing that, the route without depth stays on show, with
-  // what the depth ruled out
-  const giveUp = (error) => {
-    if (error instanceof NoRouteError && !lastTry) throw error;
-    status(`${tooShallow(error)} Shown without the depth limit.`, true);
-  };
-  let refused = null; // what kept a route from being found with NOAA's depths
-  try {
-    found = await route(ashore);
-  } catch (error) {
-    if (!(error instanceof RouteError)) throw error;
-    refused = error; // the finer depths may yet show a way
-  }
-  if (request !== state.request) return;
-  if (!refused) {
-    replace(found);
-    notes = describe(found);
-    found = await polish(found);
-    doing("Checking the coast up close…");
-    found = await closeLook(found, "noaa");
-  }
-
-  // Last, where EMODnet has finer depths, the route is searched again with
-  // those, their word taken over NOAA's wherever they have one: they may show
-  // shallows NOAA's missed, or deep water where NOAA's had none. Then its
-  // stretches near the coast are looked at once more with them.
-  doing(refused ? "Checking depth…" : "Refining depth…");
-  let finer;
-  try {
-    finer = await shallowMask(grid.lons, grid.lats, draft, "emodnet");
-  } catch (error) {
-    if (!(error instanceof DepthError)) throw error;
-    if (request !== state.request) return;
-    if (refused) return giveUp(refused);
-    return status([describe(found, true), "Finer depth data unavailable: checked against the coarser."].filter(Boolean).join(" "));
-  }
-  if (request !== state.request) return;
-  if (!finer) return refused ? giveUp(refused) : status(describe(found, true)); // none here
-  const best = land.map((_, cell) => dry[cell] || (finer.known[cell] ? finer.shallow[cell] : masks.shallow[cell]));
-  if (best.some((marked, cell) => marked !== land[cell])) {
-    land.set(best);
-    try {
-      found = await route(ashore);
-      if (request !== state.request) return;
-      replace(found);
-      notes = describe(found);
-      found = await polish(found);
-      doing("Refining depth…");
-    } catch (error) {
-      if (!(error instanceof RouteError)) throw error;
-      if (request !== state.request) return;
-      if (refused) return giveUp(error);
-      // No way round those shallows here: the route stays as it was
-      return status([describe(found, true), `${tooShallow(error)} Shown with the coarser depth data.`].filter(Boolean).join(" "), true);
-    }
-  } else if (refused) {
-    return giveUp(refused);
-  }
-  await closeLook(found, "best");
-  status(describe(found, true));
+  // A pin the route could not start or end at, in water it may not sail,
+  // goes to where it does; only the start of the whole route is moved to
+  // where a leg starts, a waypoint being where the leg before it ends
+  const notes = [
+    snapPins(found, draft, [k === 0 ? 0 : null, k + 1], " of known depth"),
+    !current && "Currents unavailable: left out.",
+  ].filter(Boolean).join(" ");
+  status([notes, "Polishing the route…"].filter(Boolean).join(" "));
+  const better = await ask({ ask: "polish" });
+  if (request !== state.request) throw new Stopped();
+  if (better) replace(better);
+  status(notes);
 }
 
 function clear() {
@@ -1988,7 +1911,7 @@ function drawMember(member) {
 
 // The route the router plans for `input`, polished if that makes it quicker
 async function planPolished(input) {
-  const found = await ask({ ask: "plan", boat: state.boat.id, pace: pace(), input });
+  const found = await ask({ ask: "mesh", boat: state.boat.id, pace: pace(), input });
   return (await ask({ ask: "polish" })) ?? found;
 }
 
@@ -1996,11 +1919,11 @@ async function planPolished(input) {
 // points and through the same water, setting out at `depart` after the leg
 // `before`, if any, under engine if that ended so, in `wind`
 async function routeLeg(context, depart, before, wind) {
-  const { route, grid, land, current, tackPenalty, motorSpeed, motorWind } = context;
+  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind } = context;
   const p = route.points, end = p.lat.length - 1;
   return planPolished({
-    start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]],
-    depart, grid, land, wind, current, tackPenalty, motorSpeed, motorWind, late: true,
+    start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]], bbox, minDepth: depth,
+    depart, wind, current, tackPenalty, motorSpeed, motorWind, late: true,
     motoring: Boolean(before?.points.motoring.at(-1)),
   });
 }
@@ -2016,48 +1939,15 @@ async function routeAgain(planned, depart, changed = (wind) => wind) {
   return legs;
 }
 
-// Looks at the stretches of a leg's route near the coast up close, where the
-// grid may have missed a cape or a shoal, and plans again any that run
-// aground. `context` is what the leg was planned with, and its `look` the
-// source of the depths to keep, if there is a depth to keep; `stillWanted`
-// throws once the route is wanted no longer.
-async function lookClose(route, { grid, land, wind, current, tackPenalty, motorSpeed, motorWind, look }, stillWanted) {
-  const draft = minDepth();
-  const masks = async (lons, lats) => {
-    const [fine, shallows] = await Promise.all([
-      landMask(lons, lats, 3).catch(() => null),
-      look ? shallowMask(lons, lats, draft, look).catch(() => null) : null,
-    ]);
-    if (!fine) return null; // no close look without the coastline
-    shallows?.shallow.forEach((marked, cell) => marked && (fine[cell] = 1));
-    return fine;
-  };
-  // Planned by the router, which keeps the last route it planned to polish
-  // it: so nothing is asked for a request that has been overtaken while the
-  // masks were on their way (one overtaken while asking is stopped)
-  const replan = (start, end, depart, fineGrid, fineLand, motoring) => {
-    stillWanted();
-    // (a stretch past the end of the forecast has its last wind, as the route did)
-    return planPolished({ start, end, depart, grid: fineGrid, land: fineLand, wind, current, tackPenalty, motorSpeed, motorWind, motoring, late: true });
-  };
-  const clear = await keepOffLand(route, { grid, land, masks, replan });
-  stillWanted();
-  return clear;
-}
-
 // Takes another departure's route as the search found it: the departure goes
 // there and the route is on show at once, since it was planned and polished
-// on the plan's own grids, with the depths they were last given. Only the
-// plan's last step is still to do, the close look at the coast; the legs
-// after one that arrives at another time for it are routed again. Anything
-// gone wrong, and the departure is planned afresh.
+// on the plan's own mesh and in its forecast. The legs after one that
+// arrives at another time for it are routed again. Anything gone wrong, and
+// the departure is planned afresh.
 async function takeDeparture({ value, legs }) {
   const planned = state.planned;
   stopRouter();
   const request = ++state.request;
-  const stillWanted = () => {
-    if (request !== state.request) throw new Stopped();
-  };
   stop();
   clearFan(); // (with no plan, the ensemble and the search wait for this one)
   $("depart").value = value;
@@ -2071,11 +1961,7 @@ async function takeDeparture({ value, legs }) {
       if (before && was.summary.depart !== before.summary.arrive) {
         status(`${naming(k)}Planning…`);
         legs[k] = await routeLeg(context, before.summary.arrive, before, context.wind);
-      }
-      // (a leg without a close look in the plan has none here)
-      if ("look" in context) {
-        status(`${naming(k)}Checking the coast up close…`);
-        legs[k] = await lookClose(legs[k], context, stillWanted);
+        if (request !== state.request) return;
       }
       if (legs[k] !== was) {
         const moment = state.hours;
@@ -2110,7 +1996,7 @@ async function runEnsemble() {
   try {
     // One forecast for all the legs, a little wider than their regions, to
     // some time after the route arrives: a slower one sails on in its last wind
-    const boxes = planned.legs.map(({ grid }) => grid.bbox);
+    const boxes = planned.legs.map(({ bbox }) => bbox);
     const west = Math.min(...boxes.map((box) => box[0])), south = Math.min(...boxes.map((box) => box[1]));
     const east = Math.max(...boxes.map((box) => box[2])), north = Math.max(...boxes.map((box) => box[3]));
     const slack = 0.15 * Math.max(east - west, north - south);
@@ -2273,6 +2159,8 @@ $("time").oninput = () => {
     list.find((boat) => boat.sailnumber === shared.boat.sailnumber && boat.type === shared.boat.type) ??
     list.find((boat) => boat.type === shared.boat.type));
   chooseBoat(theirs?.id ?? list[saved.boat]?.id ?? any(any([...models.values()])));
+  // (unless a depth was kept from the last visit, or came with a shared plan)
+  if (left("depth") === undefined) draftOf(state.boat);
   plan();
   // From here on a change is kept, the shared plan with it
   borrowed = false;
