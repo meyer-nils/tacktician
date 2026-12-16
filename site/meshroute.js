@@ -587,9 +587,19 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       meet(hour0 + times[i], at, miles);
       const f = 0.5, { tws, from: twd } = met, u = met.u + met.du * f, v = met.v + met.dv * f;
       power(running, tws, hour0 + times[i], at);
-      helm.hold(met.speeds, twd, bearing, e, n, u, v);
-      left = kept(arriving(places[i + 1]));
       const took = times[i + 1] - times[i];
+      // The current halfway along the leg, as the search times it. A leg
+      // sailed in pieces has at its start the current there, and at the edge
+      // of what the boat can point may be held in that alone. One held in
+      // neither (in the wind further along it, then) is told by its course
+      // and the speed it was timed at, not by what the helm last held.
+      if (!(helm.hold(met.speeds, twd, bearing, e, n, u, v) > 0) && !(helm.hold(met.speeds, twd, bearing, e, n, met.u, met.v) > 0)) {
+        helm.heading = bearing;
+        helm.sailing = helm.sailingAt(met.speeds, (bearing - twd + 360) % 360);
+        helm.speed = Math.max(miles / (took || Infinity) - (u * e + v * n), 0);
+        if (!(helm.engine > 0)) helm.sailing = helm.speed;
+      }
+      left = kept(arriving(places[i + 1]));
       points.heading.push(Math.round(helm.heading) % 360);
       points.tws.push(tws);
       points.twd.push(twd);
