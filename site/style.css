@@ -41,7 +41,7 @@ html, body {
   box-shadow: var(--shadow);
 }
 
-header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 10px; font-size: 19px; letter-spacing: -0.01em; }
+header h1 { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 19px; letter-spacing: -0.01em; }
 /* A quiet link to the source, at the far end of the title */
 /* The version, small and grey, then the source, at the far end of the title */
 #version { margin-left: auto; font-size: 12px; font-weight: 400; color: #b3bcc6; text-decoration: none; letter-spacing: 0; }
@@ -278,26 +278,22 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #settings-open[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
 
 /* The instruments: the boat at the moment on the timeline, as the gauges
-   in its cockpit would read, over its polar. A panel of their own, under
+   in its cockpit would read, over its polar (the moment itself is the
+   timeline's to tell). A panel of their own, under
    the settings on a wide screen (see the foot of this sheet). */
-#instruments h2 {
-  display: flex;
-  align-items: baseline;
-  margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-/* (the moment they read, from the timeline) */
-#g-clock { margin-left: auto; font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #gauges[hidden] { display: none; }
 #gauges dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 6px; margin: 0 0 8px; }
 #gauges dt { font-size: 10.5px; color: var(--muted); }
 #gauges dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #gauges dd small { font-size: 10.5px; font-weight: 400; color: var(--muted); }
-#g-note { margin: 0 0 6px; overflow: hidden; font-size: 12px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
-/* (the polar no taller than a short screen has room for, kept to its shape) */
-#instruments #polar { max-height: 25vh; margin: 0 auto; }
+/* (the polar no taller than the room the plan's settings leave it, about
+   620px of the screen's height, nor than a quarter of the screen, kept to
+   its shape; where that leaves too little to read, there is none) */
+#instruments #polar { max-height: min(25vh, 100vh - 620px); margin: 0 auto; }
+@media (max-height: 740px) {
+  #instruments #polar { display: none; }
+  #gauges dl { margin-bottom: 0; }
+}
 
 
 
@@ -336,7 +332,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 }
 #map { cursor: crosshair; }
 /* What the planning has to say, on the timeline under the passage's figures */
-#status { flex: 0 0 100%; margin: -4px 0 0 6px; font-size: 13px; color: var(--muted); }
+#status { grid-column: 1 / -1; margin: 2px 0 0 4px; font-size: 13px; color: var(--muted); }
 #status.error { color: var(--danger); }
 #status:empty { display: none; }
 
@@ -357,12 +353,15 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   bottom: calc(var(--credits, 20px) + 6px); /* above the credits, however many lines they take */
   left: 348px;
   z-index: 1000;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
+  /* The play button beside the chart and the slider; under them the moment
+     on the slider, as wide as it needs, then the passage's figures in what
+     is left */
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 3px 0;
   align-items: center;
   max-width: 760px;
-  padding: 12px 18px 12px 12px;
+  padding: 9px 14px 7px 8px;
   margin: 0 auto;
   background: var(--surface);
   border-radius: var(--radius);
@@ -371,9 +370,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #timeline[hidden] { display: none; }
 
 #play {
-  flex: none;
-  width: 40px;
-  height: 40px;
+  grid-row: 1 / 3;
+  grid-column: 1;
+  width: 32px;
+  height: 32px;
+  margin-right: 10px;
   font-size: 14px;
   color: #fff;
   cursor: pointer;
@@ -381,17 +382,20 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border: 0;
   border-radius: 50%;
 }
-.scrub { flex: 1; min-width: 0; }
+/* (the chart and the slider, as the timeline's own) */
+.scrub { display: contents; }
+#trace, #bar { grid-column: 2 / 4; }
 
 /* The passage in figures, as the last row of the timeline: spread over its
    width, and where that is too narrow, sliding sideways under a finger */
 #stats {
   display: flex;
-  flex: 0 0 100%;
-  gap: 18px;
+  grid-column: 3;
+  gap: 14px;
   justify-content: space-between;
-  padding: 10px 0 0 6px;
-  margin: 0;
+  align-self: stretch;
+  padding: 5px 0 0;
+  margin: 2px 0 0;
   overflow-x: auto;
   scrollbar-width: none;
   border-top: 1px solid var(--line);
@@ -401,9 +405,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #timeline.bare > :not(#status) { display: none; }
 #timeline.bare #status { margin: 0 0 0 6px; }
 #stats > div { flex: none; }
-#stats dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
+#stats dt { font-size: 11px; line-height: 1.25; color: var(--muted); white-space: nowrap; }
 /* (the figures are as loud as the time under the slider, and no louder) */
-#stats dd { margin: 0; font-size: 13px; white-space: nowrap; font-weight: bolder; font-variant-numeric: tabular-nums; }
+#stats dd { margin: 0; font-size: 13px; line-height: 1.3; white-space: nowrap; font-weight: bolder; font-variant-numeric: tabular-nums; }
 #stats dd small { font-size: 11px; font-weight: 400; color: var(--muted); }
 
 /* The wind, or the current along the course, over the passage, drawn right
@@ -436,8 +440,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #trace.depth .with { fill: #b89a62; fill-opacity: 0.45; }
 #trace.depth .zero { visibility: visible; stroke: var(--danger); stroke-dasharray: 4 3; }
 /* Over the chart: the switch for what it and the map show */
-#trace-head { position: absolute; top: -7px; right: 0; left: -6px; display: flex; gap: 8px; align-items: center; }
-#show { flex: none; flex-wrap: nowrap; }
+#trace-head { position: absolute; top: -2px; right: 0; left: -6px; display: flex; gap: 8px; align-items: center; }
+/* (sliding sideways, under a finger, where the timeline is too narrow for all of it) */
+#show { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#show::-webkit-scrollbar { display: none; }
 #show button { padding: 2px 7px; font-size: 11px; }
 #optimize { margin-left: auto; }
 /* The actions on the route, at the far end from the switch: its best
@@ -550,14 +556,32 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-radius: 50%;
   box-shadow: 0 1px 3px rgba(22, 32, 43, 0.4);
 }
-.readout { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The moment on the slider, before the passage's figures but not one of
+   them: the slider's, in the colour of its handle, under no line, and kept
+   apart from the figures by one. The day as a figure's name, the hour as
+   its figure. */
+.readout {
+  grid-column: 1 / 3;
+  align-self: stretch;
+  padding: 5px 12px 0 4px;
+  margin: 2px 14px 0 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  white-space: nowrap;
+  border-top: 1px solid transparent;
+  border-right: 1px solid var(--line);
+}
+#clock span { display: block; }
+#clock span:first-child { font-size: 11px; font-weight: 400; line-height: 1.25; }
+#clock span:last-child { line-height: 1.3; }
 
 /* Map furniture */
 
 .leaflet-container { font: inherit; }
-/* The credits are small, and keep to the right of the panel, which would
-   hide their start; they wrap onto as many lines as they need */
-.leaflet-control-attribution { max-width: calc(100vw - 348px); font-size: 10px; line-height: 1.35; }
+/* The credits are small, along the foot of the page under the panels,
+   on one line where it is wide enough and as many as they need elsewhere */
+.leaflet-control-attribution { font-size: 10px; line-height: 1.35; }
 /* Muted on each tile, not on the layer as a whole: a filter on the layer
    leaves thin gaps between the tiles when the screen is scaled by a fraction */
 .basemap img { filter: saturate(0.55) brightness(1.04); }
@@ -620,14 +644,15 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    size while the settings scroll in what room is left. Between them the map
    is the map's.
    (A small screen has room for the map and the timeline, and none for the
-   instruments: it does without them.) */
+   instruments: it does without them. So does a short one, as a phone on its
+   side, where the panel stands alone at the left and folds as on a phone.) */
 #side { display: contents; }
 #instruments { display: none; }
 @media (min-width: 721px) {
   #side {
     position: fixed;
     top: 16px;
-    bottom: 16px;
+    bottom: calc(var(--credits, 20px) + 6px); /* (above the credits, as the timeline) */
     left: 16px;
     z-index: 1000;
     display: flex;
@@ -638,10 +663,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
     pointer-events: none;
   }
   #side > * { pointer-events: auto; }
-  /* (the moment on the timeline is the instruments' to tell) */
-  .readout { display: none; }
   /* (positioned still, for what lies over it, as the lists of boats and places) */
   #panel { position: relative; top: 0; left: 0; flex: 0 1 auto; width: auto; min-height: 0; max-height: none; }
+}
+@media (min-width: 721px) and (min-height: 561px) {
   #instruments {
     display: block;
     flex: none;
@@ -652,11 +677,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   }
 }
 
-@media (max-width: 720px) {
-  /* The panel across the top, all of it at once: the passage, the
-     departure and the boat, compact. It scrolls within itself, should it
-     be taller than there is room for, and a swipe in it does not move the map. */
-  #panel { top: 0; right: 0; left: 0; width: auto; max-height: 70%; padding: 12px 16px; overscroll-behavior: contain; border-radius: 0 0 var(--radius) var(--radius); }
+/* A small screen, narrow or short: the panel compact, and folded to a line
+   that sums up the plan until a tap opens it */
+@media (max-width: 720px), (max-height: 560px) {
   .waypoints { padding-bottom: 8px; margin-bottom: 10px; }
   #panel .field:not(:last-child) { margin-bottom: 8px; }
   .when { margin-bottom: 2px; }
@@ -669,6 +692,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   #boat-label { display: none; }
   /* Folded, the panel is one line that sums up the plan, and opens at a tap;
      open, the arrow by the title folds it, as a touch on the map does */
+  #panel { overscroll-behavior: contain; }
   #panel.folded { padding: 8px 16px; }
   #panel.folded > :not(#summary) { display: none; }
   #panel.folded #summary { display: flex; }
@@ -679,26 +703,52 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   #summary small { font-size: 12.5px; color: var(--muted); }
   #summary::after { flex: none; width: 7px; height: 7px; margin: 0 6px 4px 0; content: ""; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); }
   #fold { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; margin: -4px -6px -4px 6px; color: var(--muted); cursor: pointer; background: none; border: 0; }
-  /* The settings as wide as the screen, under the gear */
-  #settings { width: calc(100vw - 16px); }
   /* The models without their heading */
   #model > span { display: none; }
   #model { margin-top: 6px; }
-  /* The map's buttons and switches stay top right, just below the panel */
-  .leaflet-top.leaflet-right { top: var(--panel-height, 0px); }
-  .leaflet-control-attribution { max-width: none; }
   header h1 { margin-bottom: 10px; }
-  #timeline { right: 8px; left: 8px; }
   /* Over the chart there is room for the switch and the two actions as
      pictures alone; the ensemble under way still counts its routes */
   #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
-  /* The two pictures are large enough for a finger, which may land a little
-     above or beside them; the switch slides sideways where the screen is
-     too narrow for all of it */
-  #show { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  #show::-webkit-scrollbar { display: none; }
+  /* The pictures are large enough for a finger, which may land a little
+     above or beside them */
   #gpx, #share, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
   #gpx svg, #share svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }
+}
+
+@media (max-width: 720px) {
+  /* The panel across the top, all of it at once: the passage, the
+     departure and the boat, compact. It scrolls within itself, should it
+     be taller than there is room for, and a swipe in it does not move the map. */
+  #panel { top: 0; right: 0; left: 0; width: auto; max-height: 70%; padding: 12px 16px; border-radius: 0 0 var(--radius) var(--radius); }
+  /* The settings as wide as the screen, under the gear */
+  #settings { width: calc(100vw - 16px); }
+  /* The map's buttons and switches stay top right, just below the panel */
+  .leaflet-top.leaflet-right { top: var(--panel-height, 0px); }
+  #timeline { right: 8px; left: 8px; }
+}
+
+/* On a wide, short screen the folded panel takes no more than a corner:
+   the timeline has the width of the screen, and the panel, open, lies over
+   the timeline */
+@media (min-width: 721px) and (max-height: 560px) {
+  #side { z-index: 1001; }
+  #timeline { left: 16px; }
+}
+
+/* A short screen has the chart shorter, too */
+@media (max-height: 560px) {
+  #trace { height: 38px; }
+  #trace.default { height: 20px; }
+  #trace > svg { height: 20px; }
+}
+
+/* On a short screen the key to the map's colours is shorter, to keep clear
+   of the timeline under it */
+@media (max-height: 560px) {
+  .map-legend { padding: 6px 8px; font-size: 9px; }
+  .map-legend .scale, .map-legend.route .scale { height: 64px; }
+  .map-legend small { margin-bottom: 4px; }
 }
 
 /* Beside the panel, a timeline narrower than the switch and the actions with
@@ -706,7 +756,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 @media (max-width: 1100px) {
   #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
 }
-
 
 /* The route in one dark colour, where its speeds are not what the legend shows */
 .plain-route .leaflet-overlay-pane path.leg { stroke: #16202b; }

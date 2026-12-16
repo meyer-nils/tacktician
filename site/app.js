@@ -5,7 +5,7 @@ import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { distance, join, NoRouteError, region, RouteError } from "./router.js";
 import { fromLink, toLink } from "./share.js";
-import { light, sunAt } from "./sun.js";
+import { sunAt } from "./sun.js";
 import { covers, directionFrom, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, readAt, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
@@ -111,6 +111,10 @@ function span(hours) {
 const clock = new Intl.DateTimeFormat(undefined, {
   weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
 });
+// (the moment on the slider, as the day over the hour, as the passage's
+// figures are set)
+const clockDay = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
+const clockHour = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const shortClock = new Intl.DateTimeFormat(undefined, {
   weekday: "short", hour: "2-digit", minute: "2-digit",
 });
@@ -171,9 +175,7 @@ const map = L.map("map", {
   ], { stroke: false, fillColor: "#0f172a", fillOpacity: 0.2, interactive: false }).addTo(map);
 }
 L.control.zoom({ position: "topright" }).addTo(map);
-// A quiet reminder in the credits line at the foot of the map
-map.attributionControl.setPrefix(
-  '<strong>Experimental, not for navigation</strong> · <a href="https://leafletjs.com">Leaflet</a>');
+map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18,
   className: "basemap",
@@ -558,10 +560,10 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--panel-height", `${$("panel").offsetHeight}px`);
 }).observe($("panel"));
 
-// On a small screen the panel folds to a line that sums up the plan, and so
-// the page begins (see index.html): a tap on the line opens it, and the
-// arrow by its title, a touch on the map or a route planned fold it again.
-// (A wide screen shows the panel whole, folded or not.)
+// On a small screen, narrow or short, the panel folds to a line that sums up
+// the plan, and so the page begins (see index.html): a tap on the line opens
+// it, and the arrow by its title, a touch on the map or a route planned fold
+// it again. (A large screen shows the panel whole, folded or not.)
 function foldPanel(folded) {
   $("panel").classList.toggle("folded", folded);
   $("summary").setAttribute("aria-expanded", String(!folded));
@@ -593,12 +595,17 @@ new ResizeObserver(() => {
 }).observe(map.attributionControl.getContainer());
 
 function frame(bounds) {
-  const wide = window.innerWidth > 720;
-  map.fitBounds(bounds, {
-    // (on a small screen, below the panel across the top)
-    paddingTopLeft: wide ? [360, 40] : [20, $("panel").offsetHeight + 20],
-    paddingBottomRight: [40, 190], // (the timeline, with its chart, over two lines of credits)
-  });
+  const wide = window.innerWidth > 720, panel = $("panel").getBoundingClientRect();
+  // (the timeline, with its chart, over the credits: on a short screen, as
+  // it is there, about half of it)
+  const bottomRight = [40, Math.min(160, window.innerHeight / 2)];
+  // Right of the panel on a wide screen, below it on a small one; on a wide,
+  // short one, where it is folded to a corner, whichever shows the passage larger
+  const beside = [panel.right + 40, 40], below = [20, panel.bottom + 20];
+  const sides = !wide ? [below] : wideScreen.matches ? [beside] : [beside, below];
+  const zoom = (topLeft) => map.getBoundsZoom(bounds, false, L.point(topLeft).add(bottomRight));
+  const topLeft = sides.reduce((best, side) => (zoom(side) > zoom(best) ? side : best));
+  map.fitBounds(bounds, { paddingTopLeft: topLeft, paddingBottomRight: bottomRight });
 }
 
 // ------------------------------------------------------------------- boat
@@ -1295,12 +1302,6 @@ function wavesAt(route, hours) {
   return null;
 }
 
-// How a sea from `from` degrees meets a boat heading `heading`
-function seaOn(from, heading) {
-  const off = Math.abs(((from - heading + 540) % 360) - 180);
-  return off < 30 ? "ahead" : off < 70 ? "on the bow" : off < 110 ? "abeam" : off < 150 ? "on the quarter" : "astern";
-}
-
 // While the timeline plays the wind changes every frame; a few times a second
 // is often enough to follow it
 let charted = 0;
@@ -1994,16 +1995,10 @@ function timelineHours() {
   return Math.min(Math.max(own, ...(state.fan?.routes ?? []).map(({ summary }) => summary.hours)), own * TIMELINE_STRETCH);
 }
 
-// What light the boat has `hours` after the route set out, where it is then
-function daylightAt(route, hours) {
-  const { lat, lon } = whereAt(route, hours);
-  return light(sunAt(route.summary.depart + hours * HOUR)(lat, lon));
-}
-
 // The instruments, where they are on show, at the moment on the timeline,
 // with the boat on the `i`th leg of the `route`: as the gauges in its
 // cockpit would read
-const wideScreen = window.matchMedia("(min-width: 721px)"); // (where there are instruments: a small screen does without)
+const wideScreen = window.matchMedia("(min-width: 721px) and (min-height: 561px)"); // (where there are instruments: a small screen, narrow or short, does without)
 // (what the gauges show, as they show it)
 const gauge = (id, text) => ($(id).innerHTML = text);
 const knots = (value) => `${value.toFixed(1)}<small> kn</small>`;
@@ -2012,13 +2007,6 @@ const bearing = (degrees) => `${String(Math.round(((degrees % 360) + 360) % 360)
 // with the mesh not yet there, nothing)
 const depthText = (mesh, band) => !mesh ? "–" : !band ? "?" : band[1] === Infinity ? `&gt; ${band[0]}<small> m</small>`
   : band[1] > 0 ? `${band[0]}–${band[1]}<small> m</small>` : "–";
-// (the waves' period, and how they meet a boat heading `heading`, if it is under way)
-const waveText = ([height, period, u, v], heading = null) => [period === period && `${period.toFixed(0)} s`,
-  heading !== null && u === u && Math.hypot(u, v) > height / 2 && seaOn(directionFrom(u, v), heading)].filter(Boolean).join(" ");
-const sentence = (parts) => {
-  const text = parts.filter(Boolean).join(" · ");
-  return text && text[0].toUpperCase() + text.slice(1);
-};
 
 function readGauges(route, i) {
   if (!wideScreen.matches) return;
@@ -2044,16 +2032,6 @@ function readGauges(route, i) {
   const sea = wavesAt(route, hours);
   gauge("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
   gauge("g-depth", depthText(seabed(route), bandAt(route, hours)));
-  // Over them, the moment they read; under them, whether the boat has arrived
-  // or sails on past the forecast, in what light, and the waves' period and
-  // how they meet the boat (the tack, and the engine, are the polar's to show)
-  const waves = sea && waveText(sea, p.heading[i]);
-  const time = route.summary.depart + hours * HOUR;
-  $("g-clock").textContent = clock.format(new Date(time));
-  $("g-note").textContent = sentence([
-    hours >= route.summary.hours && timelineHours() > route.summary.hours ? "arrived, the ensemble sails on" : time >= forecastRange()[1] && "beyond the forecast",
-    daylightAt(route, hours), waves && `waves ${waves}`,
-  ]);
   $("gauges").hidden = false;
 }
 wideScreen.addEventListener("change", () => (state.route ? seek(state.hours) : readStart()));
@@ -2091,9 +2069,6 @@ function readStart() {
   gauge("g-current", flow ? knots(Math.hypot(flow[0], flow[1])) : "–");
   gauge("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
   gauge("g-depth", depthText(startSea.mesh, startSea.mesh && bandOf(startSea.mesh, lat, lon)));
-  $("g-clock").textContent = clock.format(new Date(time));
-  const waves = sea && waveText(sea);
-  $("g-note").textContent = sentence(["at A, before setting out", light(sunAt(time)(lat, lon)), waves && `waves ${waves}`]);
   $("gauges").hidden = false;
 }
 
@@ -2522,7 +2497,8 @@ function seek(hours) {
     member.boatShape.setAttribute("transform", `rotate(${at.heading})`);
   }
 
-  $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * HOUR));
+  const now = new Date(route.summary.depart + state.hours * HOUR);
+  $("clock").innerHTML = `<span>${clockDay.format(now)}</span><span>${clockHour.format(now)}</span>`;
   readGauges(route, i);
 
   // The angle is positive with the wind over the port side, which is drawn left
