@@ -30,7 +30,8 @@ hard limits, so the route can actually be sailed, tacks and all.
   and B, in and out of harbour. The map shows those stretches dashed.
 - **Play the passage back** on the timeline, or **download it as GPX**. A switch
   there sets what the map and the chart over the timeline show: the wind, the
-  current, or the depth with the sea bed under the route.
+  current, the waves (their height, and how they meet the boat), the depth with
+  the sea bed under the route, or the daylight.
 - **Ask for the ensemble** to see how sure the route is: ten forecasts of the
   model's ensemble are routed between the same points, and their routes and
   arrivals shown with the route's own.
@@ -86,7 +87,7 @@ data they need). Every push to `main` publishes the site to GitHub Pages.
 - **Polars:** ORC certificates collected by
   [jieter/orc-data](https://github.com/jieter/orc-data) (MIT, © Jan Pieter
   Waagmeester; notice kept in `site/data/LICENSE-orc-data.txt`)
-- **Wind and current:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0; the
+- **Wind, current and waves:** [Open-Meteo](https://open-meteo.com) (CC BY 4.0; the
   free API is for non-commercial use), with the models and ensembles of ECMWF,
   NOAA, DWD, the UK Met Office, Météo-France, KNMI and MET Norway
 - **Depth:** [EMODnet Bathymetry](https://emodnet.ec.europa.eu/en/bathymetry)

@@ -360,6 +360,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #trace.current .with { fill: #10a0b8; fill-opacity: 0.28; }
 #trace.current .against { fill: #d9443a; fill-opacity: 0.22; }
 #trace.current .zero { visibility: visible; }
+/* The height of the waves where the boat is */
+#trace.waves .line { stroke: #2c5d8a; }
+#trace.waves .with { fill: #4f8cc0; fill-opacity: 0.25; }
 /* The sun's altitude where the boat is: day above the line, night below */
 #trace.daylight .line { stroke: #8a6a12; }
 #trace.daylight .with { fill: #f2c14e; fill-opacity: 0.4; }
@@ -618,6 +621,12 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   #show::-webkit-scrollbar { display: none; }
   #gpx, #share, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
   #gpx svg, #share svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }
+}
+
+/* Beside the panel, a timeline narrower than the switch and the actions with
+   their names has the actions as pictures alone, as on a phone */
+@media (max-width: 1100px) {
+  #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
 }
 
 .place-list { top: 34px; right: -44px; }

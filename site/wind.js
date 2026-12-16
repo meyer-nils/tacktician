@@ -105,7 +105,8 @@ const SOURCES = {
   },
   current: {
     address: "https://marine-api.open-meteo.com/v1/marine",
-    query: { hourly: "ocean_current_velocity,ocean_current_direction" },
+    // (with the waves: a request counts as one call up to ten variables)
+    query: { hourly: "ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period" },
     speed: "ocean_current_velocity",
     direction: "ocean_current_direction",
     knots: 1 / 1.852, // given in km/h
@@ -166,10 +167,92 @@ function read(payload, lats, lons, source, speedName, directionName, model) {
   };
 }
 
+// The waves in an answer of the marine service, on the points and hours of
+// the `field` of currents read from it: their significant height in metres
+// as `height`, their mean period in seconds as `period`, and the height as a
+// flow towards where they run, eastward and northward, as `u` and `v`. Each
+// is NaN where the service has none, as ashore, so that it is not read as a
+// calm sea.
+export function readWaves(payload, { start, hours, lats, lons }) {
+  const frame = payload.length, size = hours.length * frame;
+  const height = new Float32Array(size).fill(NaN), period = new Float32Array(size).fill(NaN);
+  const u = new Float32Array(size).fill(NaN), v = new Float32Array(size).fill(NaN);
+  payload.forEach(({ hourly }, p) => {
+    const { wave_height: heights, wave_direction: directions, wave_period: periods } = hourly;
+    if (!heights) return;
+    for (let t = 0; t < hours.length; t++) {
+      const at = t * frame + p, metres = heights[t];
+      if (metres == null) continue;
+      height[at] = metres;
+      period[at] = periods?.[t] ?? NaN;
+      if (directions?.[t] == null) continue;
+      // (they come from the direction given, as the wind does, and run the other way)
+      const bearing = (directions[t] * Math.PI) / 180;
+      u[at] = -metres * Math.sin(bearing);
+      v[at] = -metres * Math.cos(bearing);
+    }
+  });
+  return { start, hours, lats, lons, height, period, u, v };
+}
+
+// A reading of a forecast `field` at a `time` in milliseconds: called with a
+// position, it gives the values there of the field's series by those `names`,
+// by default the two components of its flow, and how far inside the field the
+// position lies (0 on its edge, 1 well inside, `EDGE` of its width), or
+// nothing outside the field. A point of the forecast with no value, as
+// ashore, is left out and the others read; with none about, the value is NaN.
+const EDGE = 0.12;
+export function readAt(field, time, names = ["u", "v"]) {
+  const nx = field.lons.length, ny = field.lats.length, frame = ny * nx;
+  // The two forecast steps either side of that moment
+  const hours = (time - field.start) / HOUR, count = field.hours.length;
+  let k = 0;
+  while (k < count - 2 && field.hours[k + 1] <= hours) k++;
+  const next = Math.min(k + 1, count - 1);
+  const g = next > k ? Math.min(Math.max((hours - field.hours[k]) / (field.hours[next] - field.hours[k]), 0), 1) : 0;
+  const series = names.map((name) => field[name]);
+  let sum = 0, weight = 0;
+  const add = (data, at, share) => {
+    const value = data[at];
+    if (share > 0 && value === value) { // (not NaN)
+      sum += value * share;
+      weight += share;
+    }
+  };
+  // (the four points round a place, at one step of the forecast)
+  const corners = (data, base, share, a, b) => {
+    add(data, base, share * (1 - a) * (1 - b));
+    add(data, base + 1, share * (1 - a) * b);
+    add(data, base + nx, share * a * (1 - b));
+    add(data, base + nx + 1, share * a * b);
+  };
+  const sample = (data, fx, fy) => {
+    const j = Math.min(Math.floor(fy), ny - 2), i = Math.min(Math.floor(fx), nx - 2);
+    sum = weight = 0;
+    corners(data, k * frame + j * nx + i, 1 - g, fy - j, fx - i);
+    corners(data, next * frame + j * nx + i, g, fy - j, fx - i);
+    return weight > 0 ? sum / weight : NaN;
+  };
+  // Where a value falls along an ascending axis, as a fractional index
+  const along = (axis, value) => {
+    if (value < axis[0] || value > axis.at(-1)) return null;
+    let i = 0;
+    while (i < axis.length - 2 && axis[i + 1] <= value) i++;
+    return i + (value - axis[i]) / (axis[i + 1] - axis[i]);
+  };
+  return (lon, lat) => {
+    const fx = along(field.lons, lon), fy = along(field.lats, lat);
+    if (fx === null || fy === null) return null;
+    const x = fx / (nx - 1), y = fy / (ny - 1);
+    return [...series.map((data) => sample(data, fx, fy)), Math.min(x, 1 - x, y, 1 - y, EDGE) / EDGE];
+  };
+}
+
 const caches = { wind: [], current: [] }; // [fetched at, field]
 
 // The live hourly forecast over a `[west, south, east, north]` box: the wind,
-// or with `kind` "current" the surface current, tides included.
+// or with `kind` "current" the surface current, tides included, which has
+// the waves as `waves` (see `readWaves`).
 //
 // The field holds the eastward and northward flow in knots as `u` and `v`,
 // indexed `(time * lats.length + lat) * lons.length + lon`, with all three
@@ -207,6 +290,7 @@ export async function fetchWind(box, perSide = MAX_POINTS, kind = "wind") {
   if (chosen) query.set("models", chosen.id);
   const payload = await ask(`${source.address}?${query}`, source.name);
   const field = read(payload, lats, lons, source, source.speed, source.direction, chosen?.name);
+  if (kind === "current") field.waves = readWaves(payload, field);
   if (chosen) {
     field.model = chosen.id;
     ends.set(chosen.id, field.start + field.hours.at(-1) * HOUR);

@@ -6,7 +6,7 @@ import { Boats } from "./polar.js";
 import { distance, join, NoRouteError, region, RouteError } from "./router.js";
 import { fromLink, toLink } from "./share.js";
 import { light, sunAt } from "./sun.js";
-import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, useModel, WeatherError } from "./wind.js";
+import { covers, directionFrom, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, readAt, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -68,9 +68,9 @@ const state = {
   routeWind: null, // the forecast the route on show was planned with
   routeCurrent: null, // and the currents
   // What the map and the chart over the timeline show: by default the wind as
-  // particles alone and no chart, or the wind, the current, the depth or the
-  // daylight in full
-  show: ["wind", "current", "depth", "daylight"].includes(saved.show) ? saved.show : "default",
+  // particles alone and no chart, or the wind, the current, the waves, the
+  // depth or the daylight in full
+  show: ["wind", "current", "waves", "depth", "daylight"].includes(saved.show) ? saved.show : "default",
   flowLand: null, // the land in view, to keep the currents off it
   flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
@@ -227,12 +227,14 @@ if (state.show === "depth") depthLayer.addTo(map);
 
 // One switch, on the timeline, says what the map and the chart over the
 // timeline show: the wind or the current, as particles that move with it over
-// a shading by its strength, the depth, or the daylight, as a shading of the
-// night over the wind's particles. By default the map has the wind's
+// a shading by its strength, the waves, as crests that run with them over a
+// shading by their height, the depth, or the daylight, as a shading of the
+// night under the wind's particles. By default the map has the wind's
 // particles alone, and there is no chart.
-const flowKind = () => ({ default: "wind", wind: "wind", current: "current", daylight: "wind" })[state.show] ?? null; // what the particles follow
-const needs = (kind) => flowKind() === kind;
-for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current", "Current"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
+const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", daylight: "wind" })[state.show] ?? null; // what the particles follow
+// (the waves come with the currents)
+const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
+for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -969,6 +971,7 @@ async function loadView(kind) {
     };
     chartWind();
     if (kind === "wind") drawDepartureWind();
+    else if (state.show === "waves") drawTrace(); // (where the route's own forecast has no waves)
   } catch {
     // The map is usable without the animation, and the route reports its own
     // errors. The forecast service allows only so many requests a minute, so
@@ -992,7 +995,11 @@ const FLOW_STEP = 24; // pixels between the points the wind is worked out at
 const FLOW_DENSITY = 1 / 1400; // particles per pixel of map
 // How each kind is drawn: how many pixels a particle moves in a sixtieth of
 // a second per knot, the shades from light to strong flow, the speed in knots
-// from which the strongest shade is used, and below which nothing is drawn
+// (or the height of the waves in metres) from which the strongest shade is
+// used, and below which nothing is drawn. The waves' particles are their
+// crests, `crest` pixels long at the most, across the way they run, fading
+// in and out over a `life` of their own, with a shorter trail, and only a
+// `share` of the particles drawn, being longer.
 const FLOWS = {
   wind: {
     speed: 0.11,
@@ -1009,7 +1016,21 @@ const FLOWS = {
     strong: 2,
     least: 0.08,
   },
+  waves: {
+    speed: 0.04,
+    shades: ["rgba(22,52,86,0.4)", "rgba(18,44,76,0.6)", "rgba(12,34,62,0.8)", "rgba(6,22,44,0.95)"],
+    strong: 4,
+    least: 0.05,
+    crest: 11,
+    life: 150,
+    fade: 0.8,
+    share: 0.45,
+  },
 };
+// The speed waves run at in deep water, in knots for each second of their
+// period: g / 2π metres a second
+const WAVE_KNOTS = (9.81 / (2 * Math.PI)) * (3600 / 1852);
+const WAVE_PERIOD = 6; // seconds, where the forecast gives none
 const FLOW_LIFE = 90; // sixtieths of a second before a particle starts afresh elsewhere
 const FLOW_FADE = 0.93; // share of a trail left after a sixtieth of a second
 
@@ -1020,6 +1041,7 @@ const flow = {
   rows: 0,
   u: null, // the wind in knots at each point of the screen grid, NaN where unknown
   v: null,
+  strength: null, // for the waves, their height there in metres: they run at the speed their period gives
 };
 flow.context = flow.canvas.getContext("2d");
 
@@ -1038,60 +1060,78 @@ function placeFlow() {
   L.DomUtil.setPosition(flow.canvas, map.containerPointToLayerPoint([0, 0]));
 }
 
-// Works out the wind at the moment on the timeline for a grid of points
-// across the screen, which the particles then read as they move. The trails
-// drawn so far are wiped unless the view is the same as before.
+// Works out the wind, the current or the waves at the moment on the
+// timeline for a grid of points across the screen, which the particles then
+// read as they move. The trails drawn so far are wiped unless the view is
+// the same as before.
 function chartWind(keepTrails = false) {
   if (!keepTrails || !flowKind()) placeFlow();
   drawShade();
-  flow.u = flow.v = null;
+  flow.u = flow.v = flow.strength = null;
   if (!flowKind()) return;
-  const size = map.getSize();
+  const size = map.getSize(), waves = flowKind() === "waves";
   flow.columns = Math.ceil(size.x / FLOW_STEP) + 1;
   flow.rows = Math.ceil(size.y / FLOW_STEP) + 1;
   flow.u = new Float32Array(flow.columns * flow.rows).fill(NaN);
   flow.v = new Float32Array(flow.columns * flow.rows).fill(NaN);
-  const read = reader(flowKind());
-  for (let row = 0; row < flow.rows; row++) {
-    for (let column = 0; column < flow.columns; column++) {
+  if (waves) flow.strength = new Float32Array(flow.columns * flow.rows).fill(NaN);
+  const read = waves ? reader("waves", WAVE_SERIES) : reader(flowKind());
+  for (let row = 0, cell = 0; row < flow.rows; row++) {
+    for (let column = 0; column < flow.columns; column++, cell++) {
       const at = map.containerPointToLatLng([column * FLOW_STEP, row * FLOW_STEP]);
       const here = read(at.lng, at.lat);
       if (!here) continue;
-      flow.u[row * flow.columns + column] = here[0];
-      flow.v[row * flow.columns + column] = here[1];
+      if (!waves) {
+        [flow.u[cell], flow.v[cell]] = here;
+        continue;
+      }
+      // The way the waves run, at the speed of their period; none where the
+      // forecast's points about have them running ways far apart
+      const [height, period, u, v] = here, way = Math.hypot(u, v);
+      if (!(way > height / 2)) continue;
+      const knots = WAVE_KNOTS * (period === period ? period : WAVE_PERIOD);
+      flow.u[cell] = (u / way) * knots;
+      flow.v[cell] = (v / way) * knots;
+      flow.strength[cell] = height;
     }
   }
 }
 
-// A reading of the wind or the current on the map at the moment on the
-// timeline: called with a position, it gives the two components in knots, or
-// nothing where none is known or, for a current, ashore.
+// A reading of the wind, the current or the waves on the map at the moment
+// on the timeline: called with a position, it gives the two components of
+// the wind or the current in knots, or the height of the waves in metres (or
+// the waves' series by those `names`, see `readWaves` in wind.js), or
+// nothing where none is known or, at sea, ashore.
 //
 // The forecast for the view is coarse when zoomed out; the one the route
 // was planned with is finer. Where the route's reaches it is used instead,
 // blended in over a margin along its edges, so that what is shown around the
-// route is what the router used.
-function reader(kind) {
-  const water = kind === "current";
-  const routed = water ? state.routeCurrent : state.routeWind, view = state.views[kind];
-  const wide = view && windAt(view.field), near = routed && windAt(routed);
+// route is what the router used. (The waves come with the currents.)
+function reader(kind, names = kind === "waves" ? ["height"] : ["u", "v"]) {
+  const water = kind !== "wind", waves = kind === "waves";
+  const of = (field) => (waves ? field?.waves : field);
+  const routed = of(water ? state.routeCurrent : state.routeWind), view = of(state.views[water ? "current" : "wind"]?.field);
+  const time = moment();
+  const wide = view && readAt(view, time, names), near = routed && readAt(routed, time, names);
+  // (a value not known, as of the waves ashore, is none)
+  const known = (here) => (here && here[0] === here[0] ? here : null);
   return (lng, lat) => {
     if (water && ashore({ lat, lng })) return null;
-    const coarse = wide?.(lng, lat), fine = near?.(lng, lat);
+    const coarse = known(wide?.(lng, lat)), fine = known(near?.(lng, lat));
     if (!coarse && !fine) return null;
-    const share = coarse ? (fine?.[2] ?? 0) : 1;
-    return [
-      (fine?.[0] ?? 0) * share + (coarse?.[0] ?? 0) * (1 - share),
-      (fine?.[1] ?? 0) * share + (coarse?.[1] ?? 0) * (1 - share),
-    ];
+    const share = coarse ? (fine?.[names.length] ?? 0) : 1;
+    return names.map((_, n) => (fine?.[n] ?? 0) * share + (coarse?.[n] ?? 0) * (1 - share));
   };
 }
 
 // The shading by strength: its colours from calm to strong, and the knots
-// each stands for, of wind and of current. The wind's steps are even, and the
-// polar diagram draws each curve in the colour of its wind.
+// each stands for, of wind and of current, or the metres of the waves' height.
+// The wind's steps are even, and the polar diagram draws each curve in the
+// colour of its wind. The waves' are the bounds of the WMO's states of the
+// sea: calm to smooth, slight, moderate, rough, very rough, high and above.
 const SHADE_COLORS = ["#a9d3ea", "#6fc3a0", "#b9d657", "#f3d24b", "#f09a3e", "#e0533c", "#a3277c"];
-const SHADE_STEPS = { wind: [0, 5, 10, 15, 20, 25, 30], current: [0, 0.25, 0.5, 1, 1.5, 2, 3] };
+const SHADE_STEPS = { wind: [0, 5, 10, 15, 20, 25, 30], current: [0, 0.25, 0.5, 1, 1.5, 2, 3], waves: [0, 0.5, 1.25, 2.5, 4, 6, 9] };
+const SHADE_UNITS = { wind: "kn", current: "kn", waves: "m" };
 const SHADE_STEP = 12; // pixels of map to each point shaded
 const SHADE_RGB = SHADE_COLORS.map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
 // (the shading's colours a quarter of the way to the ink, for the polar diagram)
@@ -1104,9 +1144,9 @@ const NIGHT_COLORS = [0, 1 / 3, 2 / 3, 1].map((alpha) => `rgba(${NIGHT_RGB.join(
 const NIGHT_STEPS = [0, -6, -12, -18];
 const shadeCanvas = L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("shade"));
 
-// Shades the map by the strength of the wind or the current at the moment on
-// the timeline: a small picture, one pixel to each point worked out, which
-// the browser stretches smoothly over the view
+// Shades the map by the strength of the wind or the current, or the height of
+// the waves, at the moment on the timeline: a small picture, one pixel to
+// each point worked out, which the browser stretches smoothly over the view
 function drawShade() {
   const kind = state.show;
   shadeCanvas.hidden = !(kind in SHADE_STEPS) && kind !== "daylight";
@@ -1137,10 +1177,10 @@ function drawShade() {
       }
       const here = read(lons[column], lats[row]);
       if (!here) continue;
-      const knots = Math.hypot(here[0], here[1]);
+      const value = kind === "waves" ? here[0] : Math.hypot(here[0], here[1]);
       let i = 0;
-      while (i < steps.length - 2 && knots >= steps[i + 1]) i++;
-      const f = Math.min((knots - steps[i]) / (steps[i + 1] - steps[i]), 1);
+      while (i < steps.length - 2 && value >= steps[i + 1]) i++;
+      const f = Math.min((value - steps[i]) / (steps[i + 1] - steps[i]), 1);
       for (let c = 0; c < 3; c++) image.data[pixel + c] = SHADE_RGB[i][c] + (SHADE_RGB[i + 1][c] - SHADE_RGB[i][c]) * f;
       image.data[pixel + 3] = 255;
     }
@@ -1148,34 +1188,33 @@ function drawShade() {
   context.putImageData(image, 0, 0);
 }
 
-// A reading of a forecast field at the moment on the timeline: called with a
-// position it gives the wind's two components in knots, and how far inside
-// the field the position lies (0 on its edge, 1 well inside), or nothing
-// outside the field
-function windAt(w) {
-  const nx = w.lons.length, ny = w.lats.length, frame = ny * nx;
-  // The two forecast steps either side of that moment
-  const hours = (departure() - w.start) / HOUR + (state.route ? state.hours : 0);
-  const steps = w.hours.length;
-  let k = 0;
-  while (k < steps - 2 && w.hours[k + 1] <= hours) k++;
-  const next = Math.min(k + 1, steps - 1);
-  const g = next > k ? Math.min(Math.max((hours - w.hours[k]) / (w.hours[next] - w.hours[k]), 0), 1) : 0;
-  const sample = (data, fx, fy) => {
-    const j = Math.min(Math.floor(fy), ny - 2), i = Math.min(Math.floor(fx), nx - 2);
-    const a = fy - j, b = fx - i, at = j * nx + i;
-    const one = (o) =>
-      (data[o + at] * (1 - b) + data[o + at + 1] * b) * (1 - a) +
-      (data[o + at + nx] * (1 - b) + data[o + at + nx + 1] * b) * a;
-    return one(k * frame) * (1 - g) + one(next * frame) * g;
-  };
-  const EDGE = 0.12; // the share of the field's width over which it blends in
-  return (lon, lat) => {
-    const fx = along(w.lons, lon), fy = along(w.lats, lat);
-    if (fx === null || fy === null) return null;
-    const x = fx / (nx - 1), y = fy / (ny - 1);
-    return [sample(w.u, fx, fy), sample(w.v, fx, fy), Math.min(x, 1 - x, y, 1 - y, EDGE) / EDGE];
-  };
+// The moment on the timeline, in milliseconds
+const moment = () => departure() + (state.route ? state.hours : 0) * HOUR;
+
+// The fields of waves known, the finest first: the route's own, the other
+// legs' of the plan, and the view's
+function waveFields() {
+  return [state.routeCurrent, ...(state.planned?.legs ?? []).map(({ current }) => current), state.views.current?.field]
+    .map((field) => field?.waves).filter(Boolean);
+}
+
+// The waves `hours` after a route set out, where it is then: their height in
+// metres, period in seconds, and flow `u` and `v` (see `readWaves` in
+// wind.js), or null where none are known
+const WAVE_SERIES = ["height", "period", "u", "v"];
+function wavesAt(route, hours) {
+  const { lat, lon } = whereAt(route, hours), time = route.summary.depart + hours * HOUR;
+  for (const field of waveFields()) {
+    const here = readAt(field, time, WAVE_SERIES)(lon, lat);
+    if (here && here[0] === here[0]) return here;
+  }
+  return null;
+}
+
+// How a sea from `from` degrees meets a boat heading `heading`
+function seaOn(from, heading) {
+  const off = Math.abs(((from - heading + 540) % 360) - 180);
+  return off < 30 ? "ahead" : off < 70 ? "on the bow" : off < 110 ? "abeam" : off < 150 ? "on the quarter" : "astern";
 }
 
 // While the timeline plays the wind changes every frame; a few times a second
@@ -1198,45 +1237,69 @@ function drawFlow(now) {
   const size = map.getSize(), context = flow.context;
 
   // Fade what is there, then draw each particle's latest step
+  const { speed, shades, strong, least, crest = 0, life = FLOW_LIFE, fade = FLOW_FADE, share = 1 } = FLOWS[flowKind()];
   context.globalCompositeOperation = "destination-in";
-  context.fillStyle = `rgba(0,0,0,${FLOW_FADE ** beat})`;
+  context.fillStyle = `rgba(0,0,0,${fade ** beat})`;
   context.fillRect(0, 0, size.x, size.y);
   context.globalCompositeOperation = "source-over";
-  context.lineWidth = 1.4;
+  context.lineWidth = crest ? 1.6 : 1.4;
   context.lineCap = "round";
 
-  const { speed, shades, strong, least } = FLOWS[flowKind()];
-  const strokes = shades.map(() => []);
-  for (const particle of flow.particles) {
-    if ((particle.age += beat) >= FLOW_LIFE) {
+  // A crest fades in as it starts and out as it ends: drawn in one of
+  // `PHASES` strengths by its age, each of them for each shade
+  const PHASES = crest ? 3 : 1;
+  const strokes = Array.from({ length: shades.length * PHASES }, () => []);
+  const drawing = Math.round(flow.particles.length * share);
+  for (let n = 0; n < drawing; n++) {
+    const particle = flow.particles[n];
+    if ((particle.age += beat) >= life) {
       particle.x = Math.random() * size.x;
       particle.y = Math.random() * size.y;
-      particle.age = Math.floor(Math.random() * FLOW_LIFE * 0.5);
+      particle.age = Math.floor(Math.random() * life * 0.5);
     }
     const at = Math.round(particle.y / FLOW_STEP) * flow.columns + Math.round(particle.x / FLOW_STEP);
     const u = flow.u[at], v = flow.v[at];
-    const knots = Math.hypot(u, v);
-    if (!(knots >= least) || particle.x < 0 || particle.y < 0 || particle.x > size.x || particle.y > size.y) {
+    const knots = Math.hypot(u, v), strength = flow.strength ? flow.strength[at] : knots;
+    // (a crest needs a way to run: it lies across it)
+    if (!(strength >= least) || (crest && !(knots > 0)) || particle.x < 0 || particle.y < 0 || particle.x > size.x || particle.y > size.y) {
       // Off the map, nothing known, or still water (as ashore): start afresh
-      particle.age = FLOW_LIFE;
+      particle.age = life;
       continue;
     }
     // North is up the screen, so a flow north moves a particle up
     const x = particle.x + u * speed * beat, y = particle.y - v * speed * beat;
-    const shade = Math.min(Math.floor((knots / strong) * shades.length), shades.length - 1);
-    strokes[shade].push(particle.x, particle.y, x, y);
+    const shade = Math.min(Math.floor((strength / strong) * shades.length), shades.length - 1);
+    if (crest) {
+      // Across the way it runs, longer for higher waves, and bowed forward
+      const ex = u / knots, ey = -v / knots, half = (crest / 2) * (0.45 + 0.55 * Math.min(strength / strong, 1));
+      const phase = Math.min(Math.floor(Math.sin((Math.PI * particle.age) / life) * PHASES), PHASES - 1);
+      strokes[shade * PHASES + Math.max(phase, 0)].push(
+        x + ey * half, y - ex * half, x + ex * half * 0.8, y + ey * half * 0.8, x - ey * half, y + ex * half);
+    } else {
+      strokes[shade].push(particle.x, particle.y, x, y);
+    }
     particle.x = x;
     particle.y = y;
   }
-  strokes.forEach((lines, shade) => {
-    context.strokeStyle = shades[shade];
+  strokes.forEach((lines, k) => {
+    if (!lines.length) return;
+    context.strokeStyle = shades[Math.floor(k / PHASES)];
+    context.globalAlpha = ((k % PHASES) + 1) / PHASES;
     context.beginPath();
-    for (let i = 0; i < lines.length; i += 4) {
-      context.moveTo(lines[i], lines[i + 1]);
-      context.lineTo(lines[i + 2], lines[i + 3]);
+    if (crest) {
+      for (let i = 0; i < lines.length; i += 6) {
+        context.moveTo(lines[i], lines[i + 1]);
+        context.quadraticCurveTo(lines[i + 2], lines[i + 3], lines[i + 4], lines[i + 5]);
+      }
+    } else {
+      for (let i = 0; i < lines.length; i += 4) {
+        context.moveTo(lines[i], lines[i + 1]);
+        context.lineTo(lines[i + 2], lines[i + 3]);
+      }
     }
     context.stroke();
   });
+  context.globalAlpha = 1;
 }
 
 map.on("move resize zoomend", () => chartWind());
@@ -1263,7 +1326,7 @@ legend.onAdd = () => {
   const [title, colors, steps] = kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
     : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
     : kind === "daylight" ? ["sun angle", NIGHT_COLORS, NIGHT_STEPS.map((step) => `${String(step).replace("-", "−")}°`)]
-    : [`${kind}, kn`, SHADE_COLORS, SHADE_STEPS[kind]];
+    : [`${kind}, ${SHADE_UNITS[kind]}`, SHADE_COLORS, SHADE_STEPS[kind]];
   const box = L.DomUtil.create("div", kind === "default" ? "map-legend route" : "map-legend");
   L.DomUtil.create("small", "", box).textContent = title;
   const scale = L.DomUtil.create("div", "scale", box);
@@ -1599,13 +1662,15 @@ function show(route) {
   }).addTo(routeLayer);
   state.boatShape = state.boatMarker.getElement().querySelector("g");
 
-  // Summary
+  // Summary, with the waves the boat meets where they are known
+  const seas = Array.from({ length: 61 }, (_, k) => wavesAt(route, (k / 60) * s.hours)?.[0]).filter((height) => height !== undefined);
   const stats = [
     ["Duration", span(s.hours)],
     ["Arrival", shortClock.format(new Date(s.arrive))],
     ["Distance", `${s.distance.toFixed(1)} <small>nm</small>`],
     ["Average", `${(s.distance / s.hours).toFixed(1)} <small>kn</small>`],
     ["Wind", `${[...new Set(s.wind.map((knots) => knots.toFixed(0)))].join("–")} <small>kn</small>`],
+    ...(seas.length ? [["Waves", `${[...new Set([Math.min(...seas), Math.max(...seas)].map((metres) => metres.toFixed(1)))].join("–")} <small>m</small>`]] : []),
     ["Tacks · gybes", `${s.tacks} · ${s.gybes}`],
     ...(s.motorHours > 0 ? [["Under motor", span(s.motorHours)]] : []),
   ];
@@ -1642,8 +1707,9 @@ function profile(route) {
 
 // The small chart above the timeline, of what the switch beside it says: the
 // wind over the passage; the current along the course, above the line where
-// it helps and below where it is against; or the sea bed under the route,
-// with the least depth to sail in as a line
+// it helps and below where it is against; the height of the waves where the
+// boat is; the sun's altitude; or the sea bed under the route, with the least
+// depth to sail in as a line
 function drawTrace() {
   const route = state.route;
   if (!route) return;
@@ -1694,6 +1760,16 @@ function drawTrace() {
     base = 50;
     y = (value) => 50 - (value / most) * 46;
     floor = (value) => Math.max(value, 0);
+  } else if (kind === "waves") {
+    // At points evenly spread over the time, as the daylight, where any
+    // waves are known (once arrived, at the end)
+    const SAMPLES = 240;
+    const known = Array.from({ length: SAMPLES + 1 }, (_, k) => (k / SAMPLES) * 1000)
+      .map((x) => [x, wavesAt(route, (x / 1000) * all)]).filter(([, here]) => here);
+    xs = known.map(([x]) => x);
+    values = known.map(([, [height]]) => height);
+    const most = Math.max(...values, 1);
+    y = (value) => 100 - (value / most) * 92;
   } else if (kind === "daylight") {
     // The sun's altitude where the boat is, above the line by day and below
     // it by night (after the arrival, where the boat has arrived)
@@ -1753,6 +1829,17 @@ function timelineHours() {
 function daylightAt(route, hours) {
   const { lat, lon } = whereAt(route, hours);
   return light(sunAt(route.summary.depart + hours * HOUR)(lat, lon));
+}
+
+// What sea the boat meets `hours` after the route set out, heading `heading`
+function seaAt(route, hours, heading) {
+  const here = wavesAt(route, hours);
+  if (!here) return "waves unknown";
+  const [height, period, u, v] = here;
+  // (where the forecast's points round the boat have the waves from ways far
+  // apart, they have no one direction there)
+  return `waves ${height.toFixed(1)} m` + (period === period ? ` at ${period.toFixed(0)} s` : "") +
+    (u === u && Math.hypot(u, v) > height / 2 ? `, ${seaOn(directionFrom(u, v), heading)}` : "");
 }
 
 // Where a route is `hours` after it set out, and the wind it has there; once
@@ -2206,7 +2293,8 @@ function seek(hours) {
     ` · HDG ${String(p.heading[i]).padStart(3, "0")}° · ` +
     `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${p.motoring[i] ? "under motor" : tack}` +
     (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "") +
-    (state.show === "daylight" ? ` · ${daylightAt(route, state.hours)}` : "");
+    (state.show === "daylight" ? ` · ${daylightAt(route, state.hours)}` : "") +
+    (state.show === "waves" ? ` · ${seaAt(route, state.hours, p.heading[i])}` : "");
 
   // The angle is positive with the wind over the port side, which is drawn left
   const [x, y] = state.polarPoint(-p.twa[i], p.speed[i]);

@@ -34,7 +34,8 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 
 ## Live services
 
-The page fetches from Open-Meteo (wind, its ensembles, and currents),
+The page fetches from Open-Meteo (wind, its ensembles, and currents with the
+waves in the same request),
 OpenFreeMap (coastline, for the wind's animation), EMODnet and NOAA (depth:
 the chart, and the depths along a route), Photon (place search), and
 OpenStreetMap and OpenSeaMap tiles. The router itself needs none of them but

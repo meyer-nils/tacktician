@@ -8,7 +8,7 @@ import { latitude, mercator, readLinks } from "../mesh.js";
 import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
 import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
-import { perturbed } from "../wind.js";
+import { perturbed, readAt, readWaves } from "../wind.js";
 import { light, sunAt } from "../sun.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
@@ -469,6 +469,33 @@ const tests = {
     const changed = perturbed(forecast, difference);
     check(changed.u.every((u, i) => Math.abs(u - forecast.u[i] - 3) < 1e-6) && changed.v.every((v, i) => v === forecast.v[i]), "the difference is not added");
     near(changed.strongest, Math.hypot(12, 3), 1e-6, "strongest wind");
+  },
+
+  "the waves are read where the marine service has them, and none ashore"() {
+    // Two points by two, at two hours: the north-east one ashore, with no
+    // values, as the service answers there
+    const start = Date.UTC(2024, 5, 1), at = (series) => ({ wave_height: series[0], wave_direction: series[1], wave_period: series[2] });
+    const payload = [
+      { hourly: at([[1, 2], [0, 0], [5, 6]]) }, // from the north
+      { hourly: at([[1, 2], [90, 90], [5, 6]]) }, // from the east
+      { hourly: at([[1, 2], [0, 0], [5, 6]]) },
+      { hourly: at([[null, null], [null, null], [null, null]]) },
+    ];
+    const waves = readWaves(payload, { start, hours: [0, 1], lats: [0, 1], lons: [0, 1] });
+    check(Math.abs(waves.v[0] + 1) < 1e-6 && Math.abs(waves.u[0]) < 1e-6, "waves from the north do not run south");
+    check(Math.abs(waves.u[1] + 1) < 1e-6, "waves from the east do not run west");
+    check(Number.isNaN(waves.height[3]) && Number.isNaN(waves.height[7]), "the point ashore has waves");
+
+    // Read half an hour in, at the middle: of the three points at sea alone
+    const [height, period, shared] = readAt(waves, start + 0.5 * 3600000, ["height", "period"])(0.5, 0.5);
+    near(height, 1.5, 1e-6, "height in the middle");
+    near(period, 5.5, 1e-6, "period in the middle");
+    check(shared === 1, "the middle is not well inside");
+    check(Number.isNaN(readAt(waves, start, ["height"])(1, 1)[0]), "waves read ashore");
+    check(readAt(waves, start, ["height"])(1.5, 0.5) === null, "waves read outside the field");
+    // and a field with every point known reads as it did, straight between them
+    const wind = steady(90, 10), [u] = readAt(wind, wind.start + 3600000)(-2, 3);
+    near(u, -10, 1e-6, "the wind's eastward part");
   },
 
     "a departure outside the forecast is refused"() {
