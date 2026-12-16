@@ -159,12 +159,13 @@ export async function planFar(input, told = () => {}) {
       for (let k = 0; k < pieces; k++) places.push([way[i][0] + ((way[i + 1][0] - way[i][0]) * k) / pieces, way[i][1] + ((way[i + 1][1] - way[i][1]) * k) / pieces]);
     }
   };
+  // (water all deep enough for the boat in larger cells, whatever else: see `decode` in mesh.js)
+  const need = Math.max((await meshIndex()).depths.findIndex((depth) => depth >= minDepth), 0) + 1;
   const load = async (near) => {
-    const mesh = await loadMesh(bbox, near);
+    const mesh = await loadMesh(bbox, { ...near, deep: need });
     if (!mesh) throw new Error("No mesh here.");
     return mesh;
   };
-  const need = Math.max((await meshIndex()).depths.findIndex((depth) => depth >= minDepth), 0) + 1;
   const links = distance(start, end) > FAR ? await meshLinks().catch(() => null) : null;
   const way = links ? wayByWater(links, start, end, need) : [];
   if (way.length) {

@@ -38,7 +38,14 @@ export function latitude(y) {
 // as its shallowest; or with `best`, of the best: as deep as its deepest
 // water of known depth, else of unknown depth if it holds any water. The
 // values `land` and `unknown` are then needed.
-export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false, land = 0, unknown = 254) {
+//
+// With a class of depth `deep` given, a node that holds only water of that
+// class or deeper is read as one cell too, of its shallowest: a boat that
+// needs no more has the same water there, in fewer and larger cells. The
+// mesh is cut finer than that needs, for every boat and for an even run of
+// cell sizes; a search has less to go through without.
+export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false, land = 0, unknown = 254, deep = 0) {
+  if (deep) fine ??= () => true;
   const count = bytes.reduce((leaves, byte) => leaves + (byte === split ? 0 : 1), 0);
   // (read with `fine`, a tile may come to a small part of its cells: it is
   // read into room kept from one tile to the next, and what there is of it
@@ -59,9 +66,22 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
     let byte = bytes[at];
     top -= 4;
     const slot = stack[top], z = stack[top + 1], cx = stack[top + 2], cy = stack[top + 3];
-    const merge = byte === split && fine && !fine(z, cx, cy);
+    let merge = byte === split && fine && !fine(z, cx, cy);
     let hides = 0;
-    if (merge) {
+    if (!merge && deep && byte === split) {
+      // Water that is all `deep` or deeper, with no land in it, is read as one cell
+      let shallowest = 255, to = at;
+      for (let open = 4; open > 0 && shallowest > 0;) {
+        const below = bytes[++to];
+        if (below === split) open += 3;
+        else {
+          open--;
+          if (below === land || below === unknown || below < deep) shallowest = 0;
+          else if (below < shallowest) shallowest = below;
+        }
+      }
+      if (shallowest > 0) [at, byte, hides, merge] = [to, shallowest, shallowest, true];
+    } else if (merge) {
       // All that is below it, read through to its end
       let shallowest = 255, deepest = -1, anyLand = false, anyUnknown = false;
       for (let open = 4; open > 0;) {
@@ -232,8 +252,8 @@ const tiles = new Map();
 // The cells of the tile at the index's zoom, `x` and `y`, or null where the
 // mesh has none, being all land or outside it; as fine as `fine` allows, if
 // given, and merged for the `best` or the worst (see `decode`). The tile's
-// file is fetched once and kept.
-export async function meshTile(x, y, fine = null, best = false) {
+// file is fetched once and kept. (`deep` as for `decode`.)
+export async function meshTile(x, y, fine = null, best = false, deep = 0) {
   const { zoom, have, split, land, unknown } = await meshIndex();
   const key = `${x}/${y}`;
   if (!have.has(key)) return null;
@@ -246,12 +266,13 @@ export async function meshTile(x, y, fine = null, best = false) {
       .then((buffer) => new Uint8Array(buffer)));
     tiles.get(key).catch(() => tiles.delete(key));
   }
-  return decode(await tiles.get(key), zoom, x, y, split, fine, best, land, unknown);
+  return decode(await tiles.get(key), zoom, x, y, split, fine, best, land, unknown, deep);
 }
 
 // The mesh over a `[west, south, east, north]` box, or null if the mesh does
-// not cover all of it. With `near` given, `{ places, full, share, best }`, it
-// is fine only near those `[lat, lon]` places (see `detail` and `decode`).
+// not cover all of it. With `near` given, `{ places, full, share, best, deep }`,
+// it is fine only near those `[lat, lon]` places, if any are given, and water
+// all of the class `deep` or deeper is in larger cells (see `detail` and `decode`).
 export async function loadMesh([west, south, east, north], near = null) {
   const found = await meshIndex().catch(() => null);
   if (!found) return null;
@@ -263,14 +284,14 @@ export async function loadMesh([west, south, east, north], near = null) {
   const wanted = [];
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) wanted.push([x, y]);
   // (for each tile, only the places that can be the nearest to any of it)
-  const places = near && near.places.map(([lat, lon]) => [(lon + 180) / 360, mercator(lat)]);
+  const places = near?.places && near.places.map(([lat, lon]) => [(lon + 180) / 360, mercator(lat)]);
   const fineOn = (x, y) => {
-    if (!near) return null;
+    if (!places) return null;
     const mx = (x + 0.5) / size, my = (y + 0.5) / size, reach = 1.5 / size;
     const nearest = places.reduce((least, [px, py]) => Math.min(least, Math.hypot(mx - px, my - py)), Infinity);
     return detail(places.filter(([px, py]) => Math.hypot(mx - px, my - py) <= nearest + reach), near.full, near.share);
   };
-  const loaded = await Promise.all(wanted.map(([x, y]) => meshTile(x, y, fineOn(x, y), near?.best)));
+  const loaded = await Promise.all(wanted.map(([x, y]) => meshTile(x, y, fineOn(x, y), near?.best, near?.deep)));
   return new Mesh(found, wanted.map(([x, y], k) => [x, y, loaded[k]]));
 }
 
