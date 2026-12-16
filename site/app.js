@@ -722,6 +722,7 @@ function fitDeparture() {
     $("days").append(day);
   }
   showDeparture();
+  drawDepartureWind();
 }
 
 // Dragging shows the time; letting go, or a pause in stepping, plans the route
@@ -738,6 +739,60 @@ $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
 
 $("depart").onchange = () => plan();
+
+// The wind at the start, hour by hour over the departures the slider offers,
+// as a chart above it. It is read from a forecast the page holds that reaches
+// the start, the route's or the map's, and else from one of a few points
+// fetched for it alone.
+const startWind = { key: "", field: null }; // the points fetched for the start alone, once asked for
+async function drawDepartureWind() {
+  const box = $("depart-wind"), [lat, lon] = state.stops[0].at, model = useModel().id;
+  const covers = (field) => field?.model === model && along(field.lons, lon) !== null && along(field.lats, lat) !== null;
+  let field = [state.routeWind, state.views.wind?.field].find(covers);
+  if (!field) {
+    const key = `${model} ${lat} ${lon}`;
+    if (startWind.key !== key) {
+      startWind.key = key;
+      startWind.field = fetchWind([lon - 0.05, lat - 0.05, lon + 0.05, lat + 0.05], 2).catch(() => {
+        if (startWind.key === key) startWind.key = ""; // (to be asked again)
+        return null;
+      });
+    }
+    field = await startWind.field;
+    // (the start or the model may have changed meanwhile: that call draws)
+    if (startWind.key !== key && startWind.key) return;
+    if (!covers(field)) {
+      box.hidden = true;
+      return;
+    }
+  }
+  const hours = Number($("depart").max);
+  // Knots at each hour, held at the forecast's last beyond its end
+  const fx = along(field.lons, lon), fy = along(field.lats, lat), nx = field.lons.length, ny = field.lats.length;
+  const j = Math.min(Math.floor(fy), Math.max(ny - 2, 0)), i = Math.min(Math.floor(fx), Math.max(nx - 2, 0));
+  const a = fy - j, b = fx - i, frame = nx * ny, right = nx > 1 ? 1 : 0, up = ny > 1 ? nx : 0;
+  const at = (data, k) => {
+    const o = k * frame + j * nx + i;
+    return (data[o] * (1 - b) + data[o + right] * b) * (1 - a) + (data[o + up] * (1 - b) + data[o + up + right] * b) * a;
+  };
+  const knots = [];
+  for (let h = 0; h <= hours; h++) {
+    const t = (firstDeparture - field.start) / HOUR + h;
+    let k = 0;
+    while (k < field.hours.length - 2 && field.hours[k + 1] <= t) k++;
+    const next = Math.min(k + 1, field.hours.length - 1);
+    const g = next > k ? Math.min(Math.max((t - field.hours[k]) / (field.hours[next] - field.hours[k]), 0), 1) : 0;
+    const speed = (k2) => Math.hypot(at(field.u, k2), at(field.v, k2));
+    knots.push(speed(k) * (1 - g) + speed(next) * g);
+  }
+  const most = Math.max(...knots, 1), x = (h) => ((h / (hours || 1)) * 1000).toFixed(1), y = (value) => (100 - (value / most) * 92).toFixed(1);
+  const line = knots.map((value, h) => `${h ? "L" : "M"}${x(h)},${y(value)}`).join("");
+  const svg = box.querySelector("svg");
+  svg.querySelector(".line").setAttribute("d", line);
+  svg.querySelector(".with").setAttribute("d", `${line}L${x(hours)},100L0,100Z`);
+  box.hidden = false;
+}
+
 // The numbers of the route and the motor, as they were left on the last
 // visit: empty ones too
 const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]]];
@@ -895,6 +950,7 @@ async function loadView(kind) {
       bounds: L.latLngBounds([field.lats[0], field.lons[0]], [field.lats.at(-1), field.lons.at(-1)]),
     };
     chartWind();
+    if (kind === "wind") drawDepartureWind();
   } catch {
     // The map is usable without the animation, and the route reports its own
     // errors. The forecast service allows only so many requests a minute, so
@@ -1277,6 +1333,7 @@ function stopRouter() {
 async function plan() {
   if (!state.boat) return;
   fitModels();
+  drawDepartureWind(); // (the start may have moved, or the model changed)
   stopRouter();
   const request = ++state.request;
   // A placed pin sets how the view follows this route; anything else, as needed
@@ -1391,6 +1448,7 @@ async function planMeshLeg(request, bbox, leg, pins) {
   if (request !== state.request) return;
   state.routeWind = wind;
   state.routeCurrent = current;
+  if (k === 0) drawDepartureWind();
   const context = leg.contexts[k] = { bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), minDepth: draft };
   const found = await ask({
     ask: "mesh",
