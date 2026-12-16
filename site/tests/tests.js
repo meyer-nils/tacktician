@@ -414,6 +414,22 @@ const tests = {
     check(!offBad(route, mesh, (value) => value === LAND), "aground");
   },
 
+  "on the mesh, a waypoint is no harbour: near it the engine runs only as the wind asks"() {
+    // B three miles dead to windward of A in open water, in a wind to sail
+    // in: from a harbour the boat motors out, and sails once at sea; from a
+    // waypoint it sails from the start, and between waypoints all the way
+    const mesh = testMesh(() => DEEP, 18);
+    const from = [-1, 1], to = [-1.05, 1], motor = { motorSpeed: 5, motorWind: 3 };
+    const shown = (p) => p.motoring.map(Number).join("");
+    const harbours = meshRoute(mesh, from, to, steady(180), motor).points;
+    check(harbours.motoring[0], `does not motor out of harbour: ${shown(harbours)}`);
+    check(harbours.motoring.some((motoring, i) => !motoring && atSea(harbours, i)), `motors all the way: ${shown(harbours)}`);
+    const waypoints = meshRoute(mesh, from, to, steady(180), { ...motor, fromHarbour: false, toHarbour: false }).points;
+    check(!waypoints.motoring.some(Boolean), `motors between waypoints: ${shown(waypoints)}`);
+    const into = meshRoute(mesh, from, to, steady(180), { ...motor, fromHarbour: false }).points;
+    check(!into.motoring[0], `motors away from a waypoint: ${shown(into)}`);
+  },
+
   "on the mesh, the engine once started coming into harbour stays on to the end"() {
     // A channel one cell of the finest wide, a fifth of a mile south through
     // the land, into a lagoon with B a quarter of a mile east of its inner

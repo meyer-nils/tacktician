@@ -21,7 +21,7 @@ const POCKET = 20000; // cells of the mesh round an end, of water, that are enou
 const SHARE = 80; // cells of water are no larger than the passage over this,
 const SHORT = 100, SHORT_SHARE = 160; // or for a passage of up to so many miles, over this: finer, where that is soon searched
 const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
-export const HARBOUR = 0.5; // nautical miles from A and B within which a boat with an engine may always motor
+export const HARBOUR = 0.5; // nautical miles from a harbour, as A and B, within which a boat with an engine may always motor
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
@@ -225,13 +225,15 @@ export async function planFar(input, told = () => {}) {
 // `minDepth` metres deep and of known depth, setting out at the time `depart`:
 // in the `wind` and `current` forecast fields, for a boat of the `polar` with
 // an engine of `motorSpeed` knots that runs in wind lighter than `motorWind`
-// (and from the start, if `motoring`), losing `tackPenalty` seconds in each
+// (and from the start, if `motoring`, and always near the start and the end
+// where they are harbours: `fromHarbour` and `toHarbour`, as A and B are and
+// a waypoint between is not), losing `tackPenalty` seconds in each
 // tack or gybe, and meeting no wind stronger than `maxWind` knots or waves
 // higher than `maxWaves` metres. With `late` it may set out after the
 // forecast ends, in its last wind. How the search comes on is told to
 // `progress`. Gives the route found, whose `polish()` gives it straightened,
 // or null if that is no quicker.
-export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, maxWind = Infinity, maxWaves = Infinity, late = false, progress = null }) {
+export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, fromHarbour = true, toHarbour = true, tackPenalty = 30, minDepth = 0, maxWind = Infinity, maxWaves = Infinity, late = false, progress = null }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
     throw new RouteError("The departure is outside the forecast.");
@@ -458,14 +460,15 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   };
 
   // Whether the engine runs at a `[lat, lon]` place: in a wind too light, and
-  // always within `HARBOUR` of where the boat sets out and arrives, as in
-  // and out of a harbour
+  // always within `HARBOUR` of where the boat sets out and arrives, if those
+  // are harbours, as in and out of one (a waypoint at sea is not)
   const setOut = latLon(START);
+  const leaving = ([lat, lon]) => fromHarbour && distance([lat, lon], setOut) <= HARBOUR;
   // (a place is no nearer the end than it is north or south of it)
-  const arriving = ([lat, lon]) => Math.abs(lat - goalAt[0]) * 60 <= HARBOUR + 1e-9 && distance([lat, lon], goalAt) <= HARBOUR;
+  const arriving = ([lat, lon]) => toHarbour && Math.abs(lat - goalAt[0]) * 60 <= HARBOUR + 1e-9 && distance([lat, lon], goalAt) <= HARBOUR;
   const engine = (running, tws, hour, [lat, lon]) => {
     if (!(motorSpeed > 0)) return 0;
-    if (tws < motorWind || distance([lat, lon], setOut) <= HARBOUR || arriving([lat, lon])) return 1;
+    if (tws < motorWind || leaving([lat, lon]) || arriving([lat, lon])) return 1;
     if (!running) return 0;
     air.at(hour + STEADY_HOURS, lat, lon);
     return Math.hypot(air.u, air.v) < motorWind ? 1 : 0;
@@ -561,7 +564,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       const to = reached[from0 + k], length = lengths[from0 + k];
       const soonest = now + length / fastest;
       // (near the end the leg itself tells how the engine is left, see `power`)
-      const inbound = away[to] <= HARBOUR;
+      const inbound = toHarbour && away[to] <= HARBOUR;
       if (!inbound && !(soonest < best[4 * to + under]) && !(soonest < best[4 * to + under + 1])) continue;
       // (its course and unit vector, as `stretch` has them)
       const x = (lons[to] - lon) * 60 * Math.cos(radians((lat + lats[to]) / 2)), y = (lats[to] - lat) * 60;

@@ -1596,6 +1596,7 @@ async function plan() {
     for (let depart = departTime(); k < count; k++) {
       const leg = {
         k, depart, legs, contexts,
+        last: k === count - 1, // (whether it arrives at B: the stops between are no harbours)
         // What the leg has to say: while it is at work, or at its end
         say(text, isError = false) {
           if (text.endsWith("…")) return status(naming(k) + text);
@@ -1694,13 +1695,18 @@ async function planMeshLeg(request, bbox, leg, pins) {
   state.routeWind = wind;
   state.routeCurrent = current;
   if (k === 0) drawDepartureWind();
-  const context = leg.contexts[k] = { bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), ...limits(), minDepth: draft };
+  const context = leg.contexts[k] = {
+    bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), ...limits(), minDepth: draft,
+    // (the engine always allowed in and out of harbour, at A and B, not at a waypoint between)
+    fromHarbour: k === 0, toHarbour: leg.last,
+  };
   const found = await ask({
     ask: "mesh",
     boat: state.boat.id, pace: pace(),
     input: {
       start: pins.start, end: pins.end, depart: leg.depart, bbox, wind, current,
       tackPenalty: context.tackPenalty, motorSpeed: context.motorSpeed, motorWind: context.motorWind, minDepth: draft,
+      fromHarbour: context.fromHarbour, toHarbour: context.toHarbour,
       maxWind: context.maxWind, maxWaves: context.maxWaves,
       late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
       motoring: k > 0 && Boolean(leg.legs[k - 1].points.motoring.at(-1)), // (and under motor, if the last ended so)
@@ -2339,11 +2345,11 @@ const planPolished = (input) => ask(forRoute(input));
 // points and through the same water, setting out at `depart` after the leg
 // `before`, if any, under engine if that ended so, in `wind`
 async function routeLeg(context, depart, before, wind, plan = planPolished) {
-  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves } = context;
+  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, fromHarbour, toHarbour } = context;
   const p = route.points, end = p.lat.length - 1;
   return plan({
     start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]], bbox, minDepth: depth,
-    depart, wind, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, late: true,
+    depart, wind, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, fromHarbour, toHarbour, late: true,
     motoring: Boolean(before?.points.motoring.at(-1)),
   });
 }
