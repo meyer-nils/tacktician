@@ -22,20 +22,23 @@ hard limits, so the route can actually be sailed, tacks and all.
 - **Choose the wind model:** Open-Meteo's own choice, ECMWF, GFS, ICON or UKMO
   anywhere, and AROME, HARMONIE or MET Nordic where they reach the whole
   passage, for the two days they run.
-- **Set the options**, under Route settings: the seconds a tack or gybe costs,
-  the least depth to sail in, which starts at what the boat draws, and how
-  hard the boat is sailed, as a share of its polar's speeds. In a wind lighter
-  than you choose, the boat motors, at a speed that starts at three quarters
-  of its hull speed, and sails again once the wind is back to hold for an
-  hour; it may always motor within half a mile of A and B, in and out of
-  harbour. The map shows those stretches dashed. To keep out of heavy weather,
-  the route meets no more wind and waves than you allow, 35 knots and 5 m
-  unless you change it: it goes round them where it can, but does not wait for
-  them to pass.
-- **Play the passage back** on the timeline, or **download it as GPX**. A switch
-  there sets what the map and the chart over the timeline show: the wind, the
-  current, the waves (their height, and how they meet the boat), the depth with
-  the sea bed under the route, or the daylight.
+- **Set the options** behind the gear beside the boat: the seconds a tack or
+  gybe costs, the least depth to sail in, which starts at what the boat draws,
+  and how hard the boat is sailed, as a share of its polar's speeds. In a wind
+  lighter than you choose, the boat motors, at a speed that starts at three
+  quarters of its hull speed, and sails again once the wind is back to hold
+  for an hour; it may always motor within half a mile of A and B, in and out
+  of harbour. The map shows those stretches dashed. To keep out of heavy
+  weather, the route meets no more wind and waves than you allow, 35 knots and
+  5 m unless you change it: it goes round them where it can, but does not wait
+  for them to pass.
+- **Play the passage back** on the timeline, or **download it as GPX**. A
+  switch there sets what the map and the chart over the timeline show: the
+  wind, the current, the waves (their height, and how they meet the boat), the
+  depth with the sea bed under the route, or the daylight. On a wide screen
+  the Instruments under the settings read as the boat's would at the moment
+  played: its speeds, heading and course, the true and apparent wind, the
+  current, the waves and the depth, and its point of sail on the polar.
 - **Ask for the ensemble** to see how sure the route is: ten forecasts of the
   model's ensemble are routed between the same points, and their routes and
   arrivals shown with the route's own.

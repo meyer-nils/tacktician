@@ -1,5 +1,5 @@
-import { chartTile, depthsAt } from "./depth.js";
-import { meshIndex } from "./mesh.js";
+import { chartTile } from "./depth.js";
+import { mercator, meshIndex, meshOver } from "./mesh.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
@@ -150,7 +150,6 @@ function remember() {
     depth: $("draft").value,
     motor: [$("motor-wind").value, $("motor-speed").value],
     limits: [$("max-wind").value, $("max-waves").value],
-    settings: $("settings").open,
   }));
 }
 
@@ -412,8 +411,9 @@ listStops();
 // fingers; so a tap waits a moment for a second one before it offers, and
 // the second zooms, unless the map has just done so itself.
 const DOUBLE_TAP = 350; // milliseconds between the two taps, at the most
-let offerWasOpen = false, lastTap = 0, lastZoom = 0, offering = 0;
-map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen())));
+let offerWasOpen = false, lastTap = 0, lastZoom = 0, offering = 0, settingsClosed = 0;
+// (the click that put the route's settings away is taken as closing an offer)
+map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen()) || Date.now() - settingsClosed < 400));
 map.on("dblclick", () => (lastZoom = Date.now()));
 map.on("click", ({ latlng }) => {
   if (pointer !== "touch") return offerWasOpen || offer(latlng);
@@ -518,7 +518,7 @@ const searchPlaces = debounce(async (which) => {
   list.hidden = false;
 }, 300);
 // The map's controls sit just below the folded panel on a small screen; its
-// height changes with the messages shown, so it is followed
+// height changes with the stops, so it is followed
 new ResizeObserver(() => {
   if (!$("panel").classList.contains("open")) {
     document.documentElement.style.setProperty("--panel-folded", `${$("panel").offsetHeight}px`);
@@ -561,6 +561,7 @@ function drawPolar(curves) {
   // Seen as on the wind instrument in the cockpit: the bow points up, and a
   // point lies at the angle the wind comes from, so port tack, with the wind
   // over the port side, is on the left
+  // (the picture ends just under the circle: see its viewBox in index.html)
   const cx = 110, cy = 106, radius = 90;
   const top = Math.max(...curves.flatMap((curve) => curve.speeds));
   const ring = top > 12 ? 4 : 2;
@@ -594,8 +595,8 @@ function drawPolar(curves) {
     const [tx, ty] = point(angle, limit * 1.1);
     if (angle % 180) add("text", { x: tx, y: ty + 3, "text-anchor": "middle" }, `${Math.abs(angle)}°`);
   }
-  add("text", { x: cx - radius, y: 10 }, "port");
-  add("text", { x: cx + radius, y: 10, "text-anchor": "end" }, "starboard");
+  // (the tack the boat is on, during playback, stands out: see `seek`)
+  state.polarTacks = [add("text", { x: cx - radius, y: 10 }, "port tack"), add("text", { x: cx + radius, y: 10, "text-anchor": "end" }, "starboard tack")];
 
   curves.forEach((curve, i) => {
     // (in the colour that wind has in the shading of the map, a little
@@ -827,9 +828,22 @@ async function drawDepartureWind() {
 
 // The numbers of the route and the motor, as they were left on the last
 // visit: empty ones too
-// The route's settings stay open or folded as they were left
-$("settings").open = saved.settings === true;
-$("settings").ontoggle = () => state.boat && remember(); // (not before the boat is known: what is kept would lose it)
+// The route's settings pop up beside the gear by the boat: right of the
+// panel on a wide screen, under the gear on a small one, and within the
+// window. (A click elsewhere puts them away, and on the map does no more.)
+function placeSettings() {
+  const card = $("settings"), gear = $("settings-open").getBoundingClientRect(), wide = window.innerWidth > 720;
+  const top = wide ? gear.top - 16 : gear.bottom + 8, height = card.getBoundingClientRect().height;
+  card.style.left = `${wide ? $("panel").getBoundingClientRect().right + 12 : 8}px`;
+  card.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+}
+$("settings").addEventListener("beforetoggle", ({ newState }) => newState === "open" && placeSettings());
+$("settings").addEventListener("toggle", ({ newState }) => {
+  $("settings-open").setAttribute("aria-expanded", newState === "open");
+  if (newState === "open") placeSettings(); // (now that its height is known)
+  else settingsClosed = Date.now();
+});
+window.addEventListener("resize", () => $("settings").matches(":popover-open") && placeSettings());
 
 const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]],
   ["max-wind", left("limits")?.[0]], ["max-waves", left("limits")?.[1]]];
@@ -849,6 +863,7 @@ function chooseModel(id) {
   if (id === useModel().id) return false;
   useModel(id);
   for (const chip of $("models").children) chip.setAttribute("aria-checked", chip.value === id);
+  showModel();
   remember();
   fitDeparture();
   state.views.wind = null;
@@ -865,7 +880,33 @@ function fitModels() {
     chip.title = chip.disabled ? `${model.name} does not reach this passage. ${model.about}` : model.about;
     if (chip.disabled && model === useModel()) chooseModel(MODELS[0].id);
   }
+  showModel();
 }
+
+// The models' one line slides sideways: under a finger, and for a mouse
+// under its wheel too. It fades at an edge with more models beyond it, and
+// brings the one in use into view.
+function fadeModels() {
+  const line = $("models"), { scrollLeft, scrollWidth, clientWidth } = line;
+  line.classList.toggle("more-before", scrollLeft > 1);
+  line.classList.toggle("more-after", scrollLeft + clientWidth < scrollWidth - 1);
+}
+function showModel() {
+  const line = $("models"), chip = line.querySelector('[aria-checked="true"]');
+  if (!chip) return;
+  // (within the line alone: the panel is not to scroll for it)
+  if (chip.offsetLeft < line.scrollLeft) line.scrollLeft = chip.offsetLeft - 28;
+  else if (chip.offsetLeft + chip.offsetWidth > line.scrollLeft + line.clientWidth) line.scrollLeft = chip.offsetLeft + chip.offsetWidth - line.clientWidth + 28;
+  fadeModels();
+}
+$("models").addEventListener("scroll", fadeModels, { passive: true });
+$("models").addEventListener("wheel", (event) => {
+  const line = $("models");
+  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || line.scrollWidth <= line.clientWidth) return;
+  line.scrollLeft += event.deltaY;
+  event.preventDefault();
+}, { passive: false });
+new ResizeObserver(fadeModels).observe($("models"));
 
 useModel(left("model"));
 for (const { id, name } of MODELS) {
@@ -878,9 +919,7 @@ for (const { id, name } of MODELS) {
   chip.onclick = () => chooseModel(id) && plan();
   $("models").append(chip);
 }
-fitModels();
-// On a small screen the chips slide sideways: start with the chosen one in sight
-$("models").querySelector('[aria-checked="true"]').scrollIntoView({ block: "nearest", inline: "center" });
+fitModels(); // (which brings the chosen one into sight)
 
 // The route on show as a GPX file, named for its departure
 $("gpx").onclick = () => {
@@ -1379,6 +1418,7 @@ function showWeather() {
 
 // The line under the options: what is going on, or what went wrong. A failure
 // to plan offers to try again; anything else that changes replans by itself.
+// (It is on the timeline: with no route to show, it stands there alone.)
 function status(text, isError = false, retry = false) {
   $("status").textContent = text;
   $("status").style.removeProperty("--progress");
@@ -1391,6 +1431,13 @@ function status(text, isError = false, retry = false) {
     again.onclick = () => plan();
     $("status").append(" ", again);
   }
+  fitTimeline();
+}
+
+// The timeline is there with a route to show, or with something to say
+function fitTimeline() {
+  $("timeline").hidden = !state.route && !$("status").textContent;
+  $("timeline").classList.toggle("bare", !state.route);
 }
 
 // How far around the direct line to look, as a share of its length: wider
@@ -1459,6 +1506,10 @@ async function plan() {
   stop();
   toPlan.clearLayers();
   clearFan();
+  // The route that was on show goes, and its timeline with it: the wind on
+  // the map is that at the departure again
+  clear();
+  chartWind(true);
   // Leg by leg from stop to stop, each setting out when the one before
   // arrives: what is said of a leg is kept, and all of it shown at the end
   const count = state.stops.length - 1, legs = [], said = [], contexts = [];
@@ -1507,9 +1558,9 @@ async function plan() {
   }
 }
 
-// Says on the status what the finished plan has to say of the route on show:
-// what its legs said, whether it sails on past the end of the forecast, in
-// its last wind, and then `more`, if there is more
+// Says, once the planning is done, what the finished plan has to say of the
+// route on show: what its legs said, whether it sails on past the end of the
+// forecast, in its last wind, and then `more`, if there is more
 function sayPlan(more = "") {
   const end = forecastRange()[1];
   status([
@@ -1614,8 +1665,12 @@ function clear() {
   state.route = null;
   routeLayer.clearLayers();
   showLegend();
-  $("timeline").hidden = true;
+  fitTimeline();
+  $("gauges").hidden = true;
+  $("g-clock").textContent = "";
   if (state.polarDot) state.polarDot.setAttribute("visibility", "hidden");
+  for (const label of state.polarTacks ?? []) label.classList.remove("on");
+  $("polar").classList.remove("motoring");
 }
 
 function show(route) {
@@ -1699,7 +1754,7 @@ function show(route) {
     ...(s.motorHours > 0 ? [["Under motor", span(s.motorHours)]] : []),
   ];
   $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-  $("timeline").hidden = false;
+  fitTimeline();
 
   const bounds = L.latLngBounds(line);
   // The view follows the route as the last change to the pins asked: after a
@@ -1711,22 +1766,47 @@ function show(route) {
   seek(0);
 }
 
-// The depth of the water along a route, at points evenly spread over its
-// time: asked for once, with the chart drawn again when it comes
-const profiles = new WeakMap(); // route -> depths in metres, or null while or where there are none
-const PROFILE_POINTS = 120;
-function profile(route) {
-  if (!profiles.has(route)) {
-    profiles.set(route, null);
-    const total = route.summary.hours;
-    const points = Array.from({ length: PROFILE_POINTS + 1 }, (_, i) => whereAt(route, (i / PROFILE_POINTS) * total))
-      .map(({ lat, lon }) => [lat, lon]);
-    depthsAt(points).then(
-      (depths) => profiles.set(route, depths),
-      () => profiles.set(route, false),
-    ).then(() => state.route === route && drawTrace());
+// The sea bed along a route, as the router has it: the mesh of the tiles it
+// passes over, asked for once (null while it is, false if it cannot be had),
+// with the chart drawn and the instruments read again when it comes
+const seabeds = new WeakMap(); // route -> mesh
+const SEABED_STEP = 0.05; // degrees, at the most, between the places along the route whose tiles are asked for
+function seabed(route) {
+  if (!seabeds.has(route)) {
+    seabeds.set(route, null);
+    const p = route.points, places = [];
+    for (let i = 0; i < p.lat.length; i++) {
+      const last = i + 1 === p.lat.length, steps = last ? 1 : Math.ceil(Math.max(Math.abs(p.lat[i + 1] - p.lat[i]), Math.abs(p.lon[i + 1] - p.lon[i])) / SEABED_STEP);
+      for (let k = 0; k < steps; k++) {
+        const f = last ? 0 : k / steps;
+        places.push([p.lat[i] + ((p.lat[i + 1] ?? p.lat[i]) - p.lat[i]) * f, p.lon[i] + ((p.lon[i + 1] ?? p.lon[i]) - p.lon[i]) * f]);
+      }
+    }
+    meshOver(places).then(
+      (mesh) => seabeds.set(route, mesh),
+      () => seabeds.set(route, false),
+    ).then(() => {
+      if (state.route !== route) return;
+      drawTrace();
+      seek(state.hours); // (for the depth on the instruments)
+    });
   }
-  return profiles.get(route);
+  return seabeds.get(route);
+}
+
+// The depth under the boat `hours` after a route set out, as the router's
+// class of depth there: `[least, most]` metres, the shallowest within some
+// way of the place in that band (`most` Infinity in the deepest, nil on
+// land); null while the sea bed is asked for, or where the depth is not known
+function bandAt(route, hours) {
+  const mesh = seabed(route);
+  if (!mesh) return null;
+  const { lat, lon } = whereAt(route, hours), cell = mesh.at((lon + 180) / 360, mercator(lat));
+  if (cell < 0) return null;
+  const value = mesh.value[cell];
+  if (value === mesh.land) return [0, 0];
+  if (value === mesh.unknown) return null;
+  return [mesh.depths[value - 1], mesh.depths[value] ?? Infinity];
 }
 
 // The small chart above the timeline, of what the switch beside it says: the
@@ -1808,18 +1888,21 @@ function drawTrace() {
     y = (value) => 50 - (value / most) * 46;
     floor = (value) => Math.max(value, 0);
   } else {
-    // The sea bed, deeper further down; very deep water runs off the foot
-    // of the chart, so that the shallows keep their shape
-    const depths = profile(route), draft = minDepth();
-    values = depths || [0, 0];
-    xs = values.map((_, i) => (i / (values.length - 1)) * (total / all) * 1000);
-    const known = values.filter((depth) => depth !== null);
-    const most = Math.max(Math.min(Math.max(...known, 1), Math.max(50, 10 * draft)), draft * 1.5);
-    y = (value) => 4 + (Math.min(value ?? 0, most) / most) * 96;
+    // The sea bed, deeper further down, at points evenly spread over the
+    // passage's time, as the router's classes of depth have it: the
+    // shallowest of the band, and the deepest band, of 20 m and more, at the
+    // foot of the chart
+    const ready = seabed(route), draft = minDepth(), SAMPLES = 240;
+    const most = Math.max((ready ? ready.depths.at(-1) : 20) * 1.25, draft * 1.5);
+    values = !ready ? [] : Array.from({ length: SAMPLES + 1 }, (_, k) => {
+      const band = bandAt(route, (k / SAMPLES) * total);
+      return !band ? 0 : band[1] === Infinity ? most : band[0];
+    });
+    xs = values.map((_, k) => (k / SAMPLES) * (total / all) * 1000);
+    y = (value) => 4 + (Math.min(value, most) / most) * 96;
     svg.querySelector(".zero").setAttribute("y1", y(draft));
     svg.querySelector(".zero").setAttribute("y2", y(draft));
-    svg.querySelector(".zero").style.display = draft && depths ? "" : "none";
-    if (!depths) values = [];
+    svg.querySelector(".zero").style.display = draft && ready ? "" : "none";
   }
   const at = (value, i) => `${xs[i].toFixed(1)},${y(value).toFixed(1)}`;
   // The area between the line and the base, split where it crosses it
@@ -1855,16 +1938,56 @@ function daylightAt(route, hours) {
   return light(sunAt(route.summary.depart + hours * HOUR)(lat, lon));
 }
 
-// What sea the boat meets `hours` after the route set out, heading `heading`
-function seaAt(route, hours, heading) {
-  const here = wavesAt(route, hours);
-  if (!here) return "waves unknown";
-  const [height, period, u, v] = here;
-  // (where the forecast's points round the boat have the waves from ways far
-  // apart, they have no one direction there)
-  return `waves ${height.toFixed(1)} m` + (period === period ? ` at ${period.toFixed(0)} s` : "") +
-    (u === u && Math.hypot(u, v) > height / 2 ? `, ${seaOn(directionFrom(u, v), heading)}` : "");
+// The instruments, where they are on show, at the moment on the timeline,
+// with the boat on the `i`th leg of the `route`: as the gauges in its
+// cockpit would read
+const wideScreen = window.matchMedia("(min-width: 721px)"); // (where the instruments have a place)
+function readGauges(route, i) {
+  if (!wideScreen.matches) return;
+  const p = route.points, hours = state.hours;
+  const html = (id, text) => ($(id).innerHTML = text);
+  const knots = (value) => `${value.toFixed(1)}<small> kn</small>`;
+  const bearing = (degrees) => `${String(Math.round(((degrees % 360) + 360) % 360) % 360).padStart(3, "0")}°`;
+  // (an angle off the bow, positive with the wind over the port side)
+  const off = (angle) => `${Math.round(Math.abs(angle))}°<small> ${angle > 0 ? "P" : "S"}</small>`;
+  html("g-stw", knots(p.speed[i]));
+  html("g-sog", knots(p.sog[i]));
+  html("g-hdg", bearing(p.heading[i]));
+  // The course over the ground: along the leg
+  const north = p.lat[i + 1] - p.lat[i], east = (p.lon[i + 1] - p.lon[i]) * Math.cos((p.lat[i] * Math.PI) / 180);
+  html("g-cog", bearing((Math.atan2(east, north) * 180) / Math.PI));
+  html("g-tws", knots(p.tws[i]));
+  html("g-twa", off(p.twa[i]));
+  // The wind the boat feels: the true wind, less the boat's own way through
+  // the water
+  const a = (Math.abs(p.twa[i]) * Math.PI) / 180, across = p.tws[i] * Math.sin(a), ahead = p.tws[i] * Math.cos(a) + p.speed[i];
+  html("g-aws", knots(Math.hypot(across, ahead)));
+  html("g-awa", off(Math.sign(p.twa[i]) * ((Math.atan2(across, ahead) * 180) / Math.PI)));
+  html("g-twd", bearing(p.twd[i]));
+  const along = p.along[i];
+  html("g-current", `${Math.abs(along) < 0.05 ? "" : along > 0 ? "+" : "−"}${Math.abs(along).toFixed(1)}<small> kn</small>`);
+  const sea = wavesAt(route, hours);
+  html("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
+  // (as the router's class of depth there: a band, the shallowest about in it)
+  const band = bandAt(route, hours);
+  html("g-depth", !seabed(route) ? "–" : !band ? "?" : band[1] === Infinity ? `&gt; ${band[0]}<small> m</small>`
+    : band[1] > 0 ? `${band[0]}–${band[1]}<small> m</small>` : "–");
+  // Over them, the moment they read; under them, whether the boat has arrived
+  // or sails on past the forecast, in what light, and the waves' period and
+  // how they meet the boat (the tack, and the engine, are the polar's to show)
+  const [height, period, u, v] = sea ?? [];
+  const waves = sea && [period === period && `${period.toFixed(0)} s`, u === u && Math.hypot(u, v) > height / 2 && seaOn(directionFrom(u, v), p.heading[i])]
+    .filter(Boolean).join(" ");
+  const time = route.summary.depart + hours * HOUR;
+  $("g-clock").textContent = clock.format(new Date(time));
+  const note = [
+    hours >= route.summary.hours && timelineHours() > route.summary.hours ? "arrived, the ensemble sails on" : time >= forecastRange()[1] && "beyond the forecast",
+    daylightAt(route, hours), waves && `waves ${waves}`,
+  ].filter(Boolean).join(" · ");
+  $("g-note").textContent = note[0].toUpperCase() + note.slice(1);
+  $("gauges").hidden = false;
 }
+wideScreen.addEventListener("change", () => seek(state.hours));
 
 // Where a route is `hours` after it set out, and the wind it has there; once
 // it has arrived, its end
@@ -2308,17 +2431,12 @@ function seek(hours) {
     member.boatShape.setAttribute("transform", `rotate(${heading})`);
   }
 
-  const twa = Math.round(Math.abs(p.twa[i]));
-  const tack = p.twa[i] > 0 ? "port tack" : "starboard tack";
   $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
-  $("now").textContent = arrived ? "arrived · the ensemble sails on" :
-    // Over the ground, as the route is coloured, then through the water
-    `SOG ${p.sog[i].toFixed(1)} · STW ${p.speed[i].toFixed(1)} kn` +
-    ` · HDG ${String(p.heading[i]).padStart(3, "0")}° · ` +
-    `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${p.motoring[i] ? "under motor" : tack}` +
-    (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "") +
-    (state.show === "daylight" ? ` · ${daylightAt(route, state.hours)}` : "") +
-    (state.show === "waves" ? ` · ${seaAt(route, state.hours, p.heading[i])}` : "");
+  // Beside the clock, what the instruments do not tell: that the boat has
+  // arrived, or sails on in the forecast's last wind
+  $("now").textContent = arrived ? "arrived · the ensemble sails on"
+    : route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? "beyond the forecast" : "";
+  readGauges(route, i);
 
   // The angle is positive with the wind over the port side, which is drawn left
   const [x, y] = state.polarPoint(-p.twa[i], p.speed[i]);
@@ -2330,6 +2448,10 @@ function seek(hours) {
   state.polarDot.setAttribute("cx", x);
   state.polarDot.setAttribute("cy", y);
   state.polarDot.setAttribute("visibility", "visible");
+  // and the tack it is on; under motor the polar, which it does not sail by, is grey
+  state.polarTacks.forEach((label, side) => label.classList.toggle("on", !p.motoring[i] && (p.twa[i] > 0) === (side === 0)));
+  $("polar").classList.toggle("motoring", Boolean(p.motoring[i]));
+  $("polar").setAttribute("aria-label", p.motoring[i] ? "Polar diagram of the boat, under motor" : "Polar diagram of the boat");
 
   followWind();
 }

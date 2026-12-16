@@ -79,7 +79,7 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
 /* The small pictures on the buttons: lines of one weight, in the button's colour */
 .icon { display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .icon.solid { fill: currentColor; stroke-width: 2; }
-.waypoint .side, .when button, #play { display: grid; place-items: center; padding: 0; }
+.waypoint .side, #settings-open, .when button, #play { display: grid; place-items: center; padding: 0; }
 
 .pin {
   display: grid;
@@ -96,7 +96,7 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
 .pin.end { background: var(--ink); }
 .pin.via { background: #6b7785; }
 
-.waypoint .side {
+.waypoint .side, #settings-open {
   position: absolute;
   top: 3px;
   right: -42px;
@@ -109,7 +109,7 @@ header h1 { display: flex; gap: 9px; align-items: center; margin: 0 0 14px; font
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-.waypoint .side:hover { color: var(--ink); }
+.waypoint .side:hover, #settings-open:hover { color: var(--ink); }
 
 .field { display: block; margin-bottom: 12px; }
 .field > span {
@@ -179,6 +179,17 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    small screen shows them with the panel folded. */
 #model { width: calc(100% + 44px); margin: 10px 0 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+/* The models take one line, which slides sideways, under a finger or a
+   wheel; it fades at an edge with more beyond it */
+/* (positioned, for the models' places along it to be told from its start) */
+#models { position: relative; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+#models::-webkit-scrollbar { display: none; }
+#models.more-after { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+#models.more-before { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+#models.more-before.more-after {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
 .chips button {
   padding: 4px 9px;
   font: inherit;
@@ -235,43 +246,52 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #boat-list li small, .place-list li small { display: block; color: var(--muted); }
 #boat-list li.empty, .place-list li.empty { color: var(--muted); cursor: default; }
 
-/* The settings of the route, folded away: their defaults do for most
-   passages. Their heading reads as the panel's others, with an arrowhead
-   of the icons' lines, down to open and up to fold. */
-#settings { margin-bottom: 12px; }
-#settings > summary {
-  display: flex;
-  align-items: center;
-  padding: 4px 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
+/* The settings of the route, which do for most passages as they are: a card
+   that pops up beside the gear by the boat, placed by the page (see
+   `placeSettings`), and is put away by a click elsewhere */
+#settings {
+  width: 316px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding: 16px 20px 14px;
+  margin: 0;
+  overflow-y: auto;
+  inset: auto;
+  color: var(--ink);
+  background: var(--surface);
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
-#settings > summary::-webkit-details-marker { display: none; }
-#settings > summary::after {
-  width: 6px;
-  height: 6px;
-  margin: 0 0 3px 8px;
-  content: "";
-  border: solid currentColor;
-  border-width: 0 1.6px 1.6px 0;
-  transform: rotate(45deg);
-}
-#settings[open] > summary { margin-bottom: 8px; }
-#settings[open] > summary::after { margin-bottom: -3px; transform: rotate(-135deg); }
-#settings > summary:hover { color: var(--ink); }
+#settings::backdrop { background: none; }
+#settings h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#settings .credit { margin: 0; } /* (at its foot, under the last field's own margin) */
+/* The gear, beside the boat as the buttons beside the stops are */
+.boat-row { position: relative; padding-right: 44px; }
+#settings-open { top: calc(50% - 14px); right: 2px; }
+#settings-open[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
 
-#polar-box { padding-top: 12px; margin: 12px 0; border-top: 1px solid var(--line); }
-#polar-box h2 {
+/* The instruments: the boat at the moment on the timeline, as the gauges
+   in its cockpit would read, over its polar. A panel of their own, under
+   the settings on a wide screen (see the foot of this sheet). */
+#instruments h2 {
+  display: flex;
+  align-items: baseline;
   margin: 0 0 8px;
-  padding: 4px 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
+/* (the moment they read, from the timeline) */
+#g-clock { margin-left: auto; font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#gauges[hidden] { display: none; }
+#gauges dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 6px; margin: 0 0 8px; }
+#gauges dt { font-size: 10.5px; color: var(--muted); }
+#gauges dd { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#gauges dd small { font-size: 10.5px; font-weight: 400; color: var(--muted); }
+#g-note { margin: 0 0 6px; overflow: hidden; font-size: 12px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+/* (the polar no taller than a short screen has room for, kept to its shape) */
+#instruments #polar { max-height: 28vh; margin: 0 auto; }
 
 
 
@@ -309,7 +329,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-radius: 2px;
 }
 #map { cursor: crosshair; }
-#status { margin: 0; font-size: 13px; color: var(--muted); }
+/* What the planning has to say, on the timeline under the passage's figures */
+#status { flex: 0 0 100%; margin: -4px 0 0 6px; font-size: 13px; color: var(--muted); }
 #status.error { color: var(--danger); }
 #status:empty { display: none; }
 
@@ -317,6 +338,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .credit { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
 .credit a { color: inherit; }
 #polar text { font-size: 10px; fill: var(--muted); }
+#polar text.on { font-weight: 600; fill: var(--ink); } /* (the tack the boat is on) */
+/* Under motor the boat does not sail by its polar: grey */
+#polar { transition: filter 0.2s, opacity 0.2s; }
+#polar.motoring { opacity: 0.5; filter: grayscale(1); }
 
 /* Timeline */
 
@@ -366,6 +391,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-top: 1px solid var(--line);
 }
 #stats::-webkit-scrollbar { display: none; }
+/* With no route to show, the planning's word alone */
+#timeline.bare > :not(#status) { display: none; }
+#timeline.bare #status { margin: 0 0 0 6px; }
 #stats > div { flex: none; }
 #stats dt { font-size: 11px; color: var(--muted); white-space: nowrap; }
 /* (the figures are as loud as the time under the slider, and no louder) */
@@ -589,21 +617,58 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .leaflet-popup-content { margin: 10px; }
 .leaflet-popup-content-wrapper { border-radius: 12px; }
 
+/* On a wide screen the panels stand in a column at the left: the plan's
+   settings at the top, and the instruments at the foot, which keep their
+   size while the settings scroll in what room is left. Between them the map
+   is the map's.
+   (On a small screen the settings are as they were, and the instruments
+   wait for a place.) */
+#side { display: contents; }
+#instruments { display: none; }
+@media (min-width: 721px) {
+  #side {
+    position: fixed;
+    top: 16px;
+    bottom: 16px;
+    left: 16px;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    justify-content: space-between;
+    width: 316px;
+    pointer-events: none;
+  }
+  #side > * { pointer-events: auto; }
+  /* (the moment on the timeline is the instruments' to tell) */
+  .readout { display: none; }
+  /* (positioned still, for what lies over it, as the lists of boats and places) */
+  #panel { position: relative; top: 0; left: 0; flex: 0 1 auto; width: auto; min-height: 0; max-height: none; }
+  #instruments {
+    display: block;
+    flex: none;
+    padding: 14px 20px 12px;
+    background: var(--surface);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+}
+
 /* Shown on small screens only, to fold the panel open */
 #more { display: none; }
 
 @media (max-width: 720px) {
   /* Open, the panel scrolls within itself, and a swipe in it does not move the map */
   #panel { top: 0; right: 0; left: 0; width: auto; max-height: 70%; padding: 14px 16px; overscroll-behavior: contain; border-radius: 0 0 var(--radius) var(--radius); }
-  /* Folded, the panel keeps to the passage and any message, and leaves the
-     map free; the rest opens below on demand */
+  /* Folded, the panel keeps to the passage, and leaves the map free; the
+     rest opens below on demand */
   #panel:not(.open) .extra { display: none; }
   #panel:not(.open) .waypoints { margin-bottom: 0; border-bottom: 0; }
-  /* The models take one line, which slides sideways under a finger */
+  /* The settings as wide as the screen, under the gear */
+  #settings { width: calc(100vw - 16px); }
+  /* The models without their heading */
   #model > span { display: none; }
   #model { margin-top: 6px; }
-  #models { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  #models::-webkit-scrollbar { display: none; }
   #more {
     display: block;
     width: calc(100% + 44px); /* across the room kept for the swap button */

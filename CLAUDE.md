@@ -35,15 +35,15 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 ## Live services
 
 The page fetches from Open-Meteo (wind, its ensembles, and currents with the
-waves in the same request),
-OpenFreeMap (coastline, for the wind's animation), EMODnet and NOAA (depth:
-the chart, and the depths along a route), Photon (place search), and
-OpenStreetMap and OpenSeaMap tiles. The router itself needs none of them but
-the forecast: it plans on the mesh in `site/data/mesh/`, and only where the
-mesh reaches. Open-Meteo's free quota is 600 points a minute, 5,000 an
-hour and 10,000 a day per network, so repeated automated test runs can exhaust
-it for hours; an ensemble counts every one of its thirty to fifty forecasts.
-Prefer standing in for the forecast when testing many routes.
+waves in the same request), OpenFreeMap (coastline, for the wind's animation),
+EMODnet and NOAA (the depth chart on the map; the depths along a route are the
+mesh's), Photon (place search), and OpenStreetMap and OpenSeaMap tiles. The
+router itself needs none of them but the forecast: it plans on the mesh in
+`site/data/mesh/`, and only where the mesh reaches. Open-Meteo's free quota is
+600 points a minute, 5,000 an hour and 10,000 a day per network, so repeated
+automated test runs can exhaust it for hours; an ensemble counts every one of
+its thirty to fifty forecasts. Prefer standing in for the forecast when
+testing many routes.
 
 The areas of the regional wind models in `site/wind.js` were measured against
 Open-Meteo in December 2026, by asking each model alone for single points: it

@@ -295,6 +295,18 @@ export async function loadMesh([west, south, east, north], near = null) {
   return new Mesh(found, wanted.map(([x, y], k) => [x, y, loaded[k]]));
 }
 
+// The mesh as it is, in full, on the tiles that some `[lat, lon]` places are
+// on: for the page, to read the depths along a route as the router has them
+export async function meshOver(places) {
+  const found = await meshIndex(), size = 2 ** found.zoom, tiles = new Map();
+  for (const [lat, lon] of places) {
+    const x = Math.floor(((lon + 180) / 360) * size), y = Math.floor(mercator(lat) * size);
+    tiles.set(`${x}/${y}`, [x, y]);
+  }
+  const wanted = [...tiles.values()], loaded = await Promise.all(wanted.map(([x, y]) => meshTile(x, y)));
+  return new Mesh(found, wanted.map(([x, y], k) => [x, y, loaded[k]]));
+}
+
 // The cells of some tiles of the mesh, numbered one after the other; a tile
 // given no cells is all land
 export class Mesh {

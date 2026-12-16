@@ -1,12 +1,9 @@
-// Water depth for the map: a chart of the depths, and the depth at points
-// along a route, from NOAA's global mosaic of depth models. Its grid is ETOPO
-// 2022, a point about every 450 m, with finer surveys along some coasts, those
-// of the United States above all. (The router has its own depths, in the mesh.)
+// The depth chart on the map, where EMODnet's has no data: NOAA's global
+// mosaic of depth models, ETOPO 2022, a point about every 450 m, with finer
+// surveys along some coasts, those of the United States above all. (The
+// depths along a route are the router's own, from its mesh.)
 
 const NOAA = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage";
-const TIMEOUT_MS = 20000;
-
-export class DepthError extends Error {}
 
 // The address of a tile of a depth chart from NOAA's mosaic, for a map in
 // web Mercator: 256 pixels square, the depths in `colors` that run evenly
@@ -60,32 +57,4 @@ function paintRule(colors, steps) {
       },
     },
   });
-}
-
-// The depth of the water in metres at each of some `[lat, lon]` points, from
-// NOAA's mosaic: nil on land, and null where it has no data
-export async function depthsAt(points) {
-  const query = new URLSearchParams({
-    geometry: JSON.stringify({
-      points: points.map(([lat, lon]) => [Number(lon.toFixed(5)), Number(lat.toFixed(5))]),
-      spatialReference: { wkid: 4326 },
-    }),
-    geometryType: "esriGeometryMultipoint",
-    returnFirstValueOnly: true,
-    f: "json",
-  });
-  let samples;
-  try {
-    const response = await fetch(`${NOAA.replace(/exportImage$/, "getSamples")}?${query}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    ({ samples } = await response.json());
-  } catch {
-    // (told below)
-  }
-  if (!Array.isArray(samples)) throw new DepthError("Could not load the depth data.");
-  const depths = new Array(points.length).fill(null);
-  for (const { locationId, value } of samples) {
-    const elevation = Number(value);
-    if (value !== "NoData" && Number.isFinite(elevation)) depths[locationId] = Math.max(-elevation, 0);
-  }
-  return depths;
 }
