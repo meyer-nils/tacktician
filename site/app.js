@@ -328,6 +328,7 @@ function place(which, latlng, name = "") {
 // the map: drawn afresh whenever a stop is added or taken away, or they swap
 function listStops() {
   markers.forEach((marker) => marker.remove());
+  fields.forEach(({ list }) => list.remove()); // (the lists of places found, kept apart from their rows: see `dropBelow`)
   const side = (text, title, onclick) => {
     const button = document.createElement("button");
     Object.assign(button, { type: "button", className: "side", innerHTML: text, title, onclick });
@@ -356,7 +357,8 @@ function listStops() {
       if (fields[which]?.field === field) label(which);
     });
     field.addEventListener("keydown", (event) => event.key === "Escape" && field.blur());
-    row.append(badge, name, field, list);
+    row.append(badge, name, field);
+    document.body.append(list);
     // Beside the rows: the swap at the start, the way to take a waypoint
     // away, and at the end the way to add one
     if (which === 0) {
@@ -533,10 +535,10 @@ const searchPlaces = debounce(async (which) => {
   dropBelow(list, field.parentElement, 44);
 }, 300);
 
-// A list of choices under its field, over the map: not within the panel,
-// which would cut off what reaches out of it where it scrolls. It is placed
-// by the field's place on the screen, `wider` than what it hangs from by so
-// many pixels, and moved with it.
+// A list of choices under its field, over the map: kept out of the panel,
+// which would cut off what reaches out of it, as a child of the page's body.
+// It is placed by the field's place on the screen, `wider` than what it hangs
+// from by so many pixels, and moved with it.
 function dropBelow(list, under, wider = 0) {
   list.under = [under, wider];
   const box = under.getBoundingClientRect(), top = box.bottom + 2;
