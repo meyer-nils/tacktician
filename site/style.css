@@ -170,8 +170,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #depart-wind[hidden] { display: none; }
 #depart-wind svg { position: absolute; bottom: 0; left: 0; display: block; width: 100%; height: 26px; overflow: visible; }
 #depart-wind path { vector-effect: non-scaling-stroke; }
-#depart-wind .line { fill: none; stroke: #4a5a6c; stroke-width: 1.3; }
-#depart-wind .with { fill: #4a5a6c; fill-opacity: 0.16; }
+/* (coloured along by the light at the start: yellow by day, grey by night) */
+#depart-wind .line { fill: none; stroke: url(#depart-light); stroke-width: 1.3; }
+#depart-wind .with { fill: url(#depart-light); fill-opacity: 0.22; }
 #days { position: relative; height: 14px; margin: 0 8px; font-size: 10px; color: var(--muted); }
 /* The weather models as a row of chips, the one in use filled. They sit
    with the passage, across the room kept for the swap button, so that a
@@ -359,25 +360,20 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #trace.current .with { fill: #10a0b8; fill-opacity: 0.28; }
 #trace.current .against { fill: #d9443a; fill-opacity: 0.22; }
 #trace.current .zero { visibility: visible; }
+/* The sun's altitude where the boat is: day above the line, night below */
+#trace.daylight .line { stroke: #8a6a12; }
+#trace.daylight .with { fill: #f2c14e; fill-opacity: 0.4; }
+#trace.daylight .against { fill: #0b1a33; fill-opacity: 0.28; }
+#trace.daylight .zero { visibility: visible; }
 /* The sea bed under the route, and the least depth to sail in as a line */
 #trace.depth .line { stroke: #8a6d3b; }
 #trace.depth .with { fill: #b89a62; fill-opacity: 0.45; }
 #trace.depth .zero { visibility: visible; stroke: var(--danger); stroke-dasharray: 4 3; }
-/* Over the chart: the switch for what it and the map show, then the range
-   of that over the passage */
+/* Over the chart: the switch for what it and the map show */
 #trace-head { position: absolute; top: -7px; right: 0; left: -6px; display: flex; gap: 8px; align-items: center; }
 #show { flex: none; flex-wrap: nowrap; }
 #show button { padding: 2px 7px; font-size: 11px; }
-#trace-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+#optimize { margin-left: auto; }
 /* The actions on the route, at the far end from the switch: its best
    departure, its ensemble, the route as a file, and the plan as a link */
 #gpx, #share, #ensemble, #optimize {
@@ -614,14 +610,13 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   #now { display: none; }
   /* Over the chart there is room for the switch and the two actions as
      pictures alone; the ensemble under way still counts its routes */
-  #trace-label, #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
+  #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
   /* The two pictures are large enough for a finger, which may land a little
      above or beside them; the switch slides sideways where the screen is
      too narrow for all of it */
   #show { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   #show::-webkit-scrollbar { display: none; }
   #gpx, #share, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
-  #optimize { margin-left: auto; }
   #gpx svg, #share svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }
 }
 

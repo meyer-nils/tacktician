@@ -5,6 +5,7 @@ import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
 import { distance, join, NoRouteError, region, RouteError } from "./router.js";
 import { fromLink, toLink } from "./share.js";
+import { light, sunAt } from "./sun.js";
 import { covers, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
@@ -67,8 +68,9 @@ const state = {
   routeWind: null, // the forecast the route on show was planned with
   routeCurrent: null, // and the currents
   // What the map and the chart over the timeline show: by default the wind as
-  // particles alone and no chart, or the wind, the current or the depth in full
-  show: ["wind", "current", "depth"].includes(saved.show) ? saved.show : "default",
+  // particles alone and no chart, or the wind, the current, the depth or the
+  // daylight in full
+  show: ["wind", "current", "depth", "daylight"].includes(saved.show) ? saved.show : "default",
   flowLand: null, // the land in view, to keep the currents off it
   flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
@@ -225,11 +227,12 @@ if (state.show === "depth") depthLayer.addTo(map);
 
 // One switch, on the timeline, says what the map and the chart over the
 // timeline show: the wind or the current, as particles that move with it over
-// a shading by its strength, or the depth. By default the map has the wind's
+// a shading by its strength, the depth, or the daylight, as a shading of the
+// night over the wind's particles. By default the map has the wind's
 // particles alone, and there is no chart.
-const flowKind = () => ({ default: "wind", wind: "wind", current: "current" })[state.show] ?? null; // what the particles follow
+const flowKind = () => ({ default: "wind", wind: "wind", current: "current", daylight: "wind" })[state.show] ?? null; // what the particles follow
 const needs = (kind) => flowKind() === kind;
-for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current", "Current"], ["depth", "Depth"]]) {
+for (const [value, text] of [["default", "Default"], ["wind", "Wind"], ["current", "Current"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -731,9 +734,13 @@ function step(hours) {
   const slider = $("depart");
   slider.value = hours === null ? soonest : Number(slider.value) + hours;
   showDeparture();
+  if (!state.route) followWind(); // (the map shows the departure's moment)
   replan();
 }
-$("depart").oninput = showDeparture;
+$("depart").oninput = () => {
+  showDeparture();
+  if (!state.route) followWind(); // (the map shows the departure's moment)
+};
 $("earlier").onclick = () => step(-1);
 $("later").onclick = () => step(1);
 $("soonest").onclick = () => step(null);
@@ -788,6 +795,17 @@ async function drawDepartureWind() {
   const most = Math.max(...knots, 1), x = (h) => ((h / (hours || 1)) * 1000).toFixed(1), y = (value) => (100 - (value / most) * 92).toFixed(1);
   const line = knots.map((value, h) => `${h ? "L" : "M"}${x(h)},${y(value)}`).join("");
   const svg = box.querySelector("svg");
+  // The light at the start, every quarter of an hour: the sun's colour by
+  // day, grey from the end of civil twilight on, and between them a blend
+  const sunny = [214, 160, 20], dark = [74, 90, 108], stops = [];
+  for (let q = 0; q <= hours * 4; q++) {
+    const f = Math.min(Math.max((sunAt(firstDeparture + q * HOUR / 4)(lat, lon) + 6) / 6, 0), 1);
+    const stop = document.createElementNS("http://www.w3.org/2000/svg", "stop");
+    stop.setAttribute("offset", (q / (hours * 4 || 1)).toFixed(4));
+    stop.setAttribute("stop-color", `rgb(${sunny.map((value, c) => Math.round(dark[c] + (value - dark[c]) * f)).join(",")})`);
+    stops.push(stop);
+  }
+  svg.querySelector("#depart-light").replaceChildren(...stops);
   svg.querySelector(".line").setAttribute("d", line);
   svg.querySelector(".with").setAttribute("d", `${line}L${x(hours)},100L0,100Z`);
   box.hidden = false;
@@ -1079,7 +1097,11 @@ const SHADE_RGB = SHADE_COLORS.map((color) => [1, 3, 5].map((at) => parseInt(col
 // (the shading's colours a quarter of the way to the ink, for the polar diagram)
 const POLAR_COLORS = SHADE_RGB.map((rgb) =>
   `#${rgb.map((value, c) => Math.round(value * 0.75 + [0x16, 0x20, 0x2b][c] * 0.25).toString(16).padStart(2, "0")).join("")}`);
-map.getPane("shade").style.opacity = 0.4;
+// The night: as dark as it gets when the sun is `NIGHT_DEPTH` degrees below
+// the horizon, the end of astronomical twilight, and clear from the horizon up
+const NIGHT_RGB = [11, 26, 51], NIGHT_DEPTH = 18;
+const NIGHT_COLORS = [0, 1 / 3, 2 / 3, 1].map((alpha) => `rgba(${NIGHT_RGB.join(",")},${alpha})`);
+const NIGHT_STEPS = [0, -6, -12, -18];
 const shadeCanvas = L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("shade"));
 
 // Shades the map by the strength of the wind or the current at the moment on
@@ -1087,8 +1109,9 @@ const shadeCanvas = L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane(
 // the browser stretches smoothly over the view
 function drawShade() {
   const kind = state.show;
-  shadeCanvas.hidden = !(kind in SHADE_STEPS);
+  shadeCanvas.hidden = !(kind in SHADE_STEPS) && kind !== "daylight";
   if (shadeCanvas.hidden) return;
+  map.getPane("shade").style.opacity = kind === "daylight" ? 0.55 : 0.4;
   const size = map.getSize();
   const columns = Math.ceil(size.x / SHADE_STEP) + 1, rows = Math.ceil(size.y / SHADE_STEP) + 1;
   if (shadeCanvas.width !== columns || shadeCanvas.height !== rows) {
@@ -1100,12 +1123,18 @@ function drawShade() {
   // (a pixel stands for the point at its middle)
   L.DomUtil.setPosition(shadeCanvas, map.containerPointToLayerPoint([-SHADE_STEP / 2, -SHADE_STEP / 2]));
   const context = shadeCanvas.getContext("2d"), image = context.createImageData(columns, rows);
-  const read = reader(kind), steps = SHADE_STEPS[kind];
+  const read = kind === "daylight" ? null : reader(kind), steps = SHADE_STEPS[kind];
+  const sun = kind === "daylight" && sunAt(departure() + (state.route ? state.hours : 0) * HOUR);
   // On this map a column has one longitude and a row one latitude
   const lons = Array.from({ length: columns }, (_, column) => map.containerPointToLatLng([column * SHADE_STEP, 0]).lng);
   const lats = Array.from({ length: rows }, (_, row) => map.containerPointToLatLng([0, row * SHADE_STEP]).lat);
   for (let row = 0, pixel = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++, pixel += 4) {
+      if (sun) {
+        for (let c = 0; c < 3; c++) image.data[pixel + c] = NIGHT_RGB[c];
+        image.data[pixel + 3] = Math.min(Math.max(-sun(lats[row], lons[column]) / NIGHT_DEPTH, 0), 1) * 255;
+        continue;
+      }
       const here = read(lons[column], lats[row]);
       if (!here) continue;
       const knots = Math.hypot(here[0], here[1]);
@@ -1233,6 +1262,7 @@ legend.onAdd = () => {
   const kind = state.show;
   const [title, colors, steps] = kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
     : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
+    : kind === "daylight" ? ["sun angle", NIGHT_COLORS, NIGHT_STEPS.map((step) => `${String(step).replace("-", "−")}°`)]
     : [`${kind}, kn`, SHADE_COLORS, SHADE_STEPS[kind]];
   const box = L.DomUtil.create("div", kind === "default" ? "map-legend route" : "map-legend");
   L.DomUtil.create("small", "", box).textContent = title;
@@ -1640,11 +1670,9 @@ function drawTrace() {
     mark.className = turn.kind;
     return mark;
   }));
-  const knots = (value) => value.toFixed(kind === "current" ? 1 : 0);
-  const range = (values) => [...new Set([Math.min(...values), Math.max(...values)].map(knots))].join("–");
 
   // Where each value falls along the chart, of a thousand
-  let xs = p.hours.map((hours) => (hours / all) * 1000), values, y = () => 0, base = 100, floor = (value) => value, label = "";
+  let xs = p.hours.map((hours) => (hours / all) * 1000), values, y = () => 0, base = 100, floor = (value) => value;
   // With an ensemble, the range of the wind its routes meet at each moment
   const band = [];
   if (kind === "default") {
@@ -1660,14 +1688,25 @@ function drawTrace() {
     }
     const most = Math.max(...values, ...band.map(([, high]) => high), 1);
     y = (value) => 100 - (value / most) * 92;
-    label = `${range(values.slice(0, -1))} kn`;
   } else if (kind === "current") {
     values = p.along;
-    const most = Math.max(...values.map(Math.abs), 0.2), legs = values.slice(0, -1);
+    const most = Math.max(...values.map(Math.abs), 0.2);
     base = 50;
     y = (value) => 50 - (value / most) * 46;
     floor = (value) => Math.max(value, 0);
-    label = `+${knots(Math.max(...legs, 0))} with, −${knots(-Math.min(...legs, 0))} against, kn`;
+  } else if (kind === "daylight") {
+    // The sun's altitude where the boat is, above the line by day and below
+    // it by night (after the arrival, where the boat has arrived)
+    const SAMPLES = 240;
+    xs = Array.from({ length: SAMPLES + 1 }, (_, k) => (k / SAMPLES) * 1000);
+    values = xs.map((x) => {
+      const hours = (x / 1000) * all, { lat, lon } = whereAt(route, hours);
+      return sunAt(route.summary.depart + hours * HOUR)(lat, lon);
+    });
+    const most = Math.max(...values.map(Math.abs), 10);
+    base = 50;
+    y = (value) => 50 - (value / most) * 46;
+    floor = (value) => Math.max(value, 0);
   } else {
     // The sea bed, deeper further down; very deep water runs off the foot
     // of the chart, so that the shallows keep their shape
@@ -1677,7 +1716,6 @@ function drawTrace() {
     const known = values.filter((depth) => depth !== null);
     const most = Math.max(Math.min(Math.max(...known, 1), Math.max(50, 10 * draft)), draft * 1.5);
     y = (value) => 4 + (Math.min(value ?? 0, most) / most) * 96;
-    label = depths ? (known.length ? `${range(known)} m` : "no depth data") : depths === false ? "depth unavailable" : "loading…";
     svg.querySelector(".zero").setAttribute("y1", y(draft));
     svg.querySelector(".zero").setAttribute("y2", y(draft));
     svg.querySelector(".zero").style.display = draft && depths ? "" : "none";
@@ -1688,7 +1726,7 @@ function drawTrace() {
   const area = (keep) => (values.length ? `M0,${base}` + values.map((value, i) => `L${at(keep(value), i)}`).join("") + `L${xs.at(-1).toFixed(1)},${base}Z` : "");
   svg.querySelector(".line").setAttribute("d", values.map((value, i) => `${i ? "L" : "M"}${at(value, i)}`).join(""));
   svg.querySelector(".with").setAttribute("d", area(floor));
-  svg.querySelector(".against").setAttribute("d", kind === "current" ? area((value) => Math.min(value, 0)) : "");
+  svg.querySelector(".against").setAttribute("d", kind === "current" || kind === "daylight" ? area((value) => Math.min(value, 0)) : "");
   svg.querySelector(".band").setAttribute("d", band.length
     ? band.map(([, high], i) => `${i ? "L" : "M"}${(i / (band.length - 1)) * 1000},${y(high).toFixed(1)}`).join("") +
       band.map(([low], i) => `L${(i / (band.length - 1)) * 1000},${y(low).toFixed(1)}`).reverse().join("") + "Z"
@@ -1698,7 +1736,6 @@ function drawTrace() {
     svg.querySelector(".zero").setAttribute("y2", base);
     svg.querySelector(".zero").style.display = "";
   }
-  $("trace-label").textContent = label;
 }
 
 // --------------------------------------------------------------- ensemble
@@ -1710,6 +1747,12 @@ const TIMELINE_STRETCH = 1.5;
 function timelineHours() {
   const own = state.route.summary.hours;
   return Math.min(Math.max(own, ...(state.fan?.routes ?? []).map(({ summary }) => summary.hours)), own * TIMELINE_STRETCH);
+}
+
+// What light the boat has `hours` after the route set out, where it is then
+function daylightAt(route, hours) {
+  const { lat, lon } = whereAt(route, hours);
+  return light(sunAt(route.summary.depart + hours * HOUR)(lat, lon));
 }
 
 // Where a route is `hours` after it set out, and the wind it has there; once
@@ -2162,7 +2205,8 @@ function seek(hours) {
     `SOG ${p.sog[i].toFixed(1)} · STW ${p.speed[i].toFixed(1)} kn` +
     ` · HDG ${String(p.heading[i]).padStart(3, "0")}° · ` +
     `wind ${p.tws[i].toFixed(0)} kn at ${twa}° · ${p.motoring[i] ? "under motor" : tack}` +
-    (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "");
+    (route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? " · beyond the forecast" : "") +
+    (state.show === "daylight" ? ` · ${daylightAt(route, state.hours)}` : "");
 
   // The angle is positive with the wind over the port side, which is drawn left
   const [x, y] = state.polarPoint(-p.twa[i], p.speed[i]);

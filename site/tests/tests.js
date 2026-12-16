@@ -9,6 +9,7 @@ import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
 import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
 import { perturbed } from "../wind.js";
+import { light, sunAt } from "../sun.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
 const SPEEDS = [6, 8, 10, 12, 14, 16, 20];
@@ -96,6 +97,21 @@ function offBad(route, mesh, bad) {
 }
 
 const tests = {
+  "the sun stands where the almanac has it"() {
+    // At Greenwich at noon on the June solstice, some 62 degrees high; at
+    // the equator at noon on the March equinox, all but overhead
+    const greenwich = sunAt(Date.UTC(2026, 5, 21, 12, 2))(51.4769, 0);
+    check(Math.abs(greenwich - 62) < 0.2, `Greenwich at the solstice: ${greenwich.toFixed(2)}°`);
+    const equator = sunAt(Date.UTC(2026, 2, 20, 12, 7))(0, 0);
+    check(equator > 89.5, `the equator at the equinox: ${equator.toFixed(2)}°`);
+    // Pula on 19 December 2026: up a little before 06:40 UTC, down a little
+    // before 15:30, and night at midnight
+    const pula = (h, m) => sunAt(Date.UTC(2026, 11, 19, h, m))(44.87, 13.85);
+    check(light(pula(6, 30)) === "civil twilight" && light(pula(6, 45)) === "daylight", "sunrise at Pula");
+    check(light(pula(15, 20)) === "daylight" && light(pula(15, 35)) === "civil twilight", "sunset at Pula");
+    check(light(pula(23, 0)) === "night", "midnight at Pula");
+  },
+
   "the polar has a no-go zone"() {
     check(polar.speed(30, 12) === 0, "sails at 30 degrees to the wind");
     near(polar.speed(90, 12), 6, 1e-6, "speed on a reach");
