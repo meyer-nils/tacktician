@@ -517,12 +517,10 @@ const searchPlaces = debounce(async (which) => {
   }
   list.hidden = false;
 }, 300);
-// The map's controls sit just below the folded panel on a small screen; its
-// height changes with the stops, so it is followed
+// The map's controls sit just below the panel on a small screen; its height
+// changes with the stops, so it is followed
 new ResizeObserver(() => {
-  if (!$("panel").classList.contains("open")) {
-    document.documentElement.style.setProperty("--panel-folded", `${$("panel").offsetHeight}px`);
-  }
+  document.documentElement.style.setProperty("--panel-height", `${$("panel").offsetHeight}px`);
 }).observe($("panel"));
 
 // The timeline keeps clear of the credits, which wrap where there is little room
@@ -530,17 +528,11 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--credits", `${map.attributionControl.getContainer().offsetHeight}px`);
 }).observe(map.attributionControl.getContainer());
 
-// On a small screen the panel opens and folds to leave the map free
-$("more").onclick = () => {
-  const open = $("panel").classList.toggle("open");
-  $("more").setAttribute("aria-expanded", open);
-  $("more").textContent = open ? "Show less" : "Departure, boat and route";
-};
-
 function frame(bounds) {
   const wide = window.innerWidth > 720;
   map.fitBounds(bounds, {
-    paddingTopLeft: wide ? [360, 40] : [20, window.innerHeight * 0.48],
+    // (on a small screen, below the panel across the top)
+    paddingTopLeft: wide ? [360, 40] : [20, $("panel").offsetHeight + 20],
     paddingBottomRight: [40, 190], // (the timeline, with its chart, over two lines of credits)
   });
 }
@@ -1941,7 +1933,7 @@ function daylightAt(route, hours) {
 // The instruments, where they are on show, at the moment on the timeline,
 // with the boat on the `i`th leg of the `route`: as the gauges in its
 // cockpit would read
-const wideScreen = window.matchMedia("(min-width: 721px)"); // (where the instruments have a place)
+const wideScreen = window.matchMedia("(min-width: 721px)"); // (where there are instruments: a small screen does without)
 function readGauges(route, i) {
   if (!wideScreen.matches) return;
   const p = route.points, hours = state.hours;

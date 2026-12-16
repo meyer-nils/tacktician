@@ -36,9 +36,10 @@ hard limits, so the route can actually be sailed, tacks and all.
   switch there sets what the map and the chart over the timeline show: the
   wind, the current, the waves (their height, and how they meet the boat), the
   depth with the sea bed under the route, or the daylight. On a wide screen
-  the Instruments under the settings read as the boat's would at the moment
-  played: its speeds, heading and course, the true and apparent wind, the
-  current, the waves and the depth, and its point of sail on the polar.
+  (not on a phone) the Instruments at the foot of the left column read as the
+  boat's would at the moment played: its speeds, heading and course, the true
+  and apparent wind, the current, the waves and the depth, and its point of
+  sail on the polar.
 - **Ask for the ensemble** to see how sure the route is: ten forecasts of the
   model's ensemble are routed between the same points, and their routes and
   arrivals shown with the route's own.

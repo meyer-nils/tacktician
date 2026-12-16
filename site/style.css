@@ -175,8 +175,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #depart-wind .with { fill: url(#depart-light); fill-opacity: 0.22; }
 #days { position: relative; height: 14px; margin: 0 8px; font-size: 10px; color: var(--muted); }
 /* The weather models as a row of chips, the one in use filled. They sit
-   with the passage, across the room kept for the swap button, so that a
-   small screen shows them with the panel folded. */
+   with the passage, across the room kept for the swap button. */
 #model { width: calc(100% + 44px); margin: 10px 0 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 /* The models take one line, which slides sideways, under a finger or a
@@ -621,8 +620,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    settings at the top, and the instruments at the foot, which keep their
    size while the settings scroll in what room is left. Between them the map
    is the map's.
-   (On a small screen the settings are as they were, and the instruments
-   wait for a place.) */
+   (A small screen has room for the map and the timeline, and none for the
+   instruments: it does without them.) */
 #side { display: contents; }
 #instruments { display: none; }
 @media (min-width: 721px) {
@@ -654,53 +653,28 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   }
 }
 
-/* Shown on small screens only, to fold the panel open */
-#more { display: none; }
-
 @media (max-width: 720px) {
-  /* Open, the panel scrolls within itself, and a swipe in it does not move the map */
-  #panel { top: 0; right: 0; left: 0; width: auto; max-height: 70%; padding: 14px 16px; overscroll-behavior: contain; border-radius: 0 0 var(--radius) var(--radius); }
-  /* Folded, the panel keeps to the passage, and leaves the map free; the
-     rest opens below on demand */
-  #panel:not(.open) .extra { display: none; }
-  #panel:not(.open) .waypoints { margin-bottom: 0; border-bottom: 0; }
+  /* The panel across the top, all of it at once: the passage, the
+     departure and the boat, compact. It scrolls within itself, should it
+     be taller than there is room for, and a swipe in it does not move the map. */
+  #panel { top: 0; right: 0; left: 0; width: auto; max-height: 70%; padding: 12px 16px 4px; overscroll-behavior: contain; border-radius: 0 0 var(--radius) var(--radius); }
+  .waypoints { padding-bottom: 8px; margin-bottom: 10px; }
+  #panel .field { margin-bottom: 8px; }
+  .when { margin-bottom: 2px; }
+  .when button { height: 26px; }
+  .when strong { font-size: 14px; }
+  #depart-wind, #depart-wind svg { height: 16px; }
+  #depart-wind { margin-top: 2px; }
+  #days { height: 12px; font-size: 9.5px; }
+  /* The boat without its heading, as the models are */
+  #boat-label { display: none; }
   /* The settings as wide as the screen, under the gear */
   #settings { width: calc(100vw - 16px); }
   /* The models without their heading */
   #model > span { display: none; }
   #model { margin-top: 6px; }
-  #more {
-    display: block;
-    width: calc(100% + 44px); /* across the room kept for the swap button */
-    padding: 8px 0 0;
-    margin-top: 8px;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--accent);
-    text-align: left;
-    cursor: pointer;
-    background: none;
-    border: 0;
-    border-top: 1px solid var(--line);
-  }
-  /* (an arrowhead of the same lines as the icons, down to open and up to fold) */
-  #more::after {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-left: 8px;
-    vertical-align: 3px;
-    content: "";
-    border: solid currentColor;
-    border-width: 0 1.6px 1.6px 0;
-    transform: rotate(45deg);
-  }
-  #panel.open #more::after { vertical-align: 0; transform: rotate(-135deg); }
-  /* The map's buttons and switches stay top right, just below the folded
-     panel, so that what opens under them (the depth legend) leaves them in
-     place; the open panel covers them */
-  .leaflet-top.leaflet-right { top: var(--panel-folded, 0px); }
+  /* The map's buttons and switches stay top right, just below the panel */
+  .leaflet-top.leaflet-right { top: var(--panel-height, 0px); }
   .leaflet-control-attribution { max-width: none; }
   header h1 { margin-bottom: 10px; }
   #timeline { right: 8px; left: 8px; }
