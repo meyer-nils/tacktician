@@ -130,8 +130,9 @@ export function wayByWater(links, start, end, need) {
 // among islands the wind often leads another way than the shortest, and that
 // would cost too much.
 //
-// A shorter one, or one with no way on the coarse level or no route on that
-// mesh, is planned in passes. The mesh is fine only round the two ends at
+// A shorter one whose mesh is small enough, no more than `WHOLE` cells, is
+// planned on it as it is. Otherwise, or with no way on the coarse level or
+// no route on that mesh, a passage is planned in passes. The mesh is fine only round the two ends at
 // first, and merged further off for the best of what the cells hold, so
 // that no water is closed that is open. A route found there that keeps to
 // cells as the mesh has them, or merged of water all deep enough, is the
@@ -146,6 +147,7 @@ const WAY = { full: 5, share: 50 }; // miles in full round that way, and how coa
 const ROUGH = { full: 30, share: 400, best: true }; // the same round the two ends, in the first of the passes
 const ALONG = { full: 10, share: 100, best: true }; // and round the routes of the passes before
 const CAUTIOUS = { full: 30, share: 800 };
+const WHOLE = 1.5e6; // cells of the mesh that a passage can hold whole
 const PASSES = 6;
 const STEP = 5; // miles between the places taken along a way, at the most
 export async function planFar(input, told = () => {}) {
@@ -171,6 +173,11 @@ export async function planFar(input, told = () => {}) {
     } catch (error) {
       if (!(error instanceof NoRouteError)) throw error;
     }
+  }
+  // (a mesh of no more than `WHOLE` cells is searched as it is, once: in passes it would be searched twice as often as not)
+  if (distance(start, end) <= FAR) {
+    const mesh = await load(null);
+    if (mesh.count <= WHOLE) return planOnMesh({ ...input, mesh, progress: (share) => told({ pass: 0, share }) });
   }
   for (let pass = 0; pass < PASSES; pass++) {
     const mesh = await load({ places, ...(pass ? ALONG : ROUGH) });
