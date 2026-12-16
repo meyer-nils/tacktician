@@ -1562,6 +1562,19 @@ function drawTrace() {
   const p = route.points, total = route.summary.hours, all = timelineHours(), kind = state.show;
   const trace = $("trace"), svg = trace.querySelector("svg");
   trace.className = kind;
+  // The stretches under motor on the bar, dashed in their colour as on the map
+  const motoring = [];
+  for (let i = 0; i < p.hours.length - 1; i++) {
+    if (!p.motoring[i]) continue;
+    const from = i;
+    while (i + 1 < p.hours.length - 1 && p.motoring[i + 1]) i++;
+    const mark = document.createElement("i");
+    mark.style.left = `${(p.hours[from] / all) * 100}%`;
+    mark.style.width = `${((p.hours[i + 1] - p.hours[from]) / all) * 100}%`;
+    motoring.push(mark);
+  }
+  $("motor-marks").style.setProperty("--motor", MOTOR_COLOR);
+  $("motor-marks").replaceChildren(...motoring);
   // The tacks and gybes on the bar, when they come, marked as on the map
   $("turn-marks").replaceChildren(...route.manoeuvres.map((turn) => {
     const mark = document.createElement("i");
@@ -2055,15 +2068,18 @@ function seek(hours) {
   state.hours = Math.min(Math.max(hours, 0), total);
   $("time").value = Math.round((state.hours / total) * 1000);
   // The share of the timeline the forecast covers; the rest is sailed in its
-  // last wind, and striped
+  // last wind, and hatched in grey
   state.forecastShare = Math.min(Math.max((forecastRange()[1] - route.summary.depart) / HOUR / total, 0), 1);
   // Colour the bar: played so far, still to come, and beyond the forecast.
   // The handle's centre stops half its width short of either end.
   const along = (share) => `calc(8px + (100% - 16px) * ${share})`;
   const played = state.hours / total;
-  $("time").style.setProperty("--played", along(played));
-  $("time").style.setProperty("--known", state.forecastShare < 1 ? along(Math.max(played, state.forecastShare)) : "100%");
-  $("time").title = state.forecastShare < 1 ? "Striped: beyond the forecast" : "";
+  $("bar").style.setProperty("--played", along(played));
+  $("bar").style.setProperty("--known", state.forecastShare < 1 ? along(Math.max(played, state.forecastShare)) : "100%");
+  $("time").title = [
+    ...(route.points.motoring.some(Boolean) ? ["Dashed: under motor"] : []),
+    ...(state.forecastShare < 1 ? ["Hatched grey: beyond the forecast"] : []),
+  ].join(" · ");
 
   // The leg under way, and how far along it the boat is
   let i = 0;

@@ -398,7 +398,18 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    which the handle's centre travels from 8px in to 8px short of its end:
    this route's own arrival in the accent colour */
 #bar { position: relative; display: flex; }
-#arrival-marks, #turn-marks { position: absolute; top: 50%; right: 8px; left: 8px; pointer-events: none; }
+#arrival-marks, #turn-marks, #motor-marks { position: absolute; top: 50%; right: 8px; left: 8px; z-index: 2; pointer-events: none; }
+/* The stretches under motor, dashed in their colour on the bar as on the
+   map, under the handle (and the marks) */
+#time { position: relative; z-index: 1; }
+#motor-marks { z-index: 0; }
+#motor-marks i {
+  position: absolute;
+  min-width: 3px;
+  height: 6px;
+  margin-top: -3px;
+  background: repeating-linear-gradient(90deg, var(--motor) 0 4px, transparent 4px 7px);
+}
 /* The tacks and gybes of the route, as on the map: a tack is a dot and a
    gybe a diamond, white with a dark edge */
 #turn-marks i {
@@ -422,20 +433,35 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 }
 #arrival-marks i.own { z-index: 1; background: var(--accent); }
 #arrival-marks i.late { background: var(--surface); border-color: #5b6673; }
-/* Both sliders draw their own bar, thin under a small handle: the part
-   before the handle in the accent colour, and on the timeline, in stripes,
-   the part of the passage beyond the forecast */
-#time, #depart, #pace {
+/* The sliders draw their own bar, thin under a small handle: the part
+   before the handle in the accent colour, and on the timeline, hatched in
+   grey, the part of the passage beyond the forecast. The timeline's bar is
+   drawn behind its slider, whose track is clear, so that the stretches under
+   motor come between the bar and the handle */
+#bar, #depart, #pace {
   --played: 8px;
   --known: 100%;
   --bar:
     linear-gradient(90deg, var(--accent) 0 var(--played), #d5dbe1 var(--played) var(--known), transparent var(--known)),
-    repeating-linear-gradient(135deg, #e3a94a 0 3px, #f6e2bd 3px 6px);
-  appearance: none;
-  background: transparent;
+    repeating-linear-gradient(135deg, #8d99a7 0 2px, #e4e8ec 2px 5px);
+}
+#time, #depart, #pace { appearance: none; background: transparent; }
+#bar::before {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  z-index: 0;
+  height: 6px;
+  margin-top: -3px;
+  content: "";
+  background: var(--bar);
+  border-radius: 3px;
 }
 #time::-webkit-slider-runnable-track, #depart::-webkit-slider-runnable-track, #pace::-webkit-slider-runnable-track { height: 6px; background: var(--bar); border-radius: 3px; }
 #time::-moz-range-track, #depart::-moz-range-track, #pace::-moz-range-track { height: 6px; background: var(--bar); border-radius: 3px; }
+#time::-webkit-slider-runnable-track { background: transparent; }
+#time::-moz-range-track { background: transparent; }
 #time::-webkit-slider-thumb, #depart::-webkit-slider-thumb, #pace::-webkit-slider-thumb {
   width: 16px;
   height: 16px;
