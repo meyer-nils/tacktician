@@ -111,6 +111,8 @@ publishes the site to GitHub Pages.
 - **Map, sea marks and place search:** © OpenStreetMap contributors (ODbL),
   [OpenSeaMap](https://www.openseamap.org), [Photon](https://photon.komoot.io)
   by komoot
+- **Map:** [Leaflet](https://leafletjs.com) 1.9.4 (BSD 2-Clause), kept in
+  [site/vendor/leaflet/](site/vendor/leaflet/) with its licence
 - **Inspiration:** [Sailboat route optimisation in Matlab](https://www.linkedin.com/pulse/sailboat-route-optimisation-algorithm-pedro-mendes-costa/)
 
 ## License

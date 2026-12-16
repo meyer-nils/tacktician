@@ -2,7 +2,8 @@
 
 A static site: plain HTML, CSS and JavaScript modules in `site/`, no build step
 and no dependencies to install. Everything, routing included, runs in the
-browser.
+browser. Leaflet, its one library, is kept in `site/vendor/leaflet/` (1.9.4,
+as published, with its licence): no page loads code from another server.
 
 ## Run it locally
 
