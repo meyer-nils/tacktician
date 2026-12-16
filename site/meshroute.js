@@ -168,6 +168,8 @@ const ALONG = { full: 10, share: 100, best: true }; // and round the routes of t
 const CAUTIOUS = { full: 30, share: 800 };
 const WHOLE = 1.5e6; // cells of the mesh that a passage can hold whole
 const PASSES = 6;
+const MESHES = 2; // meshes read that are kept, the latest asked for: each may be tens of megabytes
+const meshes = new Map(); // what the mesh was read for -> the mesh
 const STEP = 5; // miles between the places taken along a way, at the most
 export async function planFar(input, told = () => {}) {
   const { bbox, start, end, minDepth = 0 } = input, places = [start, end];
@@ -180,9 +182,16 @@ export async function planFar(input, told = () => {}) {
   };
   // (water all deep enough for the boat in larger cells, whatever else: see `decode` in mesh.js)
   const need = Math.max((await meshIndex()).depths.findIndex((depth) => depth >= minDepth), 0) + 1;
+  // (the last few meshes read are kept, the search changing nothing in them:
+  // the other departures and the ensemble's forecasts plan on the same)
   const load = async (near) => {
-    const mesh = await loadMesh(bbox, { ...near, deep: need });
+    const key = JSON.stringify([bbox, near, need]);
+    let mesh = meshes.get(key);
+    meshes.delete(key);
+    mesh ??= await loadMesh(bbox, { ...near, deep: need });
     if (!mesh) throw new Error("No mesh here.");
+    meshes.set(key, mesh);
+    if (meshes.size > MESHES) meshes.delete(meshes.keys().next().value);
     return mesh;
   };
   const links = distance(start, end) > FAR ? await meshLinks().catch(() => null) : null;

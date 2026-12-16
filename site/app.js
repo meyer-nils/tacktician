@@ -1481,6 +1481,52 @@ function stopRouter() {
   startRouter();
 }
 
+// The many routes of the other departures and of the ensemble are planned by
+// a pool of routers of their own, side by side: as many as the computer has
+// cores to spare, and no more than `POOL`, each holding a mesh or two. Each is
+// asked for one route at a time, planned and polished in one, and the routes
+// come as they are found. The routers are made as they are needed, and
+// stopped all at once, when a run is done or given up.
+const POOL = Math.max(1, Math.min((navigator.hardwareConcurrency || 2) - 1, 4));
+const pool = { workers: [], idle: [], queue: [], running: new Map() }; // (running: a router -> its question)
+function poolRoute(input) {
+  return new Promise((resolve, reject) => {
+    pool.queue.push({ question: { ask: "route", boat: state.boat.id, pace: pace(), input }, resolve, reject });
+    dispatch();
+  });
+}
+// Hands the questions waiting to routers free for them, making more while there may be
+function dispatch() {
+  while (pool.queue.length) {
+    let worker = pool.idle.pop();
+    if (!worker) {
+      if (pool.workers.length >= POOL) return;
+      worker = new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
+      const answered = (settle) => {
+        const task = pool.running.get(worker);
+        pool.running.delete(worker);
+        pool.idle.push(worker);
+        if (task) settle(task);
+        dispatch();
+      };
+      worker.onmessage = ({ data: { route, error } }) => answered((task) => (error
+        ? task.reject(new ({ NoRouteError, RouteError }[error.kind] ?? Error)(error.message))
+        : task.resolve(route)));
+      worker.onerror = (event) => answered((task) => task.reject(new Error(event.message)));
+      pool.workers.push(worker);
+    }
+    const task = pool.queue.shift();
+    pool.running.set(worker, task);
+    worker.postMessage({ id: 0, ...task.question });
+  }
+}
+// Stops the pool, and whatever waits on it is told it was `Stopped`
+function stopPool() {
+  for (const worker of pool.workers) worker.terminate();
+  for (const task of [...pool.running.values(), ...pool.queue]) task.reject(new Stopped());
+  Object.assign(pool, { workers: [], idle: [], queue: [], running: new Map() });
+}
+
 async function plan() {
   if (!state.boat) return;
   fitModels();
@@ -2082,13 +2128,13 @@ function fitOptimize() {
 function stopOptimize() {
   if (!state.departures?.busy) return;
   state.departures.busy = false;
-  stopRouter();
+  stopPool();
   fitOptimize();
 }
 
 // Takes the other departures' routes off the map, stopping the search for more
 function clearDepartures() {
-  if (state.departures?.busy) stopRouter();
+  if (state.departures?.busy) stopPool();
   state.departures = null;
   departLayer.clearLayers();
   fitOptimize();
@@ -2104,9 +2150,8 @@ async function runOptimize() {
   const planned = state.planned, slider = $("depart"), chosen = Number(slider.value);
   if (!planned) return;
   // The ensemble's routes set out with the route on show, these do not: the
-  // map shows one or the other (and the ensemble under way would get this
-  // search's answers from the router, and it its). The timeline no longer
-  // runs on to its last arrival.
+  // map shows one or the other (and the two share the pool of routers, which
+  // is stopped for this). The timeline no longer runs on to its last arrival.
   if (state.fan) {
     clearEnsemble();
     drawTrace();
@@ -2123,7 +2168,11 @@ async function runOptimize() {
   fitOptimize();
   const live = () => state.departures === run && run.busy;
   try {
-    for (const value of values) {
+    // All the departures at once, in the pool of routers, those nearest the
+    // one chosen first, and each shown as it is found (a departure's legs
+    // one after another, each setting out as the one before arrives)
+    values.sort((a, b) => Math.abs(a - chosen) - Math.abs(b - chosen));
+    await Promise.all(values.map(async (value) => {
       let legs = null;
       try {
         legs = await routeAgain(planned, firstDeparture + value * HOUR);
@@ -2138,13 +2187,14 @@ async function runOptimize() {
         markQuickest(run);
       }
       fitOptimize();
-    }
+    }));
   } catch (error) {
     if (!(error instanceof Stopped)) console.error(error);
     return;
   } finally {
     if (state.departures === run) {
       run.busy = false;
+      stopPool(); // (done, or given up: the routers and their meshes go)
       fitOptimize();
     }
   }
@@ -2211,7 +2261,7 @@ function drawDeparture(legs, value) {
 
 // Takes the ensemble's routes off the map and the timeline, stopping it
 function clearEnsemble() {
-  if (state.fan?.busy) stopRouter();
+  if (state.fan?.busy) stopPool();
   state.fan = null;
   fanLayer.clearLayers();
   $("arrival-marks").replaceChildren();
@@ -2304,10 +2354,10 @@ async function planPolished(input) {
 // A leg of a finished plan routed again, from its `context`: between the same
 // points and through the same water, setting out at `depart` after the leg
 // `before`, if any, under engine if that ended so, in `wind`
-async function routeLeg(context, depart, before, wind) {
+async function routeLeg(context, depart, before, wind, plan = planPolished) {
   const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves } = context;
   const p = route.points, end = p.lat.length - 1;
-  return planPolished({
+  return plan({
     start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]], bbox, minDepth: depth,
     depart, wind, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, late: true,
     motoring: Boolean(before?.points.motoring.at(-1)),
@@ -2320,7 +2370,7 @@ async function routeAgain(planned, depart, changed = (wind) => wind) {
   const legs = [];
   for (const context of planned.legs) {
     const before = legs.at(-1);
-    legs.push(await routeLeg(context, before?.summary.arrive ?? depart, before, changed(context.wind)));
+    legs.push(await routeLeg(context, before?.summary.arrive ?? depart, before, changed(context.wind), poolRoute));
   }
   return legs;
 }
@@ -2372,8 +2422,8 @@ async function takeDeparture({ value, legs }) {
 async function runEnsemble() {
   const planned = state.planned, shown = state.route;
   if (!planned || !shown) return;
-  // The other departures' routes go: the map shows these or those (and a
-  // search for them under way would get this one's answers from the router)
+  // The other departures' routes go: the map shows these or those (and the
+  // two share the pool of routers, which is stopped for this)
   clearDepartures();
   const fan = state.fan = { routes: [], failed: 0, total: ENSEMBLE_SIZE, busy: true, error: null };
   fanLayer.clearLayers();
@@ -2393,14 +2443,15 @@ async function runEnsemble() {
     if (!live()) return;
     fan.total = winds.length;
     // Each is the forecast the route was planned with, changed by as much as
-    // one forecast of the ensemble differs from its unperturbed one
-    for (const difference of winds) {
+    // one forecast of the ensemble differs from its unperturbed one: all at
+    // once, in the pool of routers, each shown as it is found
+    await Promise.all(winds.map(async (difference) => {
       let legs = null;
       try {
         legs = await routeAgain(planned, shown.summary.depart, (wind) => perturbed(wind, difference));
       } catch (error) {
         if (!(error instanceof RouteError)) throw error;
-        fan.failed++; // no way through in this forecast
+        if (live()) fan.failed++; // no way through in this forecast
       }
       if (!live()) return;
       if (legs) {
@@ -2410,7 +2461,7 @@ async function runEnsemble() {
         seek(state.hours);
       }
       showFan();
-    }
+    }));
   } catch (error) {
     if (error instanceof Stopped || state.fan !== fan) return;
     if (!(error instanceof WeatherError)) console.error(error);
@@ -2418,6 +2469,7 @@ async function runEnsemble() {
   } finally {
     if (state.fan === fan) {
       fan.busy = false;
+      stopPool(); // (done, or given up: the routers and their meshes go)
       showFan();
     }
   }
@@ -2427,7 +2479,7 @@ $("ensemble").onclick = () => {
   if (!state.fan?.busy) return runEnsemble();
   // Stopped: the routes found so far stay
   state.fan.busy = false;
-  stopRouter();
+  stopPool();
   showFan();
 };
 fitEnsemble();
