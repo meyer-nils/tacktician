@@ -6,7 +6,7 @@ import { Boats } from "./polar.js";
 import { distance, join, NoRouteError, region, RouteError } from "./router.js";
 import { fromLink, toLink } from "./share.js";
 import { light, sunAt } from "./sun.js";
-import { covers, directionFrom, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, readAt, useModel, WeatherError } from "./wind.js";
+import { along, covers, directionFrom, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, readAt, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -1035,14 +1035,6 @@ async function loadView(kind) {
 
 const refreshWind = debounce(loadFlow, 600);
 map.on("moveend", refreshWind);
-
-// Where a value falls along an ascending axis, as a fractional index
-function along(axis, value) {
-  if (value < axis[0] || value > axis.at(-1)) return null;
-  let i = 0;
-  while (i < axis.length - 2 && axis[i + 1] <= value) i++;
-  return i + (value - axis[i]) / (axis[i + 1] - axis[i]);
-}
 
 const FLOW_STEP = 24; // pixels between the points the wind is worked out at
 const FLOW_DENSITY = 1 / 1400; // particles per pixel of map

@@ -10,7 +10,7 @@
 // off the cells, as on the grid.
 
 import { latitude, loadMesh, mercator, meshIndex, meshLinks, Refined } from "./mesh.js";
-import { directionFrom } from "./wind.js";
+import { below, directionFrom, position } from "./wind.js";
 import { distance, finish, Helm, LEG_KEYS, LEGS, MAX_SNAP, NoRouteError, polish, RouteError, STEADY_HOURS } from "./router.js";
 
 const HOUR = 3600000;
@@ -25,17 +25,6 @@ export const HARBOUR = 0.5; // nautical miles from A and B within which a boat w
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
-// Which two points of an ascending axis a value lies between, and how far
-// along; values beyond the axis take its nearest end
-function bracket(points, value) {
-  const last = points.length - 1;
-  if (last === 0 || value <= points[0]) return [0, 0];
-  if (value >= points[last]) return [last - 1, 1];
-  let i = 0;
-  while (points[i + 1] <= value) i++;
-  return [i, (value - points[i]) / (points[i + 1] - points[i])];
-}
-
 // A forecast field read at any place: sets `u` and `v` to its two
 // components there, `hour` hours into it
 class PlaceWind {
@@ -47,13 +36,15 @@ class PlaceWind {
 
   at(hour, lat, lon) {
     const { field } = this, width = field.lons.length, frame = field.lats.length * width;
-    const [j, fj] = bracket(field.lats, lat), [i, fi] = bracket(field.lons, lon), [k, fk] = bracket(field.hours, hour);
-    const more = width > 1 ? 1 : 0, below = field.lats.length > 1 ? width : 0, later = field.hours.length > 1 ? frame : 0;
+    const y = position(field.lats, lat), x = position(field.lons, lon), h = position(field.hours, hour);
+    const j = below(y, field.lats.length), i = below(x, field.lons.length), k = below(h, field.hours.length);
+    const fj = y - j, fi = x - i, fk = h - k;
+    const more = width > 1 ? 1 : 0, row = field.lats.length > 1 ? width : 0, later = field.hours.length > 1 ? frame : 0;
     const read = (data) => {
       const at = k * frame + j * width + i;
       const value = (base) => {
         const south = data[base] * (1 - fi) + data[base + more] * fi;
-        const north = data[base + below] * (1 - fi) + data[base + below + more] * fi;
+        const north = data[base + row] * (1 - fi) + data[base + row + more] * fi;
         return south * (1 - fj) + north * fj;
       };
       return fk === 0 ? value(at) : value(at) * (1 - fk) + value(at + later) * fk;
@@ -74,8 +65,10 @@ class PlaceWaves {
 
   at(hour, lat, lon) {
     const { field } = this, data = field.height, width = field.lons.length, frame = field.lats.length * width;
-    const [j, fj] = bracket(field.lats, lat), [i, fi] = bracket(field.lons, lon), [k, fk] = bracket(field.hours, hour);
-    const more = width > 1 ? 1 : 0, below = field.lats.length > 1 ? width : 0, later = field.hours.length > 1 ? frame : 0;
+    const y = position(field.lats, lat), x = position(field.lons, lon), h = position(field.hours, hour);
+    const j = below(y, field.lats.length), i = below(x, field.lons.length), k = below(h, field.hours.length);
+    const fj = y - j, fi = x - i, fk = h - k;
+    const more = width > 1 ? 1 : 0, row = field.lats.length > 1 ? width : 0, later = field.hours.length > 1 ? frame : 0;
     let sum = 0, weight = 0;
     const add = (at, share) => {
       if (share > 0 && data[at] === data[at]) {
@@ -87,8 +80,8 @@ class PlaceWaves {
       const at = k * frame + j * width + i + (step ? later : 0), share = step ? fk : 1 - fk;
       add(at, share * (1 - fj) * (1 - fi));
       add(at + more, share * (1 - fj) * fi);
-      add(at + below, share * fj * (1 - fi));
-      add(at + below + more, share * fj * fi);
+      add(at + row, share * fj * (1 - fi));
+      add(at + row + more, share * fj * fi);
     }
     return weight > 0 ? sum / weight : NaN;
   }
@@ -106,11 +99,6 @@ function stretch([lat0, lon0], [lat1, lon1]) {
   return [miles, ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360, x / miles, y / miles];
 }
 
-// Plan the quickest passage from `start` to `end`, both `[lat, lon]`, over
-// the `mesh` within a `[west, south, east, north]` `bbox`, in water at least
-// `minDepth` metres deep and of known depth. The rest is as for `plan` in
-// router.js: `wind` and `current` forecast fields, a time `depart`, the boat's
-// `polar`, its engine, and the time a tack or gybe costs.
 // The shortest way by water from `start` to `end`, `[lat, lon]` each, for a
 // boat that needs the `need` class of depth or deeper, over the `links` of
 // the mesh's coarse level (see `meshLinks` in mesh.js): the places it goes
@@ -220,9 +208,20 @@ export async function planFar(input, told = () => {}) {
     if (lat.every((_, i) => i === 0 || mesh.clear(x[i - 1], y[i - 1], x[i], y[i], asItIs))) return found;
     along(lat.map((value, i) => [value, lon[i]]));
   }
-  return planOnMesh({ ...input, mesh: await load({ places: [start, end], ...CAUTIOUS }) });
+  return planOnMesh({ ...input, mesh: await load({ places: [start, end], ...CAUTIOUS }), progress: (share) => told({ pass: PASSES, share }) });
 }
 
+// Plans the quickest passage from `start` to `end`, both `[lat, lon]`, over
+// the `mesh` within a `[west, south, east, north]` `bbox`, in water at least
+// `minDepth` metres deep and of known depth, setting out at the time `depart`:
+// in the `wind` and `current` forecast fields, for a boat of the `polar` with
+// an engine of `motorSpeed` knots that runs in wind lighter than `motorWind`
+// (and from the start, if `motoring`), losing `tackPenalty` seconds in each
+// tack or gybe, and meeting no wind stronger than `maxWind` knots or waves
+// higher than `maxWaves` metres. With `late` it may set out after the
+// forecast ends, in its last wind. How the search comes on is told to
+// `progress`. Gives the route found, whose `polish()` gives it straightened,
+// or null if that is no quicker.
 export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, maxWind = Infinity, maxWaves = Infinity, late = false, progress = null }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {

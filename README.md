@@ -83,12 +83,14 @@ considered.
 python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
-Open <http://127.0.0.1:8000>. The tests run at `/tests/`; the benchmark at
+Open <http://127.0.0.1:8000>. The tests run at `/tests/`, or in headless
+Chrome with `python3 scripts/run_tests.py`; the benchmark at
 `/tests/bench.html` plans some thirty passages and compares them with the
 quickest possible. `python3 scripts/build_boats.py` rebuilds the boat data from
 `boats.json`; `uv run scripts/build_mesh.py` and then
 `uv run scripts/build_links.py` rebuild the mesh (see their docstrings for the
-data they need). Every push to `main` publishes the site to GitHub Pages.
+data they need). Every push to `main` runs the tests and, if they pass,
+publishes the site to GitHub Pages.
 
 ## Data
 

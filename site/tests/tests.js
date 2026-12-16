@@ -8,7 +8,7 @@ import { latitude, mercator, readLinks } from "../mesh.js";
 import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
 import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
-import { perturbed, readAt, readWaves } from "../wind.js";
+import { fillGaps, perturbed, position, readAt, readWaves } from "../wind.js";
 import { light, sunAt } from "../sun.js";
 
 const DEPART = Date.UTC(2024, 5, 1, 12);
@@ -498,6 +498,23 @@ const tests = {
     near(u, -10, 1e-6, "the wind's eastward part");
   },
 
+  "a place along an axis is found as a fractional index, the ends held"() {
+    const hours = [0, 1, 2, 3, 6, 12];
+    check(position(hours, 2.5) === 2.5 && position(hours, 4) === 3 + 1 / 3 && position(hours, 12) === 5, "within the axis");
+    check(position(hours, -1) === 0 && position(hours, 20) === 5 && position([7], 3) === 0, "beyond it, or on one of a single point");
+    check(position(hours, 3) === 3 && position(hours, 1) === 1, "on its points");
+  },
+
+  "a gap in the wind is filled, not read as a calm"() {
+    // Two points by one: the first with gaps, the second with no wind at all
+    const series = [[[5, null, 7, null], [90, null, 100, 110]], [[null, null, null, null], [null, null, null, null]]];
+    const [first, second] = fillGaps(series, [0], [0, 1], 4);
+    check(JSON.stringify(first) === JSON.stringify([[5, 5, 7, 7], [90, 90, 100, 100]]), `the first point reads ${JSON.stringify(first)}`);
+    check(JSON.stringify(second) === JSON.stringify(first), "a point with none does not take the nearest's");
+    const [leading] = fillGaps([[[null, 4], [null, 30]]], [0], [0], 2);
+    check(JSON.stringify(leading) === JSON.stringify([[4, 4], [30, 30]]), "a gap at the start does not take the first after");
+  },
+
   "a route keeps out of waves higher than allowed, and goes round them"() {
     // A patch of 4 m waves astride the direct line east, a calm sea about it
     const lats = [-2, -0.1, -0.05, 0.05, 0.1, 2], lons = [-2, 0.1, 0.2, 0.3, 0.4, 2], frame = lats.length * lons.length;
@@ -551,3 +568,16 @@ for (const [name, run] of Object.entries(tests)) {
 }
 document.getElementById("total").textContent = failed ? `${failed} failed` : "All passed";
 document.title = failed ? "FAILED" : "PASSED";
+
+// Opened with `?report`, as scripts/run_tests.py does before a deploy: what
+// came of each test, told to the server the page came from
+if (new URLSearchParams(location.search).has("report")) {
+  await fetch("report", {
+    method: "POST",
+    body: JSON.stringify({
+      title: document.title,
+      total: document.getElementById("total").textContent,
+      results: [...document.querySelectorAll("#results li")].map((item) => item.textContent),
+    }),
+  });
+}

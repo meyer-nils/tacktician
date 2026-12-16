@@ -14,7 +14,9 @@ Then open <http://127.0.0.1:8000>. After changing a file, reload with a hard
 refresh (Cmd+Shift+R) so the browser does not keep the old module.
 
 - Tests: <http://127.0.0.1:8000/tests/>. The page title turns to PASSED or
-  FAILED.
+  FAILED. `python3 scripts/run_tests.py` runs them in headless Chrome and
+  exits 1 unless all pass, as the deploy does first; it needs Chrome, which
+  this Mac does not have.
 - Benchmark: <http://127.0.0.1:8000/tests/bench.html> plans some thirty
   passages and compares them with the quickest possible.
 
@@ -29,8 +31,8 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 - `uv run scripts/build_links.py` builds the mesh's coarse level from the mesh,
   into `site/data/mesh/links.bin`: which waters join, for planning passages of
   more than 200 miles. Run it after `build_mesh.py`; it takes two minutes.
-- Every push to `main` publishes `site/` to GitHub Pages at
-  <https://tacktician.app>.
+- Every push to `main` runs the tests in headless Chrome and, if they pass,
+  publishes `site/` to GitHub Pages at <https://tacktician.app>.
 
 ## Live services
 

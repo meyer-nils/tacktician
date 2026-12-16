@@ -99,6 +99,7 @@ const SOURCES = {
     speed: "wind_speed_10m",
     direction: "wind_direction_10m",
     knots: 1,
+    fill: true, // (see `fillGaps`)
     // The direction is where the wind comes from; u and v point where it goes
     towards: false,
     name: "forecast",
@@ -134,12 +135,67 @@ async function ask(address, name) {
   return [await response.json()].flat();
 }
 
+// Where a value lies along an ascending axis, as a fractional index: 2.25 is
+// a quarter of the way from its third point to its fourth. Values beyond the
+// axis take its nearest end. (Found by halves, and given as one number, not
+// a pair: a search asks it a great many times.)
+export function position(points, value) {
+  const last = points.length - 1;
+  if (last <= 0 || !(value > points[0])) return 0;
+  if (value >= points[last]) return last;
+  let low = 0, high = last;
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (points[middle] <= value) low = middle;
+    else high = middle;
+  }
+  return low + (value - points[low]) / (points[high] - points[low]);
+}
+
+// The same, or null for a value beyond the axis
+export function along(points, value) {
+  return value < points[0] || value > points.at(-1) ? null : position(points, value);
+}
+
+// The point of an axis of `count` points that a fractional index falls on or
+// after: one before the last at the most, so that there is a next to read
+export const below = (at, count) => Math.max(Math.min(Math.floor(at), count - 2), 0);
+
+// The series of speeds and directions at each point of a forecast, each
+// `[speeds, directions]` as the service gives them, with their gaps filled
+// over `count` hours: an hour with no value at a point takes the last one
+// before it there, or failing that the first after, and a point with none at
+// all takes the series of the nearest point that has some. (A wind the
+// service leaves out is not a calm.) The points are row by row from the
+// south-west, at `lats` and `lons`.
+export function fillGaps(series, lats, lons, count) {
+  const known = (speeds, directions, t) => speeds?.[t] != null && directions?.[t] != null;
+  const filled = series.map(([speeds, directions]) => {
+    const from = Array.from({ length: count }, (_, t) => (known(speeds, directions, t) ? t : -1));
+    for (let t = 1; t < count; t++) if (from[t] < 0) from[t] = from[t - 1];
+    for (let t = count - 2; t >= 0; t--) if (from[t] < 0) from[t] = from[t + 1];
+    return from.every((t) => t >= 0) ? [from.map((t) => speeds[t]), from.map((t) => directions[t])] : null;
+  });
+  const width = lons.length, at = (p) => [lats[Math.floor(p / width)], lons[p % width]];
+  return filled.map((own, p) => {
+    if (own) return own;
+    const [lat, lon] = at(p);
+    let nearest = null, least = Infinity;
+    filled.forEach((other, q) => {
+      const [olat, olon] = at(q), away = (olat - lat) ** 2 + (olon - lon) ** 2;
+      if (other && away < least) [nearest, least] = [other, away];
+    });
+    return nearest;
+  });
+}
+
 // The field in an answer, from its series of speeds and directions by those
 // names, for points given row by row from the south-west.
 //
 // A model's run may end before the days asked for; with the `model` named,
 // the hours after it, which come back empty, are left out, so that its last
-// wind holds from there.
+// wind holds from there. Any other gap in a wind is filled (see `fillGaps`);
+// where a current has none, as ashore, it is nil.
 function read(payload, lats, lons, source, speedName, directionName, model) {
   let times = payload[0].hourly.time.map((time) => Date.parse(`${time}Z`));
   if (model) {
@@ -150,9 +206,11 @@ function read(payload, lats, lons, source, speedName, directionName, model) {
   }
   const frame = payload.length, sign = source.towards ? 1 : -1;
   const u = new Float32Array(times.length * frame), v = new Float32Array(times.length * frame);
+  let series = payload.map(({ hourly }) => [hourly[speedName], hourly[directionName]]);
+  if (source.fill) series = fillGaps(series, lats, lons, times.length);
   let strongest = 0;
-  payload.forEach((point, p) => {
-    const speed = point.hourly[speedName], direction = point.hourly[directionName];
+  series.forEach((given, p) => {
+    const [speed = [], direction = []] = given ?? []; // (none, where there is no forecast at all)
     for (let t = 0; t < times.length; t++) {
       const knots = (speed[t] ?? 0) * source.knots, bearing = ((direction[t] ?? 0) * Math.PI) / 180;
       u[t * frame + p] = sign * knots * Math.sin(bearing);
@@ -205,11 +263,8 @@ const EDGE = 0.12;
 export function readAt(field, time, names = ["u", "v"]) {
   const nx = field.lons.length, ny = field.lats.length, frame = ny * nx;
   // The two forecast steps either side of that moment
-  const hours = (time - field.start) / HOUR, count = field.hours.length;
-  let k = 0;
-  while (k < count - 2 && field.hours[k + 1] <= hours) k++;
-  const next = Math.min(k + 1, count - 1);
-  const g = next > k ? Math.min(Math.max((hours - field.hours[k]) / (field.hours[next] - field.hours[k]), 0), 1) : 0;
+  const count = field.hours.length, step = position(field.hours, (time - field.start) / HOUR);
+  const k = below(step, count), next = Math.min(k + 1, count - 1), g = next > k ? step - k : 0;
   const series = names.map((name) => field[name]);
   let sum = 0, weight = 0;
   const add = (data, at, share) => {
@@ -232,13 +287,6 @@ export function readAt(field, time, names = ["u", "v"]) {
     corners(data, k * frame + j * nx + i, 1 - g, fy - j, fx - i);
     corners(data, next * frame + j * nx + i, g, fy - j, fx - i);
     return weight > 0 ? sum / weight : NaN;
-  };
-  // Where a value falls along an ascending axis, as a fractional index
-  const along = (axis, value) => {
-    if (value < axis[0] || value > axis.at(-1)) return null;
-    let i = 0;
-    while (i < axis.length - 2 && axis[i + 1] <= value) i++;
-    return i + (value - axis[i]) / (axis[i + 1] - axis[i]);
   };
   return (lon, lat) => {
     const fx = along(field.lons, lon), fy = along(field.lats, lat);
@@ -362,17 +410,6 @@ export async function fetchEnsemble(box, until) {
   return fields;
 }
 
-// Which two points of an ascending axis a value lies between, and how far
-// along. Values beyond the axis take its nearest end.
-function bracket(points, value) {
-  const last = points.length - 1;
-  if (last === 0 || value <= points[0]) return [0, 0];
-  if (value >= points[last]) return [last - 1, 1];
-  let i = 0;
-  while (points[i + 1] <= value) i++;
-  return [i, (value - points[i]) / (points[i + 1] - points[i])];
-}
-
 // A wind field resampled onto another grid, one time step at a time.
 //
 // Positions outside the forecast area take the wind at its nearest edge, and
@@ -380,8 +417,13 @@ function bracket(points, value) {
 export class GridWind {
   constructor(field, lats, lons) {
     this.field = field;
-    this.rows = Array.from(lats, (lat) => bracket(field.lats, lat));
-    this.columns = Array.from(lons, (lon) => bracket(field.lons, lon));
+    // (each the point of the field it falls after, and how far on)
+    const split = (points, value) => {
+      const at = position(points, value), i = below(at, points.length);
+      return [i, at - i];
+    };
+    this.rows = Array.from(lats, (lat) => split(field.lats, lat));
+    this.columns = Array.from(lons, (lon) => split(field.lons, lon));
     this.frames = new Map();
     this.u = 0;
     this.v = 0;
@@ -412,7 +454,7 @@ export class GridWind {
 
   // Sets `u` and `v` to the wind at a flat grid index, `hour` hours into the field
   at(hour, cell) {
-    const [k, f] = bracket(this.field.hours, hour);
+    const at = position(this.field.hours, hour), k = below(at, this.field.hours.length), f = at - k;
     const [u0, v0] = this.frame(k);
     if (f === 0) {
       this.u = u0[cell];
