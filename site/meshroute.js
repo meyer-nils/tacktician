@@ -2,12 +2,12 @@
 // cells are small along coasts and large at sea, so the coast is seen as it
 // is and open water costs little.
 //
-// The search is the router's own (see router.js), over the cells of water
-// the boat may sail instead of a grid: deep enough, and of known depth. From
-// each cell legs run to the cells some way off in 80 directions, as far as
-// five of its sides, and to those beside it, each clear of anything else all
-// the way: which the search looks at only for the legs it would take. The route found is then straightened and its corners fine-tuned
-// off the cells, as on the grid.
+// The search is over the cells of water the boat may sail: deep enough, and
+// of known depth. From each cell legs run to the cells some way off in 80
+// directions, as far as five of its sides, and to those beside it, each
+// clear of anything else all the way: which the search looks at only for
+// the legs it would take. The route found is then straightened and its
+// corners fine-tuned off the cells (see `polish` in router.js).
 
 import { latitude, loadMesh, mercator, meshIndex, meshLinks, Refined } from "./mesh.js";
 import { below, directionFrom, position } from "./wind.js";
@@ -457,7 +457,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     return height > maxWaves ? `the waves are ${height.toFixed(1)} m` : "";
   };
 
-  // Whether the engine runs, as in router.js, at a `[lat, lon]` place; and
+  // Whether the engine runs at a `[lat, lon]` place: in a wind too light, and
   // always within `HARBOUR` of where the boat sets out and arrives, as in
   // and out of a harbour
   const setOut = latLon(START);
@@ -511,7 +511,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   const atStart = limited && rough(hour0, ...latLon(START));
   if (atStart) throw new RouteError(`At A on setting out, ${atStart}: more than allowed.`);
 
-  // A* over (node, tack, engine stopped or running), as in router.js: a
+  // A* over (node, tack, engine stopped or running): a
   // state is four times its node, one more on the other tack, and two more
   // with the engine running
   const queue = new Queue();
@@ -607,7 +607,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     return helm.hold(row, from, bearing, e, n, u, v);
   };
 
-  // Sails straight from `a` to `b`, in units, as `sail` in router.js does:
+  // Sails straight from `a` to `b`, in units, as `polish` in router.js asks:
   // clear of anything the boat may not sail, in pieces no longer than
   // `PIECE` miles, each timed by the wind and current as it starts and ends
   const sail = (a, b, hour, tack, until = Infinity, trace = null) => {
@@ -642,8 +642,8 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     return [time, side + 2 * running];
   };
 
-  // Describes each leg of a route of points in units, as `describe` in
-  // router.js does
+  // Describes each leg of a route of points in units: what the boat and the
+  // wind do on it
   const describe = (route, times) => {
     const points = { lat: [], lon: [], hours: [], speed: [], sog: [], along: [], heading: [], tws: [], twd: [], twa: [], motoring: [] };
     let sailed = 0, motorHours = 0, left = motoring ? 1 : 0;

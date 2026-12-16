@@ -267,8 +267,9 @@ export function join(routes) {
 
 const NUDGES = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
 
-// Straightens a route found on the grid and fine-tunes its corners: the
-// grid's headings come in steps, and the best ones lie between them.
+// Straightens a route found by a search over cells (its "grid") and
+// fine-tunes its corners: the search's headings come in steps, and the best
+// ones lie between them.
 //
 // `corners` are the route's points, in cells east and north of the grid's
 // corner, `hours` when the boat passes each and `sides` its tack there.

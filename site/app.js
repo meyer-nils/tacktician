@@ -6,7 +6,7 @@ import { Boats } from "./polar.js";
 import { distance, join, NoRouteError, region, RouteError } from "./router.js";
 import { fromLink, toLink } from "./share.js";
 import { light, sunAt } from "./sun.js";
-import { along, covers, directionFrom, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, readAt, useModel, WeatherError } from "./wind.js";
+import { covers, directionFrom, ENSEMBLE_SIZE, fetchEnsemble, fetchWind, forecastRange, MODELS, perturbed, reachBack, readAt, useModel, WeatherError } from "./wind.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -43,18 +43,13 @@ function covered(point) {
 
 // The places the route goes through, from its start to its end, each with
 // the name of the place searched for that its pin stands on, if any: as left
-// on the last visit, in the form of now or the one before waypoints came
+// on the last visit, or else from Pula to Unije
 const MAX_VIAS = 5; // waypoints between the start and the end
 const aStop = (at, name) => covered(at) && { at: [at[0], at[1]], name: String(name ?? "") };
 let stops = shared
   ? shared.stops.map((at) => aStop(at))
   : Array.isArray(saved.stops) ? saved.stops.map((one) => aStop(one?.at, one?.name)) : [];
-if (stops.length < 2 || stops.length > MAX_VIAS + 2 || !stops.every(Boolean)) {
-  stops = [
-    aStop(saved.start, saved.names?.start) || aStop([44.8263, 13.8321]), // Pula
-    aStop(saved.end, saved.names?.end) || aStop([44.6545, 14.2999]), // Unije
-  ];
-}
+if (stops.length < 2 || stops.length > MAX_VIAS + 2 || !stops.every(Boolean)) stops = [aStop([44.8263, 13.8321]), aStop([44.6545, 14.2999])];
 
 const state = {
   stops,
@@ -139,19 +134,21 @@ function debounce(fn, wait) {
   };
 }
 
+// The settings as they stand on the page, an empty one empty: what is kept
+// from visit to visit, and what a shared plan's link carries
+const settings = () => ({
+  model: useModel().id,
+  pace: $("pace").value,
+  tack: $("penalty").value,
+  depth: $("draft").value,
+  motor: [$("motor-wind").value, $("motor-speed").value],
+  limits: [$("max-wind").value, $("max-waves").value],
+});
+
 function remember() {
   showSummary(); // (what is kept is what the folded panel sums up)
   if (borrowed) return;
-  localStorage.setItem("tacktician", JSON.stringify({
-    stops: state.stops, boat: state.boat && state.boat.id,
-    show: state.show,
-    model: useModel().id,
-    pace: Number($("pace").value),
-    tack: $("penalty").value,
-    depth: $("draft").value,
-    motor: [$("motor-wind").value, $("motor-speed").value],
-    limits: [$("max-wind").value, $("max-waves").value],
-  }));
+  localStorage.setItem("tacktician", JSON.stringify({ stops: state.stops, boat: state.boat && state.boat.id, show: state.show, ...settings() }));
 }
 
 // -------------------------------------------------------------------- map
@@ -258,6 +255,18 @@ map.createPane("fan").style.zIndex = 390;
 const fanLayer = L.layerGroup().addTo(map);
 const departLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
+
+// The stretches of a route sailed alike, under sail or under motor: each
+// `[its first point, its last, whether under motor]`
+function stretches(points) {
+  const found = [], legs = points.lat.length - 1;
+  for (let i = 0; i < legs; i++) {
+    const from = i, motoring = Boolean(points.motoring[i]);
+    while (i + 1 < legs && Boolean(points.motoring[i + 1]) === motoring) i++;
+    found.push([from, i + 1, motoring]);
+  }
+  return found;
+}
 
 function pin(kind, letter) {
   return L.divIcon({
@@ -817,7 +826,7 @@ $("depart").onchange = () => plan();
 const startWind = { key: "", field: null, found: null }; // the points fetched for the start alone, once asked for, and the field last found for it
 async function drawDepartureWind() {
   const box = $("depart-wind"), [lat, lon] = state.stops[0].at, model = useModel().id;
-  const covers = (field) => field?.model === model && along(field.lons, lon) !== null && along(field.lats, lat) !== null;
+  const covers = (field) => field?.model === model && readAt(field, 0)(lon, lat) !== null;
   let field = [state.routeWind, state.views.wind?.field].find(covers);
   if (!field) {
     const key = `${model} ${lat} ${lon}`;
@@ -838,32 +847,16 @@ async function drawDepartureWind() {
   }
   const hours = Number($("depart").max);
   // Knots at each hour, held at the forecast's last beyond its end
-  const fx = along(field.lons, lon), fy = along(field.lats, lat), nx = field.lons.length, ny = field.lats.length;
-  const j = Math.min(Math.floor(fy), Math.max(ny - 2, 0)), i = Math.min(Math.floor(fx), Math.max(nx - 2, 0));
-  const a = fy - j, b = fx - i, frame = nx * ny, right = nx > 1 ? 1 : 0, up = ny > 1 ? nx : 0;
-  const at = (data, k) => {
-    const o = k * frame + j * nx + i;
-    return (data[o] * (1 - b) + data[o + right] * b) * (1 - a) + (data[o + up] * (1 - b) + data[o + up + right] * b) * a;
-  };
-  const knots = [];
-  for (let h = 0; h <= hours; h++) {
-    const t = (firstDeparture - field.start) / HOUR + h;
-    let k = 0;
-    while (k < field.hours.length - 2 && field.hours[k + 1] <= t) k++;
-    const next = Math.min(k + 1, field.hours.length - 1);
-    const g = next > k ? Math.min(Math.max((t - field.hours[k]) / (field.hours[next] - field.hours[k]), 0), 1) : 0;
-    const speed = (k2) => Math.hypot(at(field.u, k2), at(field.v, k2));
-    knots.push(speed(k) * (1 - g) + speed(next) * g);
-  }
-  const most = Math.max(...knots, 1), x = (h) => ((h / (hours || 1)) * 1000).toFixed(1), y = (value) => (100 - (value / most) * 92).toFixed(1);
-  const line = knots.map((value, h) => `${h ? "L" : "M"}${x(h)},${y(value)}`).join("");
+  const speeds = Array.from({ length: hours + 1 }, (_, h) => Math.hypot(...readAt(field, firstDeparture + h * HOUR)(lon, lat).slice(0, 2)));
+  const most = Math.max(...speeds, 1), x = (h) => ((h / (hours || 1)) * 1000).toFixed(1), y = (value) => (100 - (value / most) * 92).toFixed(1);
+  const line = speeds.map((value, h) => `${h ? "L" : "M"}${x(h)},${y(value)}`).join("");
   const svg = box.querySelector("svg");
   // The light at the start, every quarter of an hour: the sun's colour by
   // day, grey from the end of civil twilight on, and between them a blend
   const sunny = [214, 160, 20], dark = [74, 90, 108], stops = [];
   for (let q = 0; q <= hours * 4; q++) {
     const f = Math.min(Math.max((sunAt(firstDeparture + q * HOUR / 4)(lat, lon) + 6) / 6, 0), 1);
-    const stop = document.createElementNS("http://www.w3.org/2000/svg", "stop");
+    const stop = document.createElementNS(SVG, "stop");
     stop.setAttribute("offset", (q / (hours * 4 || 1)).toFixed(4));
     stop.setAttribute("stop-color", `rgb(${sunny.map((value, c) => Math.round(dark[c] + (value - dark[c]) * f)).join(",")})`);
     stops.push(stop);
@@ -876,8 +869,6 @@ async function drawDepartureWind() {
   readStart(); // (the instruments read the wind at A from it, with no route)
 }
 
-// The numbers of the route and the motor, as they were left on the last
-// visit: empty ones too
 // The route's settings pop up beside the gear by the boat: right of the
 // panel on a wide screen, under the gear on a small one, and within the
 // window. (A click elsewhere puts them away, and on the map does no more.)
@@ -895,6 +886,7 @@ $("settings").addEventListener("toggle", ({ newState }) => {
 });
 window.addEventListener("resize", () => $("settings").matches(":popover-open") && placeSettings());
 
+// Their numbers, as they were left on the last visit: empty ones too
 const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]],
   ["max-wind", left("limits")?.[0]], ["max-waves", left("limits")?.[1]]];
 for (const [id, was] of numbers) {
@@ -986,17 +978,7 @@ $("gpx").onclick = () => {
 // with the same boat, settings and departure, and the forecast of their day:
 // handed to the phone's sharing, or copied where there is none
 $("share").onclick = async () => {
-  const link = toLink(location.href, {
-    stops: state.stops.map(({ at }) => at),
-    depart: departure(),
-    boat: state.boat,
-    model: useModel().id,
-    pace: $("pace").value,
-    tack: $("penalty").value,
-    depth: $("draft").value,
-    motor: [$("motor-wind").value, $("motor-speed").value],
-    limits: [$("max-wind").value, $("max-waves").value],
-  });
+  const link = toLink(location.href, { stops: state.stops.map(({ at }) => at), depart: departure(), boat: state.boat, ...settings() });
   const label = $("share").querySelector("span"), say = (text) => {
     label.textContent = text;
     setTimeout(() => (label.textContent = "Share"), 2000);
@@ -1264,7 +1246,7 @@ function drawShade() {
   L.DomUtil.setPosition(shadeCanvas, map.containerPointToLayerPoint([-SHADE_STEP / 2, -SHADE_STEP / 2]));
   const context = shadeCanvas.getContext("2d"), image = context.createImageData(columns, rows);
   const read = kind === "daylight" ? null : reader(kind), steps = SHADE_STEPS[kind];
-  const sun = kind === "daylight" && sunAt(departure() + (state.route ? state.hours : 0) * HOUR);
+  const sun = kind === "daylight" && sunAt(moment());
   // On this map a column has one longitude and a row one latitude
   const lons = Array.from({ length: columns }, (_, column) => map.containerPointToLatLng([column * SHADE_STEP, 0]).lng);
   const lats = Array.from({ length: rows }, (_, row) => map.containerPointToLatLng([0, row * SHADE_STEP]).lat);
@@ -1459,9 +1441,9 @@ function showWeather() {
 
 // ------------------------------------------------------------------ route
 
-// The line under the options: what is going on, or what went wrong. A failure
-// to plan offers to try again; anything else that changes replans by itself.
-// (It is on the timeline: with no route to show, it stands there alone.)
+// The status, on the timeline (with no route to show, alone there): what is
+// going on, or what went wrong. A failure to plan offers to try again;
+// anything else that changes replans by itself.
 function status(text, isError = false, retry = false) {
   $("status").textContent = text;
   $("status").style.removeProperty("--progress");
@@ -1497,18 +1479,23 @@ const waiting = new Map(); // what to do with each answer still to come, by ques
 // Stopped: what a question gets when the search it waits on is stopped
 class Stopped extends Error {}
 
+// (asked for afresh with each page: a browser may keep a worker's script
+// past a reload, and an older router would not answer this page)
+const newRouter = () => new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
+// What a router says went wrong, as the error it was
+const failure = ({ kind, message }) => new ({ NoRouteError, RouteError }[kind] ?? Error)(message);
+// What a router is asked for a route planned and polished in one
+const forRoute = (input) => ({ ask: "route", boat: state.boat.id, pace: pace(), input });
+
 function startRouter() {
-  // (asked for afresh with each page: a browser may keep a worker's script
-  // past a reload, and an older router would not answer this page)
-  router = new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
+  router = newRouter();
   router.onmessage = ({ data: { id, route, error, progress } }) => {
     if (progress) return waiting.get(id)?.told?.(progress);
     const answer = waiting.get(id);
     waiting.delete(id);
     if (!answer) return;
     if (!error) return answer.resolve(route);
-    const Kind = { NoRouteError, RouteError }[error.kind] ?? Error;
-    answer.reject(new Kind(error.message));
+    answer.reject(failure(error));
   };
   router.onerror = (event) => {
     for (const { reject } of waiting.values()) reject(new Error(event.message));
@@ -1546,7 +1533,7 @@ const POOL = Math.max(1, Math.min((navigator.hardwareConcurrency || 2) - 1, 4));
 const pool = { workers: [], idle: [], queue: [], running: new Map() }; // (running: a router -> its question)
 function poolRoute(input) {
   return new Promise((resolve, reject) => {
-    pool.queue.push({ question: { ask: "route", boat: state.boat.id, pace: pace(), input }, resolve, reject });
+    pool.queue.push({ question: forRoute(input), resolve, reject });
     dispatch();
   });
 }
@@ -1556,7 +1543,7 @@ function dispatch() {
     let worker = pool.idle.pop();
     if (!worker) {
       if (pool.workers.length >= POOL) return;
-      worker = new Worker(new URL(`./worker.js?${loaded}`, import.meta.url), { type: "module" });
+      worker = newRouter();
       const answered = (settle) => {
         const task = pool.running.get(worker);
         pool.running.delete(worker);
@@ -1564,9 +1551,7 @@ function dispatch() {
         if (task) settle(task);
         dispatch();
       };
-      worker.onmessage = ({ data: { route, error } }) => answered((task) => (error
-        ? task.reject(new ({ NoRouteError, RouteError }[error.kind] ?? Error)(error.message))
-        : task.resolve(route)));
+      worker.onmessage = ({ data: { route, error } }) => answered((task) => (error ? task.reject(failure(error)) : task.resolve(route)));
       worker.onerror = (event) => answered((task) => task.reject(new Error(event.message)));
       pool.workers.push(worker);
     }
@@ -1751,6 +1736,13 @@ async function planMeshLeg(request, bbox, leg, pins) {
   status(notes);
 }
 
+// A boat on the map, seen from above, `size` pixels long: turned by its `g`
+const boatIcon = (size, fill, stroke) => L.divIcon({
+  className: "boat",
+  html: `<svg width="${size}" height="${size}" viewBox="-15 -15 30 30"><g><path d="M0,-13C5,-6 6,2 4,11H-4C-6,2 -5,-6 0,-13Z" fill="${fill}" stroke="#fff" stroke-width="${stroke}"/></g></svg>`,
+  iconSize: [size, size],
+});
+
 function clear() {
   state.route = null;
   routeLayer.clearLayers();
@@ -1783,18 +1775,8 @@ function show(route) {
     }).addTo(routeLayer);
   }
   // and each stretch under motor as one dashed line, in a colour of its own
-  for (let i = 0; i < line.length - 1; i++) {
-    if (!p.motoring[i]) continue;
-    const from = i;
-    while (i + 1 < line.length - 1 && p.motoring[i + 1]) i++;
-    L.polyline(line.slice(from, i + 2), {
-      className: "leg",
-      color: MOTOR_COLOR,
-      weight: 4,
-      dashArray: "7 7",
-      lineCap: "butt",
-      interactive: false,
-    }).addTo(routeLayer);
+  for (const [from, to, motoring] of stretches(p)) {
+    if (motoring) L.polyline(line.slice(from, to + 1), { className: "leg", color: MOTOR_COLOR, weight: 4, dashArray: "7 7", lineCap: "butt", interactive: false }).addTo(routeLayer);
   }
   // A tack is a dot and a gybe a diamond, white on the route; a click on
   // either is not a click on the map
@@ -1816,18 +1798,7 @@ function show(route) {
   }
 
   // The boat that the timeline moves along the track
-  state.boatMarker = L.marker(line[0], {
-    icon: L.divIcon({
-      className: "boat",
-      html:
-        '<svg width="30" height="30" viewBox="-15 -15 30 30"><g>' +
-        '<path d="M0,-13C5,-6 6,2 4,11H-4C-6,2 -5,-6 0,-13Z" fill="#e8590c" stroke="#fff" stroke-width="2"/>' +
-        "</g></svg>",
-      iconSize: [30, 30],
-    }),
-    interactive: false,
-    zIndexOffset: 400,
-  }).addTo(routeLayer);
+  state.boatMarker = L.marker(line[0], { icon: boatIcon(30, "#e8590c", 2), interactive: false, zIndexOffset: 400 }).addTo(routeLayer);
   state.boatShape = state.boatMarker.getElement().querySelector("g");
 
   // Summary, with the waves the boat meets where they are known
@@ -1915,18 +1886,13 @@ function drawTrace() {
   const trace = $("trace"), svg = trace.querySelector("svg");
   trace.className = kind;
   // The stretches under motor on the bar, dashed in their colour as on the map
-  const motoring = [];
-  for (let i = 0; i < p.hours.length - 1; i++) {
-    if (!p.motoring[i]) continue;
-    const from = i;
-    while (i + 1 < p.hours.length - 1 && p.motoring[i + 1]) i++;
+  $("motor-marks").style.setProperty("--motor", MOTOR_COLOR);
+  $("motor-marks").replaceChildren(...stretches(p).filter(([, , motoring]) => motoring).map(([from, to]) => {
     const mark = document.createElement("i");
     mark.style.left = `${(p.hours[from] / all) * 100}%`;
-    mark.style.width = `${((p.hours[i + 1] - p.hours[from]) / all) * 100}%`;
-    motoring.push(mark);
-  }
-  $("motor-marks").style.setProperty("--motor", MOTOR_COLOR);
-  $("motor-marks").replaceChildren(...motoring);
+    mark.style.width = `${((p.hours[to] - p.hours[from]) / all) * 100}%`;
+    return mark;
+  }));
   // The tacks and gybes on the bar, when they come, marked as on the map
   $("turn-marks").replaceChildren(...route.manoeuvres.map((turn) => {
     const mark = document.createElement("i");
@@ -2054,28 +2020,28 @@ const sentence = (parts) => {
 
 function readGauges(route, i) {
   if (!wideScreen.matches) return;
-  const p = route.points, hours = state.hours, html = gauge;
+  const p = route.points, hours = state.hours;
   // (an angle off the bow, positive with the wind over the port side)
   const off = (angle) => `${Math.round(Math.abs(angle))}°<small> ${angle > 0 ? "P" : "S"}</small>`;
-  html("g-stw", knots(p.speed[i]));
-  html("g-sog", knots(p.sog[i]));
-  html("g-hdg", bearing(p.heading[i]));
+  gauge("g-stw", knots(p.speed[i]));
+  gauge("g-sog", knots(p.sog[i]));
+  gauge("g-hdg", bearing(p.heading[i]));
   // The course over the ground: along the leg
   const north = p.lat[i + 1] - p.lat[i], east = (p.lon[i + 1] - p.lon[i]) * Math.cos((p.lat[i] * Math.PI) / 180);
-  html("g-cog", bearing((Math.atan2(east, north) * 180) / Math.PI));
-  html("g-tws", knots(p.tws[i]));
-  html("g-twa", off(p.twa[i]));
+  gauge("g-cog", bearing((Math.atan2(east, north) * 180) / Math.PI));
+  gauge("g-tws", knots(p.tws[i]));
+  gauge("g-twa", off(p.twa[i]));
   // The wind the boat feels: the true wind, less the boat's own way through
   // the water
   const a = (Math.abs(p.twa[i]) * Math.PI) / 180, across = p.tws[i] * Math.sin(a), ahead = p.tws[i] * Math.cos(a) + p.speed[i];
-  html("g-aws", knots(Math.hypot(across, ahead)));
-  html("g-awa", off(Math.sign(p.twa[i]) * ((Math.atan2(across, ahead) * 180) / Math.PI)));
-  html("g-twd", bearing(p.twd[i]));
+  gauge("g-aws", knots(Math.hypot(across, ahead)));
+  gauge("g-awa", off(Math.sign(p.twa[i]) * ((Math.atan2(across, ahead) * 180) / Math.PI)));
+  gauge("g-twd", bearing(p.twd[i]));
   const along = p.along[i];
-  html("g-current", `${Math.abs(along) < 0.05 ? "" : along > 0 ? "+" : "−"}${Math.abs(along).toFixed(1)}<small> kn</small>`);
+  gauge("g-current", `${Math.abs(along) < 0.05 ? "" : along > 0 ? "+" : "−"}${Math.abs(along).toFixed(1)}<small> kn</small>`);
   const sea = wavesAt(route, hours);
-  html("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
-  html("g-depth", depthText(seabed(route), bandAt(route, hours)));
+  gauge("g-waves", sea ? `${sea[0].toFixed(1)}<small> m</small>` : "–");
+  gauge("g-depth", depthText(seabed(route), bandAt(route, hours)));
   // Over them, the moment they read; under them, whether the boat has arrived
   // or sails on past the forecast, in what light, and the waves' period and
   // how they meet the boat (the tack, and the engine, are the polar's to show)
@@ -2129,8 +2095,8 @@ function readStart() {
   $("gauges").hidden = false;
 }
 
-// Where a route is `hours` after it set out, and the wind it has there; once
-// it has arrived, its end
+// Where a route is `hours` after it set out, on its `i`th leg, and the wind
+// it has there; once it has arrived, its end
 function whereAt(route, hours) {
   const p = route.points;
   let i = 0;
@@ -2141,6 +2107,7 @@ function whereAt(route, hours) {
     lon: p.lon[i] + (p.lon[i + 1] - p.lon[i]) * f,
     tws: p.tws[i],
     heading: p.heading[i],
+    i,
   };
 }
 
@@ -2361,10 +2328,8 @@ function thinLine(route, layer) {
   const track = p.lat.map((lat, i) => [lat, p.lon[i]]);
   // (one line for each stretch under sail or under motor)
   const line = L.featureGroup().addTo(layer);
-  for (let i = 0; i < track.length - 1; i++) {
-    const from = i, motoring = Boolean(p.motoring[i]);
-    while (i + 1 < track.length - 1 && Boolean(p.motoring[i + 1]) === motoring) i++;
-    L.polyline(track.slice(from, i + 2), {
+  for (const [from, to, motoring] of stretches(p)) {
+    L.polyline(track.slice(from, to + 1), {
       ...FAN_QUIET, pane: "fan", lineJoin: "round", interactive: false,
       ...(motoring ? { dashArray: "5 5", lineCap: "butt" } : {}),
     }).addTo(line);
@@ -2386,26 +2351,12 @@ function drawMember(member) {
   });
   reach.on("mouseout", member.quieten);
   // Its boat, like the route's own but small and grey, and under it
-  member.boat = L.marker([p.lat[0], p.lon[0]], {
-    icon: L.divIcon({
-      className: "boat",
-      html:
-        '<svg width="18" height="18" viewBox="-15 -15 30 30"><g>' +
-        '<path d="M0,-13C5,-6 6,2 4,11H-4C-6,2 -5,-6 0,-13Z" fill="#6b7785" stroke="#fff" stroke-width="3"/>' +
-        "</g></svg>",
-      iconSize: [18, 18],
-    }),
-    interactive: false,
-    zIndexOffset: 300,
-  }).addTo(fanLayer);
+  member.boat = L.marker([p.lat[0], p.lon[0]], { icon: boatIcon(18, "#6b7785", 3), interactive: false, zIndexOffset: 300 }).addTo(fanLayer);
   member.boatShape = member.boat.getElement().querySelector("g");
 }
 
-// The route the router plans for `input`, polished if that makes it quicker
-async function planPolished(input) {
-  const found = await ask({ ask: "mesh", boat: state.boat.id, pace: pace(), input });
-  return (await ask({ ask: "polish" })) ?? found;
-}
+// The route the plan's own router plans for `input`, polished if that makes it quicker
+const planPolished = (input) => ask(forRoute(input));
 
 // A leg of a finished plan routed again, from its `context`: between the same
 // points and through the same water, setting out at `depart` after the leg
@@ -2488,10 +2439,7 @@ async function runEnsemble() {
   try {
     // One forecast for all the legs, a little wider than their regions, to
     // some time after the route arrives: a slower one sails on in its last wind
-    const boxes = planned.legs.map(({ bbox }) => bbox);
-    const west = Math.min(...boxes.map((box) => box[0])), south = Math.min(...boxes.map((box) => box[1]));
-    const east = Math.max(...boxes.map((box) => box[2])), north = Math.max(...boxes.map((box) => box[3]));
-    const slack = 0.15 * Math.max(east - west, north - south);
+    const [west, south, east, north] = shown.bbox, slack = 0.15 * Math.max(east - west, north - south);
     const winds = await fetchEnsemble(
       [west - slack, south - slack, east + slack, north + slack],
       shown.summary.arrive + (shown.summary.hours / 2 + 3) * HOUR,
@@ -2545,7 +2493,7 @@ fitEnsemble();
 function seek(hours) {
   const route = state.route;
   if (!route) return;
-  const p = route.points, total = timelineHours(), arrived = hours >= route.summary.hours && total > route.summary.hours;
+  const p = route.points, total = timelineHours();
   state.hours = Math.min(Math.max(hours, 0), total);
   $("time").value = Math.round((state.hours / total) * 1000);
   // The share of the timeline the forecast covers; the rest is sailed in its
@@ -2562,26 +2510,17 @@ function seek(hours) {
     ...(state.forecastShare < 1 ? ["Hatched grey: beyond the forecast"] : []),
   ].join(" · ");
 
-  // The leg under way, and how far along it the boat is
-  let i = 0;
-  while (i < p.hours.length - 2 && p.hours[i + 1] <= state.hours) i++;
-  const f = Math.min((state.hours - p.hours[i]) / (p.hours[i + 1] - p.hours[i]), 1);
-  state.boatMarker.setLatLng([
-    p.lat[i] + (p.lat[i + 1] - p.lat[i]) * f,
-    p.lon[i] + (p.lon[i + 1] - p.lon[i]) * f,
-  ]);
+  // Where the boat is, on the `i`th leg
+  const { lat, lon, i } = whereAt(route, state.hours);
+  state.boatMarker.setLatLng([lat, lon]);
   state.boatShape.setAttribute("transform", `rotate(${p.heading[i]})`);
   for (const member of state.fan?.routes ?? []) {
-    const { lat, lon, heading } = whereAt(member, state.hours);
-    member.boat.setLatLng([lat, lon]);
-    member.boatShape.setAttribute("transform", `rotate(${heading})`);
+    const at = whereAt(member, state.hours);
+    member.boat.setLatLng([at.lat, at.lon]);
+    member.boatShape.setAttribute("transform", `rotate(${at.heading})`);
   }
 
-  $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * 3600000));
-  // Beside the clock, what the instruments do not tell: that the boat has
-  // arrived, or sails on in the forecast's last wind
-  $("now").textContent = arrived ? "arrived · the ensemble sails on"
-    : route.summary.depart + state.hours * HOUR >= forecastRange()[1] ? "beyond the forecast" : "";
+  $("clock").textContent = clock.format(new Date(route.summary.depart + state.hours * HOUR));
   readGauges(route, i);
 
   // The angle is positive with the wind over the port side, which is drawn left
@@ -2642,7 +2581,6 @@ $("time").oninput = () => {
     return status("Could not load the boats. Reload the page.", true);
   }
   // A first visit starts with a typical production cruiser picked at random;
-  // it is remembered after
   // it is remembered after. A model is picked first, then one of its boats,
   // so that the most raced models do not crowd out the rest.
   const { list, suggested } = state.boats, any = (items) => items[Math.floor(Math.random() * items.length)];

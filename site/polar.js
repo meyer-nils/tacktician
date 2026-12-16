@@ -1,7 +1,7 @@
 // Boat polars: how fast a boat sails at a given wind speed and angle.
 
 export const TWS_STEP = 0.25; // knots between rows of the dense lookup table
-export const DRIFT = 0.05; // knots made good in next to no wind; stands in for waiting
+const DRIFT = 0.05; // knots made good in next to no wind; stands in for waiting
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 

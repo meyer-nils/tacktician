@@ -10,8 +10,8 @@ const DAY = 86400000;
 // day, then civil, nautical and astronomical twilight, and below `NIGHT`
 // night. (The sun's disc is on the horizon at a little under nought, for its
 // size and the bending of the light through the air.)
-export const DAYLIGHT = -0.833;
-export const TWILIGHTS = [[-6, "civil twilight"], [-12, "nautical twilight"], [-18, "astronomical twilight"]];
+const DAYLIGHT = -0.833;
+const TWILIGHTS = [[-6, "civil twilight"], [-12, "nautical twilight"], [-18, "astronomical twilight"]];
 
 // The sun at a time in milliseconds: called with a latitude and longitude
 // in degrees, it gives the sun's altitude there in degrees, negative below

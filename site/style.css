@@ -546,15 +546,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   border-radius: 50%;
   box-shadow: 0 1px 3px rgba(22, 32, 43, 0.4);
 }
-.readout {
-  display: flex;
-  gap: 14px;
-  justify-content: space-between;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-#now { overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
+.readout { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Map furniture */
 
@@ -694,7 +686,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   .leaflet-control-attribution { max-width: none; }
   header h1 { margin-bottom: 10px; }
   #timeline { right: 8px; left: 8px; }
-  #now { display: none; }
   /* Over the chart there is room for the switch and the two actions as
      pictures alone; the ensemble under way still counts its routes */
   #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }

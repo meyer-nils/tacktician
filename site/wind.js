@@ -153,7 +153,7 @@ export function position(points, value) {
 }
 
 // The same, or null for a value beyond the axis
-export function along(points, value) {
+function along(points, value) {
   return value < points[0] || value > points.at(-1) ? null : position(points, value);
 }
 
@@ -414,7 +414,7 @@ export async function fetchEnsemble(box, until) {
 //
 // Positions outside the forecast area take the wind at its nearest edge, and
 // times outside the forecast hold its first or last step.
-export class GridWind {
+class GridWind {
   constructor(field, lats, lons) {
     this.field = field;
     // (each the point of the field it falls after, and how far on)
