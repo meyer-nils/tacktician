@@ -22,6 +22,9 @@ html, body {
   color: var(--ink);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+/* Every text at the size given here: Safari on a phone on its side would
+   otherwise enlarge some of it, as the credits, to twice their size */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 #map { position: fixed; inset: 0; background: #dfe7ec; }
 
@@ -710,10 +713,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   /* Over the chart there is room for the switch and the two actions as
      pictures alone; the ensemble under way still counts its routes */
   #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
-  /* The pictures are large enough for a finger, which may land a little
-     above or beside them */
-  #gpx, #share, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
-  #gpx svg, #share svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }
 }
 
 @media (max-width: 720px) {
@@ -755,6 +754,16 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    their names has the actions as pictures alone, as on a phone */
 @media (max-width: 1100px) {
   #gpx span, #share span, #ensemble:not(.busy) span, #optimize:not(.busy) span { display: none; }
+}
+
+/* On a touch screen, and on any small one, the actions are large enough for
+   a finger, which may land a little above or beside them; where they are
+   pictures alone, the pictures are larger, too */
+@media (pointer: coarse), (max-width: 720px), (max-height: 560px) {
+  #gpx, #share, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
+}
+@media (pointer: coarse) and (max-width: 1100px), (max-width: 720px), (max-height: 560px) {
+  #gpx svg, #share svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }
 }
 
 /* The route in one dark colour, where its speeds are not what the legend shows */
