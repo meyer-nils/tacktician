@@ -140,6 +140,7 @@ function debounce(fn, wait) {
 }
 
 function remember() {
+  showSummary(); // (what is kept is what the folded panel sums up)
   if (borrowed) return;
   localStorage.setItem("tacktician", JSON.stringify({
     stops: state.stops, boat: state.boat && state.boat.id,
@@ -412,10 +413,12 @@ listStops();
 // the second zooms, unless the map has just done so itself.
 const DOUBLE_TAP = 350; // milliseconds between the two taps, at the most
 let offerWasOpen = false, lastTap = 0, lastZoom = 0, offering = 0, settingsClosed = 0;
+let foldedAt = 0; // when a touch on the map last folded the panel, on a small screen: that touch does no more
 // (the click that put the route's settings away is taken as closing an offer)
 map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen()) || Date.now() - settingsClosed < 400));
 map.on("dblclick", () => (lastZoom = Date.now()));
 map.on("click", ({ latlng }) => {
+  if (Date.now() - foldedAt < 700) return;
   if (pointer !== "touch") return offerWasOpen || offer(latlng);
   clearTimeout(offering);
   if (Date.now() - lastTap < DOUBLE_TAP) {
@@ -522,6 +525,30 @@ const searchPlaces = debounce(async (which) => {
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--panel-height", `${$("panel").offsetHeight}px`);
 }).observe($("panel"));
+
+// On a small screen the panel folds to a line that sums up the plan, to
+// leave the map free: a tap on the line opens it, and a touch on the map, or
+// the arrow by its title, folds it again
+const smallScreen = window.matchMedia("(max-width: 720px)");
+function foldPanel(folded) {
+  $("panel").classList.toggle("folded", folded);
+  $("summary").setAttribute("aria-expanded", String(!folded));
+}
+$("summary").onclick = () => foldPanel(false);
+$("fold").onclick = () => foldPanel(true);
+map.getContainer().addEventListener("pointerdown", () => {
+  if (!smallScreen.matches || $("panel").classList.contains("folded")) return;
+  foldPanel(true);
+  foldedAt = Date.now();
+}, true);
+// What the folded panel says: the passage, and when it sets out, in what
+// boat and with what wind
+function showSummary() {
+  const name = (stop) => stop.name || coordinates(stop.at), stops = state.stops, vias = stops.length - 2;
+  $("summary-passage").textContent = `${name(stops[0])} → ${name(stops.at(-1))}` + (vias ? ` · ${vias} waypoint${vias > 1 ? "s" : ""}` : "");
+  $("summary-detail").textContent = [firstDeparture && shortClock.format(new Date(departTime())), state.boat && boatName(state.boat), useModel().name]
+    .filter(Boolean).join(" · ");
+}
 
 // The timeline keeps clear of the credits, which wrap where there is little room
 new ResizeObserver(() => {
@@ -710,6 +737,7 @@ function showDeparture() {
   $("earlier").disabled = $("depart").value === $("depart").min;
   $("soonest").disabled = Number($("depart").value) === soonest;
   $("later").disabled = $("depart").value === $("depart").max;
+  showSummary();
   readStart(); // (with no route, the instruments read at A at the departure)
 }
 
