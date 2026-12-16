@@ -412,13 +412,14 @@ listStops();
 // fingers; so a tap waits a moment for a second one before it offers, and
 // the second zooms, unless the map has just done so itself.
 const DOUBLE_TAP = 350; // milliseconds between the two taps, at the most
-let offerWasOpen = false, lastTap = 0, lastZoom = 0, offering = 0, settingsClosed = 0;
-let foldedAt = 0; // when a touch on the map last folded the panel, on a small screen: that touch does no more
-// (the click that put the route's settings away is taken as closing an offer)
-map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen()) || Date.now() - settingsClosed < 400));
+let offerWasOpen = false, lastTap = 0, lastZoom = 0, offering = 0;
+// When a touch on the map last put the route's settings away, or folded the
+// panel: that touch does no more
+let dismissedAt = 0;
+map.on("preclick", () => (offerWasOpen = Boolean(map._popup?.isOpen())));
 map.on("dblclick", () => (lastZoom = Date.now()));
 map.on("click", ({ latlng }) => {
-  if (Date.now() - foldedAt < 700) return;
+  if (Date.now() - dismissedAt < 700) return;
   if (pointer !== "touch") return offerWasOpen || offer(latlng);
   clearTimeout(offering);
   if (Date.now() - lastTap < DOUBLE_TAP) {
@@ -519,17 +520,37 @@ const searchPlaces = debounce(async (which) => {
     list.append(none);
   }
   list.hidden = false;
+  // (as wide as the stop's row, and the button beside it)
+  dropBelow(list, field.parentElement, 44);
 }, 300);
+
+// A list of choices under its field, over the map: not within the panel,
+// which would cut off what reaches out of it where it scrolls. It is placed
+// by the field's place on the screen, `wider` than what it hangs from by so
+// many pixels, and moved with it.
+function dropBelow(list, under, wider = 0) {
+  list.under = [under, wider];
+  const box = under.getBoundingClientRect(), top = box.bottom + 2;
+  Object.assign(list.style, {
+    left: `${box.left}px`, top: `${top}px`, width: `${box.width + wider}px`,
+    maxHeight: `${Math.max(Math.min(260, window.innerHeight - top - 12), 120)}px`,
+  });
+}
+for (const [target, kind] of [[window, "resize"], [$("panel"), "scroll"]]) {
+  target.addEventListener(kind, () => {
+    for (const list of document.querySelectorAll("#boat-list:not([hidden]), .place-list:not([hidden])")) dropBelow(list, ...list.under);
+  }, { passive: true });
+}
 // The map's controls sit just below the panel on a small screen; its height
 // changes with the stops, so it is followed
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--panel-height", `${$("panel").offsetHeight}px`);
 }).observe($("panel"));
 
-// On a small screen the panel folds to a line that sums up the plan, to
-// leave the map free: a tap on the line opens it, and a touch on the map, or
-// the arrow by its title, folds it again
-const smallScreen = window.matchMedia("(max-width: 720px)");
+// On a small screen the panel folds to a line that sums up the plan, and so
+// the page begins (see index.html): a tap on the line opens it, and the
+// arrow by its title, a touch on the map or a route planned fold it again.
+// (A wide screen shows the panel whole, folded or not.)
 function foldPanel(folded) {
   $("panel").classList.toggle("folded", folded);
   $("summary").setAttribute("aria-expanded", String(!folded));
@@ -537,10 +558,15 @@ function foldPanel(folded) {
 $("summary").onclick = () => foldPanel(false);
 $("fold").onclick = () => foldPanel(true);
 map.getContainer().addEventListener("pointerdown", () => {
-  if (!smallScreen.matches || $("panel").classList.contains("folded")) return;
+  if ($("panel").classList.contains("folded")) return;
   foldPanel(true);
-  foldedAt = Date.now();
+  dismissedAt = Date.now();
 }, true);
+// A route planned folds it, to be seen, whatever was changed for it: unless
+// a place or a boat is being typed, or the route's settings are open
+function foldForRoute() {
+  if (!document.activeElement?.matches('#panel input[type="text"]') && !$("settings").matches(":popover-open")) foldPanel(true);
+}
 // What the folded panel says: the passage, and when it sets out, in what
 // boat and with what wind
 function showSummary() {
@@ -711,6 +737,7 @@ const search = debounce(() => {
     list.append(none);
   }
   list.hidden = false;
+  dropBelow(list, $("boat"));
 }, 150);
 
 $("boat").addEventListener("input", search);
@@ -864,7 +891,7 @@ $("settings").addEventListener("beforetoggle", ({ newState }) => newState === "o
 $("settings").addEventListener("toggle", ({ newState }) => {
   $("settings-open").setAttribute("aria-expanded", newState === "open");
   if (newState === "open") placeSettings(); // (now that its height is known)
-  else settingsClosed = Date.now();
+  else dismissedAt = Date.now();
 });
 window.addEventListener("resize", () => $("settings").matches(":popover-open") && placeSettings());
 
@@ -1606,6 +1633,7 @@ async function plan() {
     const all = said.filter(Boolean);
     state.said = [all.map(({ text }) => text).join(" "), all.some(({ isError }) => isError)];
     sayPlan();
+    foldForRoute();
   } catch (error) {
     if (request !== state.request) return;
     clear();

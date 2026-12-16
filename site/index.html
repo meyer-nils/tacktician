@@ -12,11 +12,12 @@
   <div id="map"></div>
 
   <div id="side">
-  <aside id="panel">
+  <!-- (folded to begin with, which only a small screen shows) -->
+  <aside id="panel" class="folded">
     <!-- On a small screen the panel folds to this line, which sums up the
          plan and opens it again -->
-    <button id="summary" type="button" aria-controls="panel" aria-expanded="true">
-      <span><strong id="summary-passage"></strong><small id="summary-detail"></small></span>
+    <button id="summary" type="button" aria-controls="panel" aria-expanded="false">
+      <span><strong id="summary-passage">Tacktician</strong><small id="summary-detail">Loading…</small></span>
     </button>
     <header>
       <h1>
