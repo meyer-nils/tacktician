@@ -305,7 +305,7 @@ const tests = {
       stops: [[44.8263, 13.8321], [-33.9, -151.25], [44.6545, 14.2999]],
       depart: Date.UTC(2026, 11, 14, 8),
       boat: { sailnumber: "ITA/ITA 14&7", type: "First 40.7 · mod" },
-      model: "icon_seamless", pace: "90", tack: "30", depth: "", motor: ["", "5"],
+      model: "icon_seamless", pace: "90", tack: "30", depth: "", motor: ["", "5"], limits: ["30", ""],
     };
     const link = toLink("https://tacktician.app/?via=old#top", plan);
     check(link.startsWith("https://tacktician.app/?via=44.8263_13.8321~-33.9000_-151.2500~"), `the link is ${link}`);
@@ -496,6 +496,38 @@ const tests = {
     // and a field with every point known reads as it did, straight between them
     const wind = steady(90, 10), [u] = readAt(wind, wind.start + 3600000)(-2, 3);
     near(u, -10, 1e-6, "the wind's eastward part");
+  },
+
+  "a route keeps out of waves higher than allowed, and goes round them"() {
+    // A patch of 4 m waves astride the direct line east, a calm sea about it
+    const lats = [-2, -0.1, -0.05, 0.05, 0.1, 2], lons = [-2, 0.1, 0.2, 0.3, 0.4, 2], frame = lats.length * lons.length;
+    const height = new Float32Array(2 * frame);
+    for (let t = 0; t < 2; t++) for (const j of [2, 3]) for (const i of [2, 3]) height[t * frame + j * lons.length + i] = 4;
+    const wind = steady(0);
+    const waves = { start: wind.start, hours: [0, 48], lats, lons, height, period: height.map(() => 6), u: height.map(() => 0), v: height.map((h) => -h) };
+    const current = { start: wind.start, hours: [0, 48], lats, lons, u: new Float32Array(2 * frame), v: new Float32Array(2 * frame), strongest: 0, waves };
+    const seaAt = (lat, lon) => readAt(waves, wind.start, ["height"])(lon, lat)[0];
+    const end = [0, 0.5];
+
+    const free = route(end, wind, { current }), freePeak = Math.max(...free.points.lat.map((lat, i) => seaAt(lat, free.points.lon[i])));
+    check(freePeak > 3, `without a limit the reach does not cross the waves: at most ${freePeak.toFixed(2)} m`);
+    for (const found of [route(end, wind, { current, maxWaves: 2 })]) {
+      for (const shown of [found, found.polish() ?? found]) {
+        const p = shown.points;
+        for (let i = 0; i < p.lat.length; i++) check(seaAt(p.lat[i], p.lon[i]) <= 2 + 1e-6, `at ${p.lat[i].toFixed(3)}, ${p.lon[i].toFixed(3)} the waves are ${seaAt(p.lat[i], p.lon[i]).toFixed(2)} m`);
+        for (let i = 0; i + 1 < p.lat.length; i++) {
+          const middle = seaAt((p.lat[i] + p.lat[i + 1]) / 2, (p.lon[i] + p.lon[i + 1]) / 2);
+          check(middle <= 2.5, `a leg crosses waves of ${middle.toFixed(2)} m`);
+        }
+        check(distance([p.lat.at(-1), p.lon.at(-1)], end) < 1e-6, "does not reach B");
+        check(shown.summary.hours > free.summary.hours, "no longer than straight through the waves");
+      }
+    }
+  },
+
+  "a route keeps out of wind stronger than allowed: refused where it blows so at A, or everywhere"() {
+    refuses(() => route([0, 0.5], steady(0, 12), { maxWind: 10 }), "the wind is 12 kn");
+    check(route([0, 0.5], steady(0, 12), { maxWind: 15 }).summary.hours > 0, "refused in a wind within the limit");
   },
 
     "a departure outside the forecast is refused"() {

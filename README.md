@@ -27,7 +27,10 @@ hard limits, so the route can actually be sailed, tacks and all.
   sailed, as a share of its polar's speeds. In a wind lighter than you choose,
   the boat motors, at a speed of your choosing, and sails again once the wind
   is back to hold for an hour; it may always motor within half a mile of A
-  and B, in and out of harbour. The map shows those stretches dashed.
+  and B, in and out of harbour. The map shows those stretches dashed. To keep
+  out of heavy weather, the route meets no more wind and waves than you allow,
+  35 knots and 5 m unless you change it: it goes round them where it can, but
+  does not wait for them to pass.
 - **Play the passage back** on the timeline, or **download it as GPX**. A switch
   there sets what the map and the chart over the timeline show: the wind, the
   current, the waves (their height, and how they meet the boat), the depth with

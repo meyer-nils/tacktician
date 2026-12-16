@@ -149,6 +149,7 @@ function remember() {
     tack: $("penalty").value,
     depth: $("draft").value,
     motor: [$("motor-wind").value, $("motor-speed").value],
+    limits: [$("max-wind").value, $("max-waves").value],
   }));
 }
 
@@ -815,7 +816,8 @@ async function drawDepartureWind() {
 
 // The numbers of the route and the motor, as they were left on the last
 // visit: empty ones too
-const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]]];
+const numbers = [["penalty", left("tack")], ["draft", left("depth")], ["motor-wind", left("motor")?.[0]], ["motor-speed", left("motor")?.[1]],
+  ["max-wind", left("limits")?.[0]], ["max-waves", left("limits")?.[1]]];
 for (const [id, was] of numbers) {
   const field = $(id);
   if (was === "" || (was != null && Number(was) >= Number(field.min) && Number(was) <= Number(field.max))) field.value = was;
@@ -889,6 +891,7 @@ $("share").onclick = async () => {
     tack: $("penalty").value,
     depth: $("draft").value,
     motor: [$("motor-wind").value, $("motor-speed").value],
+    limits: [$("max-wind").value, $("max-waves").value],
   });
   const label = $("share").querySelector("span"), say = (text) => {
     label.textContent = text;
@@ -1315,6 +1318,11 @@ function motor() {
   return { motorSpeed: wind ? Math.max(Number($("motor-speed").value) || 0, 0) : 0, motorWind: wind };
 }
 const minDepth = () => Math.max(Number($("draft").value) || 0, 0);
+// The most wind and the highest waves the route may meet: with either empty, any
+function limits() {
+  const most = (id) => (Number($(id).value) > 0 ? Number($(id).value) : Infinity);
+  return { maxWind: most("max-wind"), maxWaves: most("max-waves") };
+}
 
 // What the shading stands for: a bar running down, from the top shallow, as
 // depth runs on a chart, or calm. By default, with nothing shaded, it is the
@@ -1542,13 +1550,14 @@ async function planMeshLeg(request, bbox, leg, pins) {
   state.routeWind = wind;
   state.routeCurrent = current;
   if (k === 0) drawDepartureWind();
-  const context = leg.contexts[k] = { bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), minDepth: draft };
+  const context = leg.contexts[k] = { bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), ...limits(), minDepth: draft };
   const found = await ask({
     ask: "mesh",
     boat: state.boat.id, pace: pace(),
     input: {
       start: pins.start, end: pins.end, depart: leg.depart, bbox, wind, current,
       tackPenalty: context.tackPenalty, motorSpeed: context.motorSpeed, motorWind: context.motorWind, minDepth: draft,
+      maxWind: context.maxWind, maxWaves: context.maxWaves,
       late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
       motoring: k > 0 && Boolean(leg.legs[k - 1].points.motoring.at(-1)), // (and under motor, if the last ended so)
     },
@@ -1577,7 +1586,7 @@ async function planMeshLeg(request, bbox, leg, pins) {
   // where a leg starts, a waypoint being where the leg before it ends
   const notes = [
     snapPins(found, draft, [k === 0 ? 0 : null, k + 1], " of known depth"),
-    !current && "Currents unavailable: left out.",
+    !current && (context.maxWaves < Infinity ? "Currents and waves unavailable: left out." : "Currents unavailable: left out."),
   ].filter(Boolean).join(" ");
   status([notes, "Polishing the route…"].filter(Boolean).join(" "));
   const better = await ask({ ask: "polish" });
@@ -2120,11 +2129,11 @@ async function planPolished(input) {
 // points and through the same water, setting out at `depart` after the leg
 // `before`, if any, under engine if that ended so, in `wind`
 async function routeLeg(context, depart, before, wind) {
-  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind } = context;
+  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves } = context;
   const p = route.points, end = p.lat.length - 1;
   return planPolished({
     start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]], bbox, minDepth: depth,
-    depart, wind, current, tackPenalty, motorSpeed, motorWind, late: true,
+    depart, wind, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, late: true,
     motoring: Boolean(before?.points.motoring.at(-1)),
   });
 }

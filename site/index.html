@@ -86,6 +86,21 @@
       </label>
     </div>
 
+    <div class="options extra">
+      <label class="field" title="The route keeps out of wind stronger than this, where and when the forecast has it. It does not wait for the weather to pass: try other departures for that. Empty: any.">
+        <span>Most wind</span>
+        <div class="unit" data-unit="kn">
+          <input id="max-wind" type="number" min="5" max="80" step="1" value="35" placeholder="any" inputmode="decimal">
+        </div>
+      </label>
+      <label class="field" title="The route keeps out of waves higher than this, their significant height (some single waves are twice as high), where and when the marine forecast has them. Empty: any.">
+        <span>Highest waves</span>
+        <div class="unit" data-unit="m">
+          <input id="max-waves" type="number" min="0.5" max="15" step="0.5" value="5" placeholder="any" inputmode="decimal">
+        </div>
+      </label>
+    </div>
+
     <div class="field extra" title="How hard the boat is sailed. A certificate's speeds are those of a racing crew in flat water; a cruising crew makes less.">
       <span class="heading">Performance<output id="pace-label" for="pace"></output></span>
       <input id="pace" type="range" min="50" max="100" step="5" value="90" aria-label="Boat speed, as a share of the polar's">

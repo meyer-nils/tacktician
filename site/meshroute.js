@@ -63,6 +63,37 @@ class PlaceWind {
   }
 }
 
+// The height of the waves at any place, as `PlaceWind` reads the wind, from
+// a field of them (see `readWaves` in wind.js), `hour` hours into it. A
+// point of the forecast with none, as ashore, is left out and the others
+// read; with none about, the height is NaN, and limits nothing.
+class PlaceWaves {
+  constructor(field) {
+    this.field = field;
+  }
+
+  at(hour, lat, lon) {
+    const { field } = this, data = field.height, width = field.lons.length, frame = field.lats.length * width;
+    const [j, fj] = bracket(field.lats, lat), [i, fi] = bracket(field.lons, lon), [k, fk] = bracket(field.hours, hour);
+    const more = width > 1 ? 1 : 0, below = field.lats.length > 1 ? width : 0, later = field.hours.length > 1 ? frame : 0;
+    let sum = 0, weight = 0;
+    const add = (at, share) => {
+      if (share > 0 && data[at] === data[at]) {
+        sum += data[at] * share;
+        weight += share;
+      }
+    };
+    for (let step = 0; step < 2; step++) {
+      const at = k * frame + j * width + i + (step ? later : 0), share = step ? fk : 1 - fk;
+      add(at, share * (1 - fj) * (1 - fi));
+      add(at + more, share * (1 - fj) * fi);
+      add(at + below, share * fj * (1 - fi));
+      add(at + below + more, share * fj * fi);
+    }
+    return weight > 0 ? sum / weight : NaN;
+  }
+}
+
 // Places in map units, and the same as `[lat, lon]`
 const toLatLon = ([x, y]) => [latitude(y), x * 360 - 180];
 const toMap = ([lat, lon]) => [(lon + 180) / 360, mercator(lat)];
@@ -192,7 +223,7 @@ export async function planFar(input, told = () => {}) {
   return planOnMesh({ ...input, mesh: await load({ places: [start, end], ...CAUTIOUS }) });
 }
 
-export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, late = false, progress = null }) {
+export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, tackPenalty = 30, minDepth = 0, maxWind = Infinity, maxWaves = Infinity, late = false, progress = null }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
     throw new RouteError("The departure is outside the forecast.");
@@ -395,6 +426,29 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // (the planar lengths of legs can fall a little short of the great circle)
   const remaining = (at) => (away[at] * 0.99) / top;
 
+  // Heavy weather: the boat is never to be where the wind is stronger than
+  // `maxWind` knots, or the waves (as the currents' forecast has them, if it
+  // does) higher than `maxWaves` metres, when it is there. The search looks
+  // at the places it comes to, where a leg starts and ends; the polish at
+  // every piece of a leg it sails straight. Neither waits for the weather to
+  // pass: a route that cannot get by it otherwise is not found.
+  const waveField = maxWaves < Infinity ? current?.waves : null;
+  const waves = waveField && new PlaceWaves(waveField);
+  const wavesLater = waveField ? (wind.start - waveField.start) / HOUR : 0; // (the hours of the waves' forecast at the start of the wind's)
+  const limited = maxWind < Infinity || Boolean(waves);
+  let roughs = 0; // the places the search left for heavy weather
+  // Whether the wind or the waves at a place are more than allowed, `hour`
+  // hours into the wind's forecast: what, or nothing
+  const rough = (hour, lat, lon) => {
+    if (maxWind < Infinity) {
+      air.at(hour, lat, lon);
+      const knots = Math.hypot(air.u, air.v);
+      if (knots > maxWind) return `the wind is ${knots.toFixed(0)} kn`;
+    }
+    const height = waves ? waves.at(hour + wavesLater, lat, lon) : NaN;
+    return height > maxWaves ? `the waves are ${height.toFixed(1)} m` : "";
+  };
+
   // Whether the engine runs, as in router.js, at a `[lat, lon]` place; and
   // always within `HARBOUR` of where the boat sets out and arrives, as in
   // and out of a harbour
@@ -446,6 +500,9 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     }
   };
 
+  const atStart = limited && rough(hour0, ...latLon(START));
+  if (atStart) throw new RouteError(`At A on setting out, ${atStart}: more than allowed.`);
+
   // A* over (node, tack, engine stopped or running), as in router.js: a
   // state is four times its node, one more on the other tack, and two more
   // with the engine running
@@ -466,6 +523,10 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     const here = state >> 2, side = state & 1;
     if (away[here] < nearest) nearest = away[here];
     if (progress && ++steps % 2048 === 0 && 1 - nearest / away[START] >= shown + 0.01) progress((shown = 1 - nearest / away[START]));
+    if (limited && here !== START && rough(hour0 + now, lats[here], lons[here])) {
+      roughs++;
+      continue;
+    }
     if (here === END) {
       found = state;
       break;
@@ -516,7 +577,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       queue.push(arrival + remaining(to), arrival, target);
     }
   }
-  if (found < 0) throw new NoRouteError("No sailable route.");
+  if (found < 0) throw new NoRouteError(roughs ? "No route keeps within the wind and waves allowed." : "No sailable route.");
 
   const states = [found];
   while (cameFrom[states[0]] >= 0) states.unshift(cameFrom[states[0]]);
@@ -553,6 +614,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       const s = along(p / pieces), t = along((p + 1) / pieces);
       const here = toLatLon([s[0] / unit, s[1] / unit]), there = toLatLon([t[0] / unit, t[1] / unit]);
       const [piece, bearing, e, n] = stretch(here, there);
+      if (limited && p === 0 && rough(hour0 + hour, ...here)) return [Infinity, side + 2 * running];
       if (trace) trace.push([s[0], s[1], hour + time, running]);
       const ground = makeGood(hour + time, here, running, bearing, e, n);
       running = kept(arriving(there));
@@ -567,6 +629,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       // comes to the edge of what it can point at one end of a piece does
       // not stand still for half of it)
       time += piece / ((ground + later) / 2);
+      if (limited && rough(hour0 + hour + time, ...there)) return [Infinity, side + 2 * running];
     }
     return [time, side + 2 * running];
   };
