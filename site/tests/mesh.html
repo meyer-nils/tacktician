@@ -20,6 +20,7 @@
     <div id="about">Loading…</div>
     <label><input type="checkbox" id="fill" checked> fill by depth</label>
     <label><input type="checkbox" id="lines" checked> cell outlines</label>
+    <label><input type="checkbox" id="areas" checked> areas</label>
     <div id="legend"></div>
   </div>
   <script src="../vendor/leaflet/leaflet.js"></script>
@@ -32,7 +33,7 @@
     }).addTo(map);
 
     const index = await meshIndex();
-    const { zoom, land, unknown, depths } = index;
+    const { zoom, land, unknown, depths, areas = [] } = index;
     document.getElementById("about").textContent =
       `${index.tiles.length} tiles, cells from zoom ${index.coarsest} to ${index.finest}; depth resolved to zoom ${index.depthZoom}`;
 
@@ -45,11 +46,26 @@
       const [r, g, b] = SHALLOW[i].map((c, k) => Math.round(c + (SHALLOW[i + 1][k] - c) * t));
       return `rgba(${r},${g},${b},0.35)`;
     };
+    // The areas, by number from 1: stripes of their colour over the depth
+    const AREA_COLOURS = { closed_at_times: "#6a1fd1", anchorage: "#d6249f", restricted_entry: "#e08a00", structure: "#111111", no_entry: "#e00000" };
+    const stripes = areas.map((name) => {
+      const tile = document.createElement("canvas");
+      tile.width = tile.height = 8;
+      const c = tile.getContext("2d");
+      c.strokeStyle = AREA_COLOURS[name] ?? "#000";
+      c.lineWidth = 2;
+      c.beginPath();
+      for (const k of [-8, 0, 8]) { c.moveTo(k, 8); c.lineTo(k + 8, 0); }
+      c.stroke();
+      return tile;
+    });
+    const swatch = (name) => `background: repeating-linear-gradient(45deg, ${AREA_COLOURS[name]} 0 2px, transparent 2px 5px)`;
     document.getElementById("legend").innerHTML =
       `<div><i style="background:${colour(land)}"></i>land</div><div><i style="background:${colour(unknown)}"></i>water, depth unknown or only interpolated</div>` +
-      depths.map((d, k) => `<span style="white-space:nowrap"><i style="background:${colour(k + 1)}"></i>≥${d} m </span>`).join("");
+      depths.map((d, k) => `<span style="white-space:nowrap"><i style="background:${colour(k + 1)}"></i>≥${d} m </span>`).join("") +
+      areas.map((name) => `<div><i style="${swatch(name)}"></i>${name.replaceAll("_", " ")}</div>`).join("");
 
-    const show = { fill: true, lines: true };
+    const show = { fill: true, lines: true, areas: true };
     const Mesh = L.GridLayer.extend({
       createTile(coords, done) {
         const canvas = document.createElement("canvas"), size = this.getTileSize();
@@ -79,17 +95,37 @@
             context.fillStyle = colour(cells.value[i]);
             context.fillRect(px, py, scale, scale);
           }
+          if (show.areas && cells.area[i]) {
+            context.fillStyle = context.createPattern(stripes[cells.area[i] - 1], "repeat");
+            context.fillRect(px, py, scale, scale);
+          }
           if (show.lines && scale >= 3) context.strokeRect(px + 0.25, py + 0.25, scale - 0.5, scale - 0.5);
         }
       }
     }
     let layer = new Mesh({ maxZoom: 19 }).addTo(map);
-    for (const id of ["fill", "lines"]) {
+    for (const id of ["fill", "lines", "areas"]) {
       document.getElementById(id).onchange = (event) => {
         show[id] = event.target.checked;
         layer.redraw();
       };
     }
+
+    // What a cell is, where the map is clicked
+    map.on("click", async ({ latlng }) => {
+      const size = 2 ** zoom, mx = (latlng.lng + 180) / 360, my = 0.5 - Math.log(Math.tan(Math.PI / 4 + (latlng.lat * Math.PI) / 360)) / (2 * Math.PI);
+      const cells = await meshTile(Math.floor(mx * size), Math.floor(my * size));
+      let text = "no water in the mesh here";
+      for (let i = 0; cells && i < cells.z.length; i++) {
+        const side = 2 ** -cells.z[i];
+        if (mx < cells.x[i] * side || mx >= (cells.x[i] + 1) * side || my < cells.y[i] * side || my >= (cells.y[i] + 1) * side) continue;
+        const value = cells.value[i];
+        const depth = value === land ? "land" : value === unknown ? "water of unknown depth" : `at least ${depths[value - 1]} m deep`;
+        text = `${depth}, zoom ${cells.z[i]}` + (cells.area[i] ? `<br>in: <b>${areas[cells.area[i] - 1].replaceAll("_", " ")}</b>` : "");
+        break;
+      }
+      L.popup().setLatLng(latlng).setContent(text).openOn(map);
+    });
   </script>
 </body>
 </html>

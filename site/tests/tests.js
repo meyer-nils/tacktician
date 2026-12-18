@@ -4,7 +4,7 @@
 import { Polar } from "../polar.js";
 import { distance, Helm, join, region, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
-import { latitude, mercator, readLinks } from "../mesh.js";
+import { decode, latitude, mercator, readLinks } from "../mesh.js";
 import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
 import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
@@ -314,6 +314,21 @@ const tests = {
     // The stops alone make a plan; anything less, or a stop that is none, makes none
     check(JSON.stringify(fromLink("?via=1_2~3_4&t=soon&motor=5")) === JSON.stringify({ stops: [[1, 2], [3, 4]] }), "what cannot be read is not left out");
     for (const query of ["", "?via=1_2", "?via=1_2~x_4", "?via=1_2~3_4_5"]) check(fromLink(query) === null, `"${query}" makes a plan`);
+  },
+
+  "the mesh's cells in an area read as their depth, with the area apart"() {
+    // A tile cut once: deep water in area 4, water of unknown depth in area
+    // 5, deep water in none, and water of unknown depth in none
+    const bytes = Uint8Array.from([255, (4 << 5) | DEEP, 5 << 5, DEEP, UNKNOWN]);
+    const cells = decode(bytes, 7, 64, 64);
+    check(cells.value.join() === [DEEP, UNKNOWN, DEEP, UNKNOWN].join(), `values ${cells.value.join()}`);
+    check(cells.area.join() === "4,5,0,0", `areas ${cells.area.join()}`);
+    // Read as one cell, it is of the worst depth and in the last area
+    const one = decode(bytes, 7, 64, 64, 255, () => false);
+    check(one.value.length === 1 && one.value[0] === UNKNOWN && one.area[0] === 5, `merged: ${one.value[0]} in ${one.area[0]}`);
+    // Read as one cell for being all deep, in the area any of it is in
+    const deep = decode(Uint8Array.from([255, (4 << 5) | DEEP, DEEP, DEEP, DEEP]), 7, 64, 64, 255, null, false, LAND, UNKNOWN, DEEP);
+    check(deep.value.length === 1 && deep.value[0] === DEEP && deep.area[0] === 4, `deep: ${deep.value[0]} in ${deep.area[0]}`);
   },
 
   "on the mesh, a reach over open water is sailed straight, from A to B"() {

@@ -27,9 +27,16 @@ export function latitude(y) {
 // The cells of a tile's quadtree, read from its file, depth first: one byte
 // for each node, `split` for one cut into four, which follow north-west,
 // north-east, south-west and south-east, or the cell's value. Gives each
-// cell's zoom, x and y on the map at that zoom, and value; and the tree, one
-// number for each node: for a node cut in four, where its four children
-// start, in the order above, or for a cell, -1 less its number.
+// cell's zoom, x and y on the map at that zoom, value, and area; and the
+// tree, one number for each node: for a node cut in four, where its four
+// children start, in the order above, or for a cell, -1 less its number.
+//
+// Water in one of the areas the index lists, as a wind farm, has the area's
+// number `shift` bits up in its byte and its class of depth below, 0 for
+// unknown depth. The value given is the class alone, or `unknown`, as for
+// water in no area, and the area, its number from 1, is given apart, 0 for
+// none. A cell read as one where the mesh has several is in the last of the
+// areas any of them is in.
 //
 // With `fine(z, x, y)` given, a node it refuses is not cut in four but read
 // as one cell, `merged`: not 0 there, but what it hides, 255 for land or
@@ -44,51 +51,56 @@ export function latitude(y) {
 // needs no more has the same water there, in fewer and larger cells. The
 // mesh is cut finer than that needs, for every boat and for an even run of
 // cell sizes; a search has less to go through without.
-export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false, land = 0, unknown = 254, deep = 0) {
+export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false, land = 0, unknown = 254, deep = 0, shift = 5) {
   if (deep) fine ??= () => true;
+  // (a byte's area, and its value without it)
+  const areaOf = (byte) => (byte === split || byte === unknown || byte === land ? 0 : byte >> shift);
+  const plain = (byte) => (areaOf(byte) ? byte & ((1 << shift) - 1) || unknown : byte);
   const count = bytes.reduce((leaves, byte) => leaves + (byte === split ? 0 : 1), 0);
   // (read with `fine`, a tile may come to a small part of its cells: it is
   // read into room kept from one tile to the next, and what there is of it
   // copied out)
   if (fine && room.tree.length < bytes.length) {
     const most = bytes.length; // (no tile has more cells than bytes)
-    room = { z: new Uint8Array(most), x: new Uint32Array(most), y: new Uint32Array(most), value: new Uint8Array(most), merged: new Uint8Array(most), tree: new Int32Array(most) };
+    room = { z: new Uint8Array(most), x: new Uint32Array(most), y: new Uint32Array(most), value: new Uint8Array(most), merged: new Uint8Array(most), area: new Uint8Array(most), tree: new Int32Array(most) };
   }
   let cells = fine
-    ? { z: room.z, x: room.x, y: room.y, value: room.value, merged: room.merged }
-    : { z: new Uint8Array(count), x: new Uint32Array(count), y: new Uint32Array(count), value: new Uint8Array(count), merged: new Uint8Array(count) };
+    ? { z: room.z, x: room.x, y: room.y, value: room.value, merged: room.merged, area: room.area }
+    : { z: new Uint8Array(count), x: new Uint32Array(count), y: new Uint32Array(count), value: new Uint8Array(count), merged: new Uint8Array(count), area: new Uint8Array(count) };
   let tree = fine ? room.tree : new Int32Array(bytes.length);
   // The nodes still to be read, last first, four numbers each: where it
   // goes in the tree, and its place
   let stack = new Int32Array(4 * 256), top = 4, free = 1, leaf = 0;
   stack.set([0, zoom, x, y]);
   for (let at = 0; at < bytes.length; at++) {
-    let byte = bytes[at];
+    let byte = plain(bytes[at]), area = areaOf(bytes[at]);
     top -= 4;
     const slot = stack[top], z = stack[top + 1], cx = stack[top + 2], cy = stack[top + 3];
     let merge = byte === split && fine && !fine(z, cx, cy);
     let hides = 0;
     if (!merge && deep && byte === split) {
       // Water that is all `deep` or deeper, with no land in it, is read as one cell
-      let shallowest = 255, to = at;
+      let shallowest = 255, to = at, last = 0;
       for (let open = 4; open > 0 && shallowest > 0;) {
-        const below = bytes[++to];
+        const raw = bytes[++to], below = plain(raw);
         if (below === split) open += 3;
         else {
           open--;
+          last = Math.max(last, areaOf(raw));
           if (below === land || below === unknown || below < deep) shallowest = 0;
           else if (below < shallowest) shallowest = below;
         }
       }
-      if (shallowest > 0) [at, byte, hides, merge] = [to, shallowest, shallowest, true];
+      if (shallowest > 0) [at, byte, hides, merge, area] = [to, shallowest, shallowest, true, last];
     } else if (merge) {
       // All that is below it, read through to its end
       let shallowest = 255, deepest = -1, anyLand = false, anyUnknown = false;
       for (let open = 4; open > 0;) {
-        const below = bytes[++at];
+        const raw = bytes[++at], below = plain(raw);
         if (below === split) open += 3;
         else {
           open--;
+          area = Math.max(area, areaOf(raw));
           if (below === land) anyLand = true;
           else if (below === unknown) anyUnknown = true;
           else {
@@ -126,6 +138,7 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
     cells.y[leaf] = cy;
     cells.value[leaf] = byte;
     cells.merged[leaf] = merge ? hides : 0;
+    cells.area[leaf] = area;
     leaf++;
   }
   if (fine) {
@@ -254,7 +267,7 @@ const tiles = new Map();
 // given, and merged for the `best` or the worst (see `decode`). The tile's
 // file is fetched once and kept. (`deep` as for `decode`.)
 export async function meshTile(x, y, fine = null, best = false, deep = 0) {
-  const { zoom, have, split, land, unknown } = await meshIndex();
+  const { zoom, have, split, land, unknown, areaShift } = await meshIndex();
   const key = `${x}/${y}`;
   if (!have.has(key)) return null;
   if (!tiles.has(key)) {
@@ -266,7 +279,7 @@ export async function meshTile(x, y, fine = null, best = false, deep = 0) {
       .then((buffer) => new Uint8Array(buffer)));
     tiles.get(key).catch(() => tiles.delete(key));
   }
-  return decode(await tiles.get(key), zoom, x, y, split, fine, best, land, unknown, deep);
+  return decode(await tiles.get(key), zoom, x, y, split, fine, best, land, unknown, deep, areaShift);
 }
 
 // The mesh over a `[west, south, east, north]` box, or null if the mesh does
@@ -323,6 +336,8 @@ export class Mesh {
     this.y = new Uint32Array(count);
     this.value = new Uint8Array(count);
     this.merged = new Uint8Array(count); // not 0 for a cell read as one where the mesh has several (see `decode`)
+    this.area = new Uint8Array(count); // the number of the area a cell is in, 0 for none (see `decode`)
+    this.areas = found.areas ?? []; // their names, from number 1
     // The tiles, row by row over the box of the map they lie in: each one's
     // tree, or null, and the number of its first cell
     this.left = Math.min(...given.map(([x]) => x));
@@ -340,6 +355,7 @@ export class Mesh {
       this.y.set(cells.y, base);
       this.value.set(cells.value, base);
       if (cells.merged) this.merged.set(cells.merged, base);
+      if (cells.area) this.area.set(cells.area, base);
       const slot = (y - this.top) * this.wide + x - this.left;
       this.trees[slot] = cells.tree;
       this.bases[slot] = base;
@@ -482,10 +498,13 @@ export class Refined {
     this.x = new Uint32Array(this.count);
     this.y = new Uint32Array(this.count);
     this.value = new Uint8Array(this.count);
+    this.area = new Uint8Array(this.count);
+    this.areas = mesh.areas;
     this.z.set(mesh.z);
     this.x.set(mesh.x);
     this.y.set(mesh.y);
     this.value.set(mesh.value);
+    this.area.set(mesh.area);
     // A cell split is numbered row by row from its north-west corner
     for (const cell of split) {
       const first = this.first[cell];
@@ -496,6 +515,7 @@ export class Refined {
         this.x[first + k] = x0 + (k % across);
         this.y[first + k] = y0 + Math.floor(k / across);
         this.value[first + k] = mesh.value[cell];
+        this.area[first + k] = mesh.area[cell];
       }
     }
   }

@@ -79,6 +79,10 @@ Every push to `main` runs the tests and, if they pass, publishes the site.
 - **Depth:** [EMODnet Bathymetry](https://emodnet.ec.europa.eu/en/bathymetry)
   (CC BY 4.0) and [NOAA NCEI](https://www.ncei.noaa.gov/products/etopo-global-relief-model)
   ETOPO 2022 and DEM global mosaic (public domain)
+- **Areas at sea:** wind farms and offshore installations from
+  [EMODnet Human Activities](https://emodnet.ec.europa.eu/en/human-activities);
+  anchorages, restricted areas, fish farms and a few national parks from
+  OpenStreetMap (ODbL)
 - **Shipping:** the vessel density of
   [EMODnet Human Activities](https://emodnet.ec.europa.eu/en/human-activities),
   mapped by Cogea from AIS data

@@ -42,7 +42,9 @@ VIA = 6  # places kept along each such way
 
 
 def raster(index, x, y):
-    """A tile's cells as an array of its finest cells' values, rows from the north."""
+    """A tile's cells as an array of its finest cells' values, rows from the
+    north: the class of depth, or land or unknown, without the area a cell is
+    in (see scripts/build_mesh.py), as the router reads them."""
     size = 2 ** (index["finest"] - index["zoom"])
     data = (MESH / str(x) / f"{y}.bin").read_bytes()
     out = np.empty((size, size), np.uint8)
@@ -54,6 +56,11 @@ def raster(index, x, y):
             stack += [(half, row + half, column + half), (half, row + half, column), (half, row, column + half), (half, row, column)]
         else:
             out[row:row + side, column:column + side] = value
+    shift = index.get("areaShift")
+    if shift:
+        flagged = (out != index["land"]) & (out != index["unknown"]) & (out >> shift > 0)
+        depth = out & ((1 << shift) - 1)
+        out = np.where(flagged, np.where(depth == 0, index["unknown"], depth), out).astype(np.uint8)
     return out
 
 
