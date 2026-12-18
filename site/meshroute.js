@@ -21,9 +21,18 @@ const POCKET = 20000; // cells of the mesh round an end, of water, that are enou
 const SHARE = 80; // cells of water are no larger than the passage over this,
 const SHORT = 100, SHORT_SHARE = 160; // or for a passage of up to so many miles, over this: finer, where that is soon searched
 const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
+// The kinds of area at sea the router keeps out of unless told otherwise (see
+// scripts/build_mesh.py): not those closed only at times, nor anchorages,
+// which often lie along the way into a harbour
+export const AVOID = ["restricted_entry", "structure", "no_entry"];
 export const HARBOUR = 0.5; // nautical miles from a harbour, as A and B, within which a boat with an engine may always motor
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
+
+// The bits of the mesh's areas (see `decode` in mesh.js) named in `names`
+export function areaBits(areas, names) {
+  return names.reduce((bits, name) => (areas.includes(name) ? bits | (1 << (areas.indexOf(name) + 1)) : bits), 0);
+}
 
 // A forecast field read at any place: sets `u` and `v` to its two
 // components there, `hour` hours into it
@@ -172,7 +181,7 @@ const MESHES = 2; // meshes read that are kept, the latest asked for: each may b
 const meshes = new Map(); // what the mesh was read for -> the mesh
 const STEP = 5; // miles between the places taken along a way, at the most
 export async function planFar(input, told = () => {}) {
-  const { bbox, start, end, minDepth = 0 } = input, places = [start, end];
+  const { bbox, start, end, minDepth = 0, avoid = AVOID } = input, places = [start, end];
   // The places every `STEP` miles along a way through some
   const along = (way) => {
     for (let i = 0; i + 1 < way.length; i++) {
@@ -181,7 +190,8 @@ export async function planFar(input, told = () => {}) {
     }
   };
   // (water all deep enough for the boat in larger cells, whatever else: see `decode` in mesh.js)
-  const need = Math.max((await meshIndex()).depths.findIndex((depth) => depth >= minDepth), 0) + 1;
+  const { depths, areas = [] } = await meshIndex();
+  const need = Math.max(depths.findIndex((depth) => depth >= minDepth), 0) + 1, avoided = areaBits(areas, avoid);
   // (the last few meshes read are kept, the search changing nothing in them:
   // the other departures and the ensemble's forecasts plan on the same)
   const load = async (near) => {
@@ -212,8 +222,9 @@ export async function planFar(input, told = () => {}) {
     const mesh = await load({ places, ...(pass ? ALONG : ROUGH) });
     const found = planOnMesh({ ...input, mesh, progress: (share) => told({ pass, share }) });
     const { lat, lon } = found.points, x = lon.map((value) => (value + 180) / 360), y = lat.map(mercator);
-    // (a cell merged of water all deep enough hides nothing the boat could not sail)
-    const asItIs = (cell) => !mesh.merged[cell] || (mesh.merged[cell] !== 255 && mesh.merged[cell] >= need);
+    // (a cell merged of water all deep enough, in no area kept out of, hides
+    // nothing the boat could not sail)
+    const asItIs = (cell) => !mesh.merged[cell] || (mesh.merged[cell] !== 255 && mesh.merged[cell] >= need && !(mesh.area[cell] & avoided));
     if (lat.every((_, i) => i === 0 || mesh.clear(x[i - 1], y[i - 1], x[i], y[i], asItIs))) return found;
     along(lat.map((value, i) => [value, lon[i]]));
   }
@@ -228,12 +239,14 @@ export async function planFar(input, told = () => {}) {
 // (and from the start, if `motoring`, and always near the start and the end
 // where they are harbours: `fromHarbour` and `toHarbour`, as A and B are and
 // a waypoint between is not), losing `tackPenalty` seconds in each
-// tack or gybe, and meeting no wind stronger than `maxWind` knots or waves
-// higher than `maxWaves` metres. With `late` it may set out after the
+// tack or gybe, meeting no wind stronger than `maxWind` knots or waves
+// higher than `maxWaves` metres, and keeping out of the kinds of area at sea
+// named in `avoid` (see `AVOID`), but for one that A or B is in: it may sail
+// out of that, not into another. With `late` it may set out after the
 // forecast ends, in its last wind. How the search comes on is told to
 // `progress`. Gives the route found, whose `polish()` gives it straightened,
 // or null if that is no quicker.
-export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, fromHarbour = true, toHarbour = true, tackPenalty = 30, minDepth = 0, maxWind = Infinity, maxWaves = Infinity, late = false, progress = null }) {
+export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, current = null, polar, motorSpeed = 0, motorWind = Infinity, motoring = false, fromHarbour = true, toHarbour = true, tackPenalty = 30, minDepth = 0, maxWind = Infinity, maxWaves = Infinity, avoid = AVOID, late = false, progress = null }) {
   const hour0 = (depart - wind.start) / HOUR;
   if (!(hour0 >= wind.hours[0] && (late || hour0 <= wind.hours.at(-1)))) {
     throw new RouteError("The departure is outside the forecast.");
@@ -249,19 +262,54 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), whole.finest), [left, upper, right, lower]);
   const { count } = mesh;
 
-  // The cells the boat may sail: water deep enough, of known depth, and
-  // reaching into the box. `node` gives for each cell -1 if it may not, -2
-  // if it may and the search has not come to it, or else the cell's node.
+  // The cells the boat may sail: water deep enough, of known depth, in no
+  // area kept out of, and reaching into the box. `node` gives for each cell
+  // -1 if it may not, -2 if it may and the search has not come to it, or
+  // else the cell's node; and `held` the bits of the areas kept out of that a
+  // cell otherwise sailable is in. (A cell merged for the best, of several,
+  // is kept out of only if all its water is.)
   const shallowest = Math.max(mesh.depths.findIndex((depth) => depth >= minDepth), 0) + 1;
-  const node = new Int32Array(count).fill(-1);
+  const avoided = areaBits(mesh.areas, avoid);
+  const node = new Int32Array(count).fill(-1), held = new Uint8Array(count);
   for (let cell = 0; cell < count; cell++) {
     const value = mesh.value[cell];
     if (value === mesh.land || value === mesh.unknown || value < shallowest) continue;
     const side = mesh.side(cell), x = mesh.x[cell] * side, y = mesh.y[cell] * side;
-    if (x <= right && x + side >= left && y <= lower && y + side >= upper) node[cell] = -2;
+    if (!(x <= right && x + side >= left && y <= lower && y + side >= upper)) continue;
+    const area = mesh.area[cell];
+    if (mesh.best ? area & ~avoided : !(area & avoided)) node[cell] = -2;
+    else held[cell] = area & avoided;
   }
   const ok = (cell) => node[cell] !== -1;
   const beside = []; // (the cells round one, looked up for a great many: one list for them all)
+
+  // An area kept out of that A or B is in, as a harbour within a roadstead,
+  // is open to the route: all of it that joins the cell the point is in, or
+  // the nearest cell of water to it within `MAX_SNAP` miles where it is in
+  // none, but not into the cells of another kind of area
+  const letOut = (point) => {
+    const [px, py] = toMap(point), reach = MAX_SNAP / (MILES * Math.cos(radians(point[0])));
+    let from = mesh.at(px, py);
+    if (from >= 0 && ok(from)) return;
+    if (!(from >= 0 && held[from])) {
+      const nearest = mesh.within(px - reach, py - reach, px + reach, py + reach).filter((cell) => ok(cell) || held[cell])
+        .map((cell) => [cell, distance(point, toLatLon(mesh.middle(cell)))]).filter(([, away]) => away <= MAX_SNAP)
+        .sort((a, b) => a[1] - b[1])[0];
+      if (!nearest || ok(nearest[0])) return;
+      from = nearest[0];
+    }
+    const own = held[from], queue = [from];
+    node[from] = -2;
+    for (let at = 0; at < queue.length; at++) {
+      for (const other of mesh.around(queue[at], beside)) {
+        if (!held[other] || ok(other) || held[other] & ~own) continue;
+        node[other] = -2;
+        queue.push(other);
+      }
+    }
+  };
+  letOut(start);
+  letOut(end);
 
   // The nodes of the search are the start, the end, and each cell the
   // search comes to, numbered as it does: few of the cells in the box, on a
@@ -364,7 +412,7 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
     [origin, goal] = [from, to];
     break;
   }
-  if (origin < 0) throw new NoRouteError("No water connects A and B.");
+  if (origin < 0) throw new NoRouteError(avoided ? "No water outside the areas kept out of connects A and B." : "No water connects A and B.");
   // The boat sets out where A is, if it may sail there, or else from the
   // middle of the cell it moves to, and arrives at B so
   settle(START, mesh.at(...toMap(start)) === origin ? toMap(start) : mesh.middle(origin));
@@ -588,7 +636,9 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
       queue.push(arrival + remaining(to), arrival, target);
     }
   }
-  if (found < 0) throw new NoRouteError(roughs ? "No route keeps within the wind and waves allowed." : "No sailable route.");
+  if (found < 0) {
+    throw new NoRouteError(roughs ? "No route keeps within the wind and waves allowed." : avoided ? "No sailable route outside the areas kept out of." : "No sailable route.");
+  }
 
   const states = [found];
   while (cameFrom[states[0]] >= 0) states.unshift(cameFrom[states[0]]);

@@ -147,7 +147,10 @@ const settings = () => ({
   depth: $("draft").value,
   motor: [$("motor-wind").value, $("motor-speed").value],
   limits: [$("max-wind").value, $("max-waves").value],
+  avoid: avoided(),
 });
+// The kinds of area at sea the route keeps out of, as ticked (see `AVOID` in meshroute.js)
+const avoided = () => [...$("avoid").querySelectorAll("input")].filter((box) => box.checked).map((box) => box.value);
 
 function remember() {
   showSummary(); // (what is kept is what the folded panel sums up)
@@ -922,6 +925,14 @@ for (const [id, was] of numbers) {
   const field = $(id);
   if (was === "" || (was != null && Number(was) >= Number(field.min) && Number(was) <= Number(field.max))) field.value = was;
   field.onchange = () => {
+    remember();
+    plan();
+  };
+}
+// And the areas kept out of, as ticked then
+for (const box of $("avoid").querySelectorAll("input")) {
+  if (Array.isArray(left("avoid"))) box.checked = left("avoid").includes(box.value);
+  box.onchange = () => {
     remember();
     plan();
   };
@@ -1719,7 +1730,7 @@ async function planMeshLeg(request, bbox, leg, pins) {
   state.routeCurrent = current;
   if (k === 0) drawDepartureWind();
   const context = leg.contexts[k] = {
-    bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), ...limits(), minDepth: draft,
+    bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), ...limits(), minDepth: draft, avoid: avoided(),
     // (the engine always allowed in and out of harbour, at A and B, not at a waypoint between)
     fromHarbour: k === 0, toHarbour: leg.last,
   };
@@ -1730,7 +1741,7 @@ async function planMeshLeg(request, bbox, leg, pins) {
       start: pins.start, end: pins.end, depart: leg.depart, bbox, wind, current,
       tackPenalty: context.tackPenalty, motorSpeed: context.motorSpeed, motorWind: context.motorWind, minDepth: draft,
       fromHarbour: context.fromHarbour, toHarbour: context.toHarbour,
-      maxWind: context.maxWind, maxWaves: context.maxWaves,
+      maxWind: context.maxWind, maxWaves: context.maxWaves, avoid: context.avoid,
       late: k > 0, // (a later leg may set out after the forecast ends, in its last wind)
       motoring: k > 0 && Boolean(leg.legs[k - 1].points.motoring.at(-1)), // (and under motor, if the last ended so)
     },
@@ -2368,11 +2379,11 @@ const planPolished = (input) => ask(forRoute(input));
 // points and through the same water, setting out at `depart` after the leg
 // `before`, if any, under engine if that ended so, in `wind`
 async function routeLeg(context, depart, before, wind, plan = planPolished) {
-  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, fromHarbour, toHarbour } = context;
+  const { route, bbox, minDepth: depth, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, avoid, fromHarbour, toHarbour } = context;
   const p = route.points, end = p.lat.length - 1;
   return plan({
     start: [p.lat[0], p.lon[0]], end: [p.lat[end], p.lon[end]], bbox, minDepth: depth,
-    depart, wind, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, fromHarbour, toHarbour, late: true,
+    depart, wind, current, tackPenalty, motorSpeed, motorWind, maxWind, maxWaves, avoid, fromHarbour, toHarbour, late: true,
     motoring: Boolean(before?.points.motoring.at(-1)),
   });
 }

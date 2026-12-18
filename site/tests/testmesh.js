@@ -4,6 +4,8 @@
 import { decode, latitude, Mesh } from "../mesh.js";
 
 export const LAND = 0, UNKNOWN = 254, DEEP = 16;
+// Water in area `number`, from 1, of a class of depth or `UNKNOWN`
+export const inArea = (number, value) => (number << 5) | (value === UNKNOWN ? 0 : value);
 const DEPTHS = [0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12, 15, 20];
 
 // A mesh over some map tiles at zoom 7, `[x, y]` each, by default the one
@@ -11,8 +13,10 @@ const DEPTHS = [0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12, 15, 20];
 // `UNKNOWN` or a class of depth, and a cell is split while it is coarser than
 // zoom `coarsest`, and then down to zoom `finest` while the values at points
 // over it differ. Not graded: the router must not need that to be right.
-export function testMesh(valueAt, finest = 15, { tiles = [[64, 64]], coarsest = 13 } = {}) {
-  const found = { zoom: 7, finest, depths: DEPTHS, land: LAND, unknown: UNKNOWN };
+// With the names of `areas` given, a value may be water in one of them, as
+// the build script marks it: `inArea(number, value)`.
+export function testMesh(valueAt, finest = 15, { tiles = [[64, 64]], coarsest = 13, areas = [] } = {}) {
+  const found = { zoom: 7, finest, depths: DEPTHS, land: LAND, unknown: UNKNOWN, areas };
   return new Mesh(found, tiles.map(([tx, ty]) => {
     const bytes = [];
     const walk = (z, x, y) => {

@@ -47,6 +47,8 @@
       return `rgba(${r},${g},${b},0.35)`;
     };
     // The areas, by number from 1: stripes of their colour over the depth
+    // (a cell's are bits, see `decode` in mesh.js: drawn is the last of them)
+    const lastArea = (bits) => 31 - Math.clz32(bits & ~1);
     const AREA_COLOURS = { closed_at_times: "#6a1fd1", anchorage: "#d6249f", restricted_entry: "#e08a00", structure: "#111111", no_entry: "#e00000" };
     const stripes = areas.map((name) => {
       const tile = document.createElement("canvas");
@@ -95,8 +97,8 @@
             context.fillStyle = colour(cells.value[i]);
             context.fillRect(px, py, scale, scale);
           }
-          if (show.areas && cells.area[i]) {
-            context.fillStyle = context.createPattern(stripes[cells.area[i] - 1], "repeat");
+          if (show.areas && lastArea(cells.area[i]) > 0) {
+            context.fillStyle = context.createPattern(stripes[lastArea(cells.area[i]) - 1], "repeat");
             context.fillRect(px, py, scale, scale);
           }
           if (show.lines && scale >= 3) context.strokeRect(px + 0.25, py + 0.25, scale - 0.5, scale - 0.5);
@@ -121,7 +123,7 @@
         if (mx < cells.x[i] * side || mx >= (cells.x[i] + 1) * side || my < cells.y[i] * side || my >= (cells.y[i] + 1) * side) continue;
         const value = cells.value[i];
         const depth = value === land ? "land" : value === unknown ? "water of unknown depth" : `at least ${depths[value - 1]} m deep`;
-        text = `${depth}, zoom ${cells.z[i]}` + (cells.area[i] ? `<br>in: <b>${areas[cells.area[i] - 1].replaceAll("_", " ")}</b>` : "");
+        text = `${depth}, zoom ${cells.z[i]}` + (lastArea(cells.area[i]) > 0 ? `<br>in: <b>${areas[lastArea(cells.area[i]) - 1].replaceAll("_", " ")}</b>` : "");
         break;
       }
       L.popup().setLatLng(latlng).setContent(text).openOn(map);

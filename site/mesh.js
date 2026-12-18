@@ -34,9 +34,9 @@ export function latitude(y) {
 // Water in one of the areas the index lists, as a wind farm, has the area's
 // number `shift` bits up in its byte and its class of depth below, 0 for
 // unknown depth. The value given is the class alone, or `unknown`, as for
-// water in no area, and the area, its number from 1, is given apart, 0 for
-// none. A cell read as one where the mesh has several is in the last of the
-// areas any of them is in.
+// water in no area, and the area apart, as bits: bit k set for water in area
+// k, numbered from 1, and bit 0 for water in none; none for land. A cell read
+// as one where the mesh has several has the bits of all their water.
 //
 // With `fine(z, x, y)` given, a node it refuses is not cut in four but read
 // as one cell, `merged`: not 0 there, but what it hides, 255 for land or
@@ -47,7 +47,8 @@ export function latitude(y) {
 // values `land` and `unknown` are then needed.
 //
 // With a class of depth `deep` given, a node that holds only water of that
-// class or deeper is read as one cell too, of its shallowest: a boat that
+// class or deeper, all in the same areas, is read as one cell too, of its
+// shallowest: a boat that
 // needs no more has the same water there, in fewer and larger cells. The
 // mesh is cut finer than that needs, for every boat and for an even run of
 // cell sizes; a search has less to go through without.
@@ -56,6 +57,7 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
   // (a byte's area, and its value without it)
   const areaOf = (byte) => (byte === split || byte === unknown || byte === land ? 0 : byte >> shift);
   const plain = (byte) => (areaOf(byte) ? byte & ((1 << shift) - 1) || unknown : byte);
+  const bits = (byte) => (byte === land || byte === split ? 0 : 1 << areaOf(byte));
   const count = bytes.reduce((leaves, byte) => leaves + (byte === split ? 0 : 1), 0);
   // (read with `fine`, a tile may come to a small part of its cells: it is
   // read into room kept from one tile to the next, and what there is of it
@@ -73,25 +75,26 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
   let stack = new Int32Array(4 * 256), top = 4, free = 1, leaf = 0;
   stack.set([0, zoom, x, y]);
   for (let at = 0; at < bytes.length; at++) {
-    let byte = plain(bytes[at]), area = areaOf(bytes[at]);
+    let byte = plain(bytes[at]), area = bits(bytes[at]);
     top -= 4;
     const slot = stack[top], z = stack[top + 1], cx = stack[top + 2], cy = stack[top + 3];
     let merge = byte === split && fine && !fine(z, cx, cy);
     let hides = 0;
     if (!merge && deep && byte === split) {
-      // Water that is all `deep` or deeper, with no land in it, is read as one cell
-      let shallowest = 255, to = at, last = 0;
+      // Water that is all `deep` or deeper, with no land in it and all in
+      // the same areas, is read as one cell
+      let shallowest = 255, to = at, same = -1;
       for (let open = 4; open > 0 && shallowest > 0;) {
         const raw = bytes[++to], below = plain(raw);
         if (below === split) open += 3;
         else {
           open--;
-          last = Math.max(last, areaOf(raw));
-          if (below === land || below === unknown || below < deep) shallowest = 0;
+          if (same < 0) same = bits(raw);
+          if (below === land || below === unknown || below < deep || bits(raw) !== same) shallowest = 0;
           else if (below < shallowest) shallowest = below;
         }
       }
-      if (shallowest > 0) [at, byte, hides, merge, area] = [to, shallowest, shallowest, true, last];
+      if (shallowest > 0) [at, byte, hides, merge, area] = [to, shallowest, shallowest, true, same];
     } else if (merge) {
       // All that is below it, read through to its end
       let shallowest = 255, deepest = -1, anyLand = false, anyUnknown = false;
@@ -100,7 +103,7 @@ export function decode(bytes, zoom, x, y, split = 255, fine = null, best = false
         if (below === split) open += 3;
         else {
           open--;
-          area = Math.max(area, areaOf(raw));
+          area |= bits(raw);
           if (below === land) anyLand = true;
           else if (below === unknown) anyUnknown = true;
           else {
@@ -305,7 +308,7 @@ export async function loadMesh([west, south, east, north], near = null) {
     return detail(places.filter(([px, py]) => Math.hypot(mx - px, my - py) <= nearest + reach), near.full, near.share);
   };
   const loaded = await Promise.all(wanted.map(([x, y]) => meshTile(x, y, fineOn(x, y), near?.best, near?.deep)));
-  return new Mesh(found, wanted.map(([x, y], k) => [x, y, loaded[k]]));
+  return new Mesh(found, wanted.map(([x, y], k) => [x, y, loaded[k]]), Boolean(places && near.best));
 }
 
 // The mesh as it is, in full, on the tiles that some `[lat, lon]` places are
@@ -321,9 +324,11 @@ export async function meshOver(places) {
 }
 
 // The cells of some tiles of the mesh, numbered one after the other; a tile
-// given no cells is all land
+// given no cells is all land. Read for the `best` (see `decode`), a cell
+// merged of several is as good as the best water in it, areas too.
 export class Mesh {
-  constructor(found, given) {
+  constructor(found, given, best = false) {
+    this.best = best;
     this.zoom = found.zoom;
     this.finest = found.finest ?? 22; // the zoom of its finest cells
     this.depths = found.depths;
@@ -336,7 +341,7 @@ export class Mesh {
     this.y = new Uint32Array(count);
     this.value = new Uint8Array(count);
     this.merged = new Uint8Array(count); // not 0 for a cell read as one where the mesh has several (see `decode`)
-    this.area = new Uint8Array(count); // the number of the area a cell is in, 0 for none (see `decode`)
+    this.area = new Uint8Array(count); // the areas a cell's water is in, as bits (see `decode`)
     this.areas = found.areas ?? []; // their names, from number 1
     // The tiles, row by row over the box of the map they lie in: each one's
     // tree, or null, and the number of its first cell
@@ -480,6 +485,7 @@ export class Refined {
     this.depths = mesh.depths;
     this.land = mesh.land;
     this.unknown = mesh.unknown;
+    this.best = mesh.best;
     this.finest = finest;
     this.inner = []; // (the mesh's cells in a box, for `within`)
     // By the mesh's cell: the number of the first of the cells it is split into, or -1

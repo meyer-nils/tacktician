@@ -5,8 +5,8 @@ import { Polar } from "../polar.js";
 import { distance, Helm, join, region, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { decode, latitude, mercator, readLinks } from "../mesh.js";
-import { DEEP, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
-import { HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
+import { DEEP, inArea, LAND, testMesh, tilesOver, UNKNOWN } from "./testmesh.js";
+import { AVOID, HARBOUR, planOnMesh, wayByWater } from "../meshroute.js";
 import { fromLink, toLink } from "../share.js";
 import { fillGaps, perturbed, position, readAt, readWaves } from "../wind.js";
 import { light, sunAt } from "../sun.js";
@@ -91,6 +91,25 @@ function offBad(route, mesh, bad) {
     for (let f = 0; f <= 1; f += 0.005) {
       const px = x[i] + (x[i + 1] - x[i]) * f, py = y[i] + (y[i + 1] - y[i]) * f, cell = mesh.at(px, py);
       if (cell < 0 || bad(mesh.value[cell])) return `on ${mesh.value[cell]} at ${latitude(py)}, ${px * 360 - 180}`;
+    }
+  }
+  return "";
+}
+
+// Whether a route stays out of the areas of the `bits`, as `offBad` looks;
+// along their edges and through their corners it may go, as along a coast
+function offArea(route, mesh, bits) {
+  const p = route.points, x = p.lon.map((lon) => (lon + 180) / 360), y = p.lat.map(mercator), e = 1e-9;
+  const inside = (px, py) => {
+    const cell = mesh.at(px, py);
+    return cell >= 0 && Boolean(mesh.area[cell] & bits);
+  };
+  for (let i = 0; i + 1 < p.lat.length; i++) {
+    for (let f = 0; f <= 1; f += 0.005) {
+      const px = x[i] + (x[i + 1] - x[i]) * f, py = y[i] + (y[i + 1] - y[i]) * f;
+      if (inside(px - e, py - e) && inside(px + e, py - e) && inside(px - e, py + e) && inside(px + e, py + e)) {
+        return `at ${latitude(py).toFixed(4)}, ${(px * 360 - 180).toFixed(4)}`;
+      }
     }
   }
   return "";
@@ -305,7 +324,7 @@ const tests = {
       stops: [[44.8263, 13.8321], [-33.9, -151.25], [44.6545, 14.2999]],
       depart: Date.UTC(2026, 11, 14, 8),
       boat: { sailnumber: "ITA/ITA 14&7", type: "First 40.7 · mod" },
-      model: "icon_seamless", pace: "90", tack: "30", depth: "", motor: ["", "5"], limits: ["30", ""],
+      model: "icon_seamless", pace: "90", tack: "30", depth: "", motor: ["", "5"], limits: ["30", ""], avoid: ["no_entry", "structure"],
     };
     const link = toLink("https://tacktician.app/?via=old#top", plan);
     check(link.startsWith("https://tacktician.app/?via=44.8263_13.8321~-33.9000_-151.2500~"), `the link is ${link}`);
@@ -314,6 +333,8 @@ const tests = {
     // The stops alone make a plan; anything less, or a stop that is none, makes none
     check(JSON.stringify(fromLink("?via=1_2~3_4&t=soon&motor=5")) === JSON.stringify({ stops: [[1, 2], [3, 4]] }), "what cannot be read is not left out");
     for (const query of ["", "?via=1_2", "?via=1_2~x_4", "?via=1_2~3_4_5"]) check(fromLink(query) === null, `"${query}" makes a plan`);
+    // Keeping out of no area is not keeping out of the usual ones
+    check(JSON.stringify(fromLink(toLink("https://tacktician.app/", { stops: [[1, 2], [3, 4]], avoid: [] }).split("?")[1]).avoid) === "[]", "keeping out of none is lost");
   },
 
   "the mesh's cells in an area read as their depth, with the area apart"() {
@@ -322,13 +343,57 @@ const tests = {
     const bytes = Uint8Array.from([255, (4 << 5) | DEEP, 5 << 5, DEEP, UNKNOWN]);
     const cells = decode(bytes, 7, 64, 64);
     check(cells.value.join() === [DEEP, UNKNOWN, DEEP, UNKNOWN].join(), `values ${cells.value.join()}`);
-    check(cells.area.join() === "4,5,0,0", `areas ${cells.area.join()}`);
-    // Read as one cell, it is of the worst depth and in the last area
+    check(cells.area.join() === [1 << 4, 1 << 5, 1, 1].join(), `areas ${cells.area.join()}`);
+    // Read as one cell, it is of the worst depth, and its water in all of them
     const one = decode(bytes, 7, 64, 64, 255, () => false);
-    check(one.value.length === 1 && one.value[0] === UNKNOWN && one.area[0] === 5, `merged: ${one.value[0]} in ${one.area[0]}`);
-    // Read as one cell for being all deep, in the area any of it is in
-    const deep = decode(Uint8Array.from([255, (4 << 5) | DEEP, DEEP, DEEP, DEEP]), 7, 64, 64, 255, null, false, LAND, UNKNOWN, DEEP);
-    check(deep.value.length === 1 && deep.value[0] === DEEP && deep.area[0] === 4, `deep: ${deep.value[0]} in ${deep.area[0]}`);
+    check(one.value.length === 1 && one.value[0] === UNKNOWN && one.area[0] === ((1 << 4) | (1 << 5) | 1), `merged: ${one.value[0]} in ${one.area[0]}`);
+    // Read as one cell for being all deep, only where all of it is in the same areas
+    const deep = (first) => decode(Uint8Array.from([255, first, (4 << 5) | DEEP, (4 << 5) | DEEP, (4 << 5) | DEEP]), 7, 64, 64, 255, null, false, LAND, UNKNOWN, DEEP);
+    const same = deep((4 << 5) | DEEP), apart = deep(DEEP);
+    check(same.value.length === 1 && same.value[0] === DEEP && same.area[0] === 1 << 4, `deep: ${same.value.length} cells in ${same.area[0]}`);
+    check(apart.value.length === 4, `deep, partly in no area: ${apart.value.length} cells`);
+  },
+
+  "a route keeps out of an area it is to, round it, and sails through one it may"() {
+    // Across the way east, a square of no entry; and as it is, closed at times
+    const end = [0, 0.5], wind = steady(0), bbox = region(START, end);
+    const square = (lon, lat) => lon > 0.2 && lon < 0.3 && Math.abs(lat) < 0.1;
+    const over = (number) => testMesh((lon, lat) => (square(lon, lat) ? inArea(number, DEEP) : DEEP), 15,
+      { tiles: tilesOver(bbox), coarsest: 11, areas: ["closed_at_times", "anchorage", "restricted_entry", "structure", "no_entry"] });
+    const plan = (mesh, avoid) => {
+      const found = planOnMesh({ start: START, end, depart: DEPART, mesh, bbox, wind, polar, avoid });
+      return found.polish() ?? found;
+    };
+    const shut = over(5), round = plan(shut, AVOID);
+    const inside = offArea(round, shut, 1 << 5);
+    check(!inside, `through the area kept out of: ${inside}`);
+    check(Math.max(...round.points.lat.map(Math.abs)) >= 0.09, "not round the area"); // (along the cells that hold its edge)
+    // Closed at times, by default: straight through
+    const open = plan(over(1), AVOID);
+    check(Math.max(...open.points.lat.map(Math.abs)) < 0.02, "round an area closed only at times");
+    // And with none kept out of, through the one of no entry too
+    const through = plan(shut, []);
+    check(Math.max(...through.points.lat.map(Math.abs)) < 0.02, "round an area of no entry, though told to keep out of none");
+  },
+
+  "from A in an area kept out of, the route leaves it, but not into another"() {
+    // A in a square of no entry, opening east onto one of restricted entry
+    // and, round them, onto water in none
+    const end = [0, 0.5], bbox = region(START, end);
+    const shut = (lon, lat) => Math.abs(lon) < 0.08 && Math.abs(lat) < 0.08, next = (lon, lat) => lon >= 0.08 && lon < 0.16 && Math.abs(lat) < 0.08;
+    const mesh = testMesh((lon, lat) => (shut(lon, lat) ? inArea(5, DEEP) : next(lon, lat) ? inArea(3, DEEP) : DEEP), 15,
+      { tiles: tilesOver(bbox), coarsest: 11, areas: ["closed_at_times", "anchorage", "restricted_entry", "structure", "no_entry"] });
+    const plan = (from, to) => {
+      const found = planOnMesh({ start: from, end: to, depart: DEPART, mesh, bbox, wind: steady(0), polar });
+      return found.polish() ?? found;
+    };
+    const found = plan(START, end);
+    const other = offArea(found, mesh, 1 << 3);
+    check(!other, `into the other area: ${other}`);
+    // And to B in it, the same way back
+    const back = plan(end, START);
+    const into = offArea(back, mesh, 1 << 3);
+    check(!into, `to B through the other area: ${into}`);
   },
 
   "on the mesh, a reach over open water is sailed straight, from A to B"() {

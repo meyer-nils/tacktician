@@ -149,6 +149,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 #pace-label { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
 .options { margin-bottom: 12px; }
 .options .field { margin-bottom: 0; }
+/* A box to tick, with its words beside it */
+.check { display: flex; gap: 8px; align-items: center; min-height: 26px; font-size: 13px; cursor: pointer; }
+.check input { flex: none; width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
+.check small { color: var(--muted); }
+#avoid { margin-bottom: 12px; }
 #soonest {
   padding: 0;
   margin-left: auto;
@@ -761,6 +766,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
    pictures alone, the pictures are larger, too */
 @media (pointer: coarse), (max-width: 720px), (max-height: 560px) {
   #gpx, #share, #ensemble, #optimize { padding: 11px 7px 7px; margin: -11px 0 -7px; }
+}
+/* (and a box to tick a row a finger can find) */
+@media (pointer: coarse) {
+  .check { min-height: 36px; }
 }
 @media (pointer: coarse) and (max-width: 1100px), (max-width: 720px), (max-height: 560px) {
   #gpx svg, #share svg, #ensemble svg, #optimize svg { width: 20px; height: 20px; }

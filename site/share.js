@@ -6,6 +6,7 @@
 //
 //   ?via=44.8263_13.8321~44.6545_14.2999&t=2026-12-14T08Z&boat=GER%2FGER6449
 //     &type=X-332&model=icon_seamless&pace=90&tack=30&depth=5&motor=6_5&limits=30_2.5
+//     &avoid=no_entry~structure
 //
 // The boat goes by its sail number and type: its place in the list changes
 // whenever the list is built again.
@@ -16,8 +17,8 @@ const HOUR = 3600000;
 // `[lat, lon]`, and may have `depart`, a time in milliseconds, `boat` with its
 // `sailnumber` and `type`, the wind `model`, and the fields `pace`, `tack`,
 // `depth`, `motor` (the wind to motor below, and the speed) and `limits` (the
-// most wind and the highest waves) as they stand on the page: an empty one
-// stays empty.
+// most wind and the highest waves) as they stand on the page, an empty one
+// empty, and `avoid`, the names of the kinds of area kept out of.
 export function toLink(base, plan) {
   const parts = [`via=${plan.stops.map(([lat, lon]) => `${lat.toFixed(4)}_${lon.toFixed(4)}`).join("~")}`];
   const add = (name, value) => value != null && parts.push(`${name}=${encodeURIComponent(value)}`);
@@ -30,6 +31,7 @@ export function toLink(base, plan) {
   add("depth", plan.depth);
   if (plan.motor) add("motor", plan.motor.join("_"));
   if (plan.limits) add("limits", plan.limits.join("_"));
+  if (plan.avoid) parts.push(`avoid=${plan.avoid.join("~")}`);
   return `${base.split(/[?#]/)[0]}?${parts.join("&")}`;
 }
 
@@ -56,5 +58,7 @@ export function fromLink(query) {
   if (motor?.length === 2) plan.motor = motor;
   const limits = given.get("limits")?.split("_");
   if (limits?.length === 2) plan.limits = limits;
+  const avoid = given.get("avoid")?.split("~").filter(Boolean);
+  if (avoid?.every((name) => /^[a-z_]+$/.test(name))) plan.avoid = avoid;
   return plan;
 }

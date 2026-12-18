@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- The route keeps out of areas at sea, chosen under "Keep out of" in the route settings: by default those of no entry, of restricted entry (as Cabrera and Brijuni, which need a permit) and wind farms, platforms and fish farms; ships' anchorages and areas closed only at times, as bird sanctuaries in season and firing ranges, if ticked. Where A or B lies in one, the route may sail out of it.
+
 ## Version 1.2.0 - December 18 2026
 
 ### Added

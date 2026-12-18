@@ -144,6 +144,15 @@
       </label>
     </div>
 
+    <div class="field" id="avoid" title="Areas at sea the route keeps out of, as OpenStreetMap and EMODnet have them: check a chart and the notices to mariners before relying on it. Where A or B lies in one, the route may sail out of it.">
+      <span>Keep out of</span>
+      <label class="check"><input type="checkbox" value="no_entry" checked> No entry</label>
+      <label class="check"><input type="checkbox" value="restricted_entry" checked> Restricted entry <small>as with a permit only</small></label>
+      <label class="check"><input type="checkbox" value="structure" checked> Wind farms, platforms, fish farms</label>
+      <label class="check"><input type="checkbox" value="anchorage"> Anchorages for ships</label>
+      <label class="check"><input type="checkbox" value="closed_at_times"> Closed at times <small>by season, or for firing</small></label>
+    </div>
+
     <div class="field" title="How hard the boat is sailed. A certificate's speeds are those of a racing crew in flat water; a cruising crew makes less.">
       <span class="heading">Performance<output id="pace-label" for="pace"></output></span>
       <input id="pace" type="range" min="50" max="100" step="5" value="90" aria-label="Boat speed, as a share of the polar's">
