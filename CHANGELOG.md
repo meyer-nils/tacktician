@@ -1,0 +1,50 @@
+# Changelog
+
+## Unreleased
+
+## Version 1.2.0 - December 18 2026
+
+### Added
+- Traffic, a new choice on the timeline's switch, shades the map by where cargo ships, tankers, passenger ships and fast ferries go, from the vessel density of EMODnet Human Activities: hours spent in each square kilometre in an average month of its latest year, mapped from AIS.
+
+## Version 1.1.2 - December 16 2026
+
+### Fixed
+- The engine runs within half a mile of the start and the end, in and out of harbour, but no longer near a waypoint at sea, where a route motored short stretches in a wind to sail in. Near a waypoint it runs only as the wind asks.
+
+## Version 1.1.1 - December 16 2026
+
+### Fixed
+- Safari on a phone on its side no longer enlarges some text of its own accord, the credits most of all.
+- The actions over the chart, as the best departure and the ensemble, have room for a finger on any touch screen, as an iPad, not only on a small one.
+
+## Version 1.1.0 - December 16 2026
+
+### Changed
+- A phone on its side has a layout of its own: without the instruments, the panel folded to its summary in the corner, and the timeline and the credits across the width of the screen.
+- The timeline is thinner on every screen: the play button beside the chart and the slider, and the moment on the slider under them. The switch over the chart slides sideways where the timeline is too narrow for it.
+- The instruments lose their heading and the note under them; the polar keeps to the room the plan's settings leave it.
+- The credits run along the foot of the page, on one line where there is room.
+
+## Version 1.0.1 - December 16 2026
+
+### Fixed
+- The lists of places and boats found while typing in the Start, End, waypoint and boat fields were cut off by the panel in Safari. They now hang over the map, the panels and the timeline, under their field.
+
+## Version 1.0.0 - December 16 2026
+
+The first release: quickest sailing passages from a wind and current forecast and a boat's polar, planned in the browser.
+
+### Planning
+- Routes over a precomputed mesh of Europe's coasts and depths (OpenStreetMap and EMODnet), from 36° W to 43° E and 15° N to 85° N, with land, shallow water and the no-go zone as hard limits, tacks and gybes included.
+- Up to five waypoints, a departure within the forecast's days, and about 7,400 boats from ORC certificates.
+- Wind from Open-Meteo's models (Auto, ECMWF, GFS, ICON, UKMO, and AROME, HARMONIE and MET Nordic where they reach), currents and waves from its marine forecast.
+- Heavy weather kept out: no more wind or waves than allowed, 35 kn and 5 m unless changed.
+- Under motor in light wind, at a speed set from the boat's length, and in and out of harbour.
+- Best departure, planned for departures every three hours either side, and the ensemble's routes, to see how sure a route is: both in parallel workers.
+
+### Seeing it
+- Speed, wind, current, waves, depth and daylight on the map and the chart over the timeline, with the wind's and the waves' animation.
+- Instruments on a wide screen: STW, SOG, heading and course, true and apparent wind, current, waves and depth, and the point of sail on the polar.
+- GPX export, and a link to share a plan, planned afresh with the forecast of whoever opens it.
+- On a phone, a panel that folds to a summary line to leave the map free.

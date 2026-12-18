@@ -35,6 +35,17 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 - Every push to `main` runs the tests in headless Chrome and, if they pass,
   publishes `site/` to GitHub Pages at <https://tacktician.app>.
 
+## Releases
+
+- A change a user would notice: an entry under "Unreleased" in
+  `CHANGELOG.md`, under Added, Changed or Fixed, one or two sentences.
+- To release: rename "Unreleased" to `Version X.Y.Z - Month D YYYY` and start
+  a new empty "Unreleased" over it, show `vX.Y.Z` in `site/index.html` (the
+  link and its text), commit, and push a tag `vX.Y.Z`.
+  `.github/workflows/release.yml` then creates the GitHub release from that
+  section; it fails if the section is missing or the page shows another
+  version.
+
 ## Live services
 
 The page fetches from Open-Meteo (wind, its ensembles, and currents with the

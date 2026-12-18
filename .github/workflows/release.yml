@@ -1,0 +1,36 @@
+# Creates a GitHub release when a version tag (v1.2.3) is pushed, with the
+# notes of that version in CHANGELOG.md. It fails, and creates nothing, if
+# the changelog has no section for the version or the page shows another.
+
+name: Create GitHub release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    name: Create release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v5
+    - name: Check the version the page shows
+      run: |
+        grep -q ">${GITHUB_REF_NAME}</a>" site/index.html \
+          || { echo "site/index.html does not show $GITHUB_REF_NAME"; exit 1; }
+    - name: Extract release notes from CHANGELOG.md
+      run: |
+        awk -v ver="${GITHUB_REF_NAME#v}" '
+          $0 ~ "^## Version " ver "( |$)" {found=1; next}
+          found && /^## / {exit}
+          found {print}
+        ' CHANGELOG.md > notes.md
+        grep -q '[^[:space:]]' notes.md || { echo "No CHANGELOG section for $GITHUB_REF_NAME"; exit 1; }
+        printf '\nTry it at **https://tacktician.app**. Experimental software: do not use it for navigation.\n' >> notes.md
+    - name: Create release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release create "$GITHUB_REF_NAME" --title "Tacktician ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
