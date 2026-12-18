@@ -64,8 +64,8 @@ const state = {
   routeCurrent: null, // and the currents
   // What the map and the chart over the timeline show: by default the wind as
   // particles alone and no chart, or the wind, the current, the waves, the
-  // depth or the daylight in full
-  show: ["wind", "current", "waves", "depth", "daylight"].includes(saved.show) ? saved.show : "default",
+  // depth, the shipping or the daylight in full
+  show: ["wind", "current", "waves", "depth", "traffic", "daylight"].includes(saved.show) ? saved.show : "default",
   flowLand: null, // the land in view, to keep the currents off it
   flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
@@ -192,7 +192,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 // Above the base map: our shading by depth or by the strength of the wind or
 // the current, then OpenSeaMap's buoys and lights, then the animation
-for (const [name, level] of [["depth", 250], ["shade", 255], ["seamarks", 260], ["wind", 300]]) {
+for (const [name, level] of [["depth", 250], ["traffic", 252], ["shade", 255], ["seamarks", 260], ["wind", 300]]) {
   const pane = map.createPane(name);
   pane.style.zIndex = level;
   pane.style.pointerEvents = "none";
@@ -223,8 +223,28 @@ const depthLayer = L.layerGroup([
   }),
 ]);
 
+// The shipping: where ships that a yacht keeps clear of (cargo, tankers,
+// passenger ships and fast ferries) have been, as EMODnet Human Activities
+// maps it from a year of AIS, in hours spent in each square kilometre in an
+// average month; its latest year, by default. It draws its own picture of
+// each tile, so above zoom 10, where its 1 km grid is coarser than the
+// pixels, Leaflet enlarges those of zoom 10 rather than asking for more.
+const TRAFFIC_COLORS = ["#1e988e", "#00d918", "#fdfe1f", "#eca01b", "#dc391b", "#9a1701"];
+const TRAFFIC_STEPS = [0.5, 2, 5, 10, 20, "100+"];
+map.getPane("traffic").style.opacity = 0.7;
+const trafficLayer = L.tileLayer.wms("https://ows.emodnet-humanactivities.eu/wms", {
+  layers: ["06", "08", "09", "10"].map((type) => `emodnet:vesseldensity_${type}avg`).join(","),
+  format: "image/png",
+  transparent: true,
+  maxZoom: 18,
+  maxNativeZoom: 10,
+  pane: "traffic",
+  attribution: 'shipping: <a href="https://emodnet.ec.europa.eu/en/human-activities">EMODnet Human Activities</a>',
+});
+
 seamarks.addTo(map);
 if (state.show === "depth") depthLayer.addTo(map);
+if (state.show === "traffic") trafficLayer.addTo(map);
 
 // One switch, on the timeline, says what the map and the chart over the
 // timeline show: the wind or the current, as particles that move with it over
@@ -236,7 +256,7 @@ if (state.show === "depth") depthLayer.addTo(map);
 const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", daylight: "wind" })[state.show] ?? null; // what the particles follow
 // (the waves come with the currents)
 const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
-for (const [value, text] of [["default", "Speed"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
+for (const [value, text] of [["default", "Speed"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["traffic", "Traffic"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -1414,6 +1434,7 @@ const legend = L.control({ position: "topright" });
 legend.onAdd = () => {
   const kind = state.show;
   const [title, colors, steps] = kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
+    : kind === "traffic" ? ["ships, h/km²", TRAFFIC_COLORS, TRAFFIC_STEPS]
     : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
     : kind === "daylight" ? ["sun angle", NIGHT_COLORS, NIGHT_STEPS.map((step) => `${String(step).replace("-", "−")}°`)]
     : [`${kind}, ${SHADE_UNITS[kind]}`, SHADE_COLORS, SHADE_STEPS[kind]];
@@ -1436,6 +1457,8 @@ showLegend();
 function showWeather() {
   if (state.show === "depth") depthLayer.addTo(map);
   else depthLayer.remove();
+  if (state.show === "traffic") trafficLayer.addTo(map);
+  else trafficLayer.remove();
   showLegend();
   drawTrace();
   chartWind();
@@ -1893,7 +1916,7 @@ function drawTrace() {
   if (!route) return;
   const p = route.points, total = route.summary.hours, all = timelineHours(), kind = state.show;
   const trace = $("trace"), svg = trace.querySelector("svg");
-  trace.className = kind;
+  trace.className = kind === "traffic" ? "default" : kind; // (the shipping, known only on the map, has no chart)
   // The stretches under motor on the bar, dashed in their colour as on the map
   $("motor-marks").style.setProperty("--motor", MOTOR_COLOR);
   $("motor-marks").replaceChildren(...stretches(p).filter(([, , motoring]) => motoring).map(([from, to]) => {
@@ -1914,7 +1937,7 @@ function drawTrace() {
   let xs = p.hours.map((hours) => (hours / all) * 1000), values, y = () => 0, base = 100, floor = (value) => value;
   // With an ensemble, the range of the wind its routes meet at each moment
   const band = [];
-  if (kind === "default") {
+  if (kind === "default" || kind === "traffic") {
     values = []; // no chart
   } else if (kind === "wind") {
     values = p.tws;

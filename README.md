@@ -79,6 +79,9 @@ Every push to `main` runs the tests and, if they pass, publishes the site.
 - **Depth:** [EMODnet Bathymetry](https://emodnet.ec.europa.eu/en/bathymetry)
   (CC BY 4.0) and [NOAA NCEI](https://www.ncei.noaa.gov/products/etopo-global-relief-model)
   ETOPO 2022 and DEM global mosaic (public domain)
+- **Shipping:** the vessel density of
+  [EMODnet Human Activities](https://emodnet.ec.europa.eu/en/human-activities),
+  mapped by Cogea from AIS data
 - **Coastline:** for the router's mesh, OpenStreetMap's
   [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html),
   © OpenStreetMap contributors (ODbL), with EMODnet's depths; for the wind's

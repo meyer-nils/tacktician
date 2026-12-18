@@ -40,7 +40,7 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 The page fetches from Open-Meteo (wind, its ensembles, and currents with the
 waves in the same request), OpenFreeMap (coastline, for the wind's animation),
 EMODnet and NOAA (the depth chart on the map; the depths along a route are the
-mesh's), Photon (place search), and OpenStreetMap and OpenSeaMap tiles. The
+mesh's), EMODnet Human Activities (the shipping on the map, under Traffic), Photon (place search), and OpenStreetMap and OpenSeaMap tiles. The
 router itself needs none of them but the forecast: it plans on the mesh in
 `site/data/mesh/`, and only where the mesh reaches. Open-Meteo's free quota is
 600 points a minute, 5,000 an hour and 10,000 a day per network, so repeated
