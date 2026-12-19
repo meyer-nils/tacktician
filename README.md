@@ -1,60 +1,110 @@
 # <img src="site/logo.svg" alt="" width="32" align="top"> Tacktician
 
-Tacktician finds the quickest passage for a sailboat from a wind and current
-forecast and the boat's polar chart. Land, shallow water and the no-go zone are
-hard limits, so the route can actually be sailed, tacks and all.
+**Free weather routing for sailboats, in the browser.** Tacktician works out
+the quickest passage for your boat, combining the latest forecasts of wind and
+current with the boat's own polar. Land, shallow water and the no-go zone are
+hard limits, so the route it finds is one you can actually sail, every tack
+included. It is free, with no account to create or software to install.
 
 **Try it: <https://tacktician.app>**
 
-![](screenshot.png)
-
 > [!WARNING]
-> This is experimental software. Do not use it for navigation.
+> **Experimental software.** Tacktician is a planning aid, so do not rely on
+> it alone for navigation: check its routes against a chart, a pilot book and
+> your own judgement.
 
-## Use it
+## Planning a passage
 
-- **Set the passage:** click the map, drag the pins, or search for a marina,
-  bay or island. The + adds up to five waypoints.
-- **Pick a boat** from about 7,400 ORC certificates, a departure within the
-  next seven days, and the wind model: ECMWF, GFS, ICON or UKMO anywhere,
-  AROME, HARMONIE or MET Nordic where they reach, or Open-Meteo's own choice.
-- **The gear beside the boat** holds the rest: the time a tack costs, the
-  least depth and the motoring speed (both from the boat), when to motor, how
-  hard the boat is sailed, and the most wind and highest waves to meet (35
-  knots and 5 m). The route goes round heavy weather where it can, but does
-  not wait for it to pass.
-- **Play the passage** on the timeline and choose what the map shows: the
-  boat's speed, the wind, the current, the waves, the depth or the daylight.
-  On a wide screen the Instruments read as the boat's would at that moment,
-  its point of sail on the polar.
-- **Best departure** routes leaving every three hours, up to twelve earlier or
-  later; **Ensemble** routes ten of the model's ensemble forecasts, to show how
-  sure the route is. **GPX** downloads the route, and **Share** gives a link
-  that plans the same passage afresh.
+Set your start and destination on the map, or search for a marina, bay or
+island by name. You can add up to five waypoints along the way. Then choose
+your boat from some 7,400 ORC certificates and pick a time to leave.
+Tacktician chooses a suitable wind model for the area, or you can pick one
+yourself.
 
-Routes can be planned in the seas of Europe, from 36° W to 43° E and 15° N to
-85° N, where Tacktician has its own map of coast and depth.
+<p align="center"><img src="site/about-panel.png" width="372" alt="The planning panel: ACI Marina Rovinj as the start and ACI Marina Pula as the end, the wind model, the departure on Sunday at 10 AM over a chart of the wind in the days ahead, and the boat, a First 40.7"></p>
+
+In the settings, you can tell Tacktician more about how you sail: how long a
+tack takes you, how much water the boat needs, when you would rather motor,
+and how much wind and sea you are prepared to meet. The route avoids heavy
+weather where it can, and keeps clear of the areas you choose, such as wind
+farms and restricted zones.
+
+<p align="center"><img src="site/about-settings.png" width="372" alt="The route settings: time lost per tack, minimum depth, when to motor and how fast, the most wind and highest waves, the areas to keep out of, and the boat's performance as a share of its polar"></p>
+
+## Reading the route
+
+Once the route is planned, play the passage on the timeline to see where the
+boat will be and what it will meet: the map can show the wind, the waves, the
+current and more along the way. On a larger screen, instruments show what the
+boat's own would read at each moment.
+
+<p align="center"><img src="site/about-timeline.png" width="816" alt="The timeline: the passage played to mid-way, with what the map shows, the buttons for best departure, ensemble, GPX and share, and the passage's duration, arrival, distance, wind, waves and tacks"></p>
+
+<p align="center"><img src="site/about-instruments.png" width="372" alt="The instruments mid-passage: speed, heading, true and apparent wind, current, waves and depth, with the boat's point of sail marked on its polar"></p>
+
+Not sure when to leave? **Best departure** plans the same passage leaving
+every three hours, up to twelve hours earlier or later, and highlights the
+quickest. Point at any of the routes to see when it leaves and arrives, and
+click it to make that your departure.
+
+<p align="center"><img src="site/about-best-departure.jpg" width="845" alt="Best departure on the map: the routes of the other departures in grey, and the quickest in blue, its tooltip saying it leaves on Sunday at 7 AM and takes 3 hours 16 minutes"></p>
+
+**Ensemble** plans the route with ten slightly different versions of the
+forecast, so you can see how much it depends on the weather turning out as
+predicted. A boat sails each of them along the timeline, and pointing at a
+route tells you when it arrives.
+
+<p align="center"><img src="site/about-ensemble.jpg" width="546" alt="The ensemble on the map: ten routes in grey around the planned one, a small boat on each, and a tooltip on one saying it arrives on Sunday at 1:22 PM"></p>
+
+When you are happy with the route, download it for your chart plotter, or
+share a link that plans the same passage with the latest forecast.
+
+## Where it works
+
+Tacktician covers the seas of Europe, from the Mediterranean and the Atlantic
+coasts to the North Sea and the Baltic, using its own map of the coast and the
+depth of the water. Longer offshore passages work too.
 
 ## How it works
 
 Everything runs in the browser: [site/](site/) is plain HTML, CSS and
-JavaScript modules with no build step. The router plans on a mesh of land and
-depth ([mesh.js](site/mesh.js)), built beforehand from OpenStreetMap's
-coastline and EMODnet's depths: a quadtree whose cells are some 40 metres
-across along the coast and up to 20 miles at sea. It runs A* over those cells
-([meshroute.js](site/meshroute.js)) with 80 headings from each, timing every
-leg with the wind and the current, which the boat points up to hold. The route
-found is then polished ([router.js](site/router.js)). A passage of more than
-200 miles is planned finely only round its ends and along the shortest way by
-water between them.
+JavaScript modules with no build step. The routing runs in a web worker
+([worker.js](site/worker.js)), so the map stays responsive while it searches.
 
-![The quadtree mesh round a coast and an island; the search beating up past the island, a fan of legs from one cell; the route polished](router.svg)
+The router plans on a precomputed mesh of land and depth
+([mesh.js](site/mesh.js)). [build_mesh.py](scripts/build_mesh.py) builds it
+from OpenStreetMap's land polygons and EMODnet's bathymetry as a quadtree on
+the Web Mercator map, one file per map tile in [site/data/mesh/](site/data/mesh/).
+Its cells are some 40 metres across along the coast and over changing depths,
+and grow to about 20 miles at sea. Each cell also records the areas at sea it
+lies in, such as wind farms or restricted zones, so the route can keep out of
+them.
 
-**Limits:** water whose depth is not known is not sailed, so a harbour behind
-a channel the depth data does not show may be out of reach. Rivers and lakes
-count as land. The depth grid (about 115 m) misses single rocks and knows
-nothing of the tide; the current forecast misses the strongest streams round
-headlands. A route may pass within some 40 metres of the charted coast.
+The search ([meshroute.js](site/meshroute.js)) is A* over the cells of water
+deep enough for the boat. From each cell, legs run in 80 directions to cells up
+to five of its sides away, each checked to be clear all the way. Every leg is
+timed with the forecast wind and current from Open-Meteo
+([wind.js](site/wind.js)) and the boat's ORC polar ([polar.js](site/polar.js)),
+while the helm in [router.js](site/router.js) points the boat up to hold its
+course against the current. The no-go zone is never sailed, and every tack
+costs the time set for it. Finally, [router.js](site/router.js) polishes the
+route, straightening its corners wherever that makes it quicker.
+
+Passages of more than 200 miles also use a coarse level of the mesh,
+`site/data/mesh/links.bin`, which [build_links.py](scripts/build_links.py)
+builds to record which waters join. The router first finds the shortest way by
+water on it, then plans in full detail around both ends and along a corridor
+that follows that way.
+
+![The quadtree mesh around a coast and an island, the search beating up past the island with a fan of legs from one cell, and the polished route](site/router.svg)
+
+## Limits
+
+Tacktician only sails where it knows the depth, so it may not reach a harbour
+behind a narrow channel, and it does not go up rivers or onto lakes. Its depth
+data can miss single rocks and leaves out the tide, and the current forecast
+misses the strongest streams around headlands. Routes can also pass close to
+the coast, so check them against a chart.
 
 ## Develop
 

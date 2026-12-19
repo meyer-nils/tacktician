@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- An About page, behind the (i) by the title, tells what Tacktician does, where it plans, how it works, its limits and its data. A link to Tacktician shared in a chat or on a forum shows a picture of a route and what the page is.
+
 ## Version 1.3.0 - December 18 2026
 
 ### Added

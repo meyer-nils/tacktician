@@ -45,12 +45,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 }
 
 header h1 { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 19px; letter-spacing: -0.01em; }
-/* A quiet link to the source, at the far end of the title */
-/* The version, small and grey, then the source, at the far end of the title */
+/* The version, small and grey, then what the page is and its source, at the far end of the title */
 #version { margin-left: auto; font-size: 12px; font-weight: 400; color: #b3bcc6; text-decoration: none; letter-spacing: 0; }
 #version:hover { color: var(--ink); }
-#source { display: flex; margin-left: 10px; color: #b3bcc6; }
-#source:hover { color: var(--ink); }
+#about, #source { display: flex; margin-left: 10px; color: #b3bcc6; }
+#about:hover, #source:hover { color: var(--ink); }
 /* The panel's summary, and the button that folds it to that, are for a small screen */
 #summary, #fold { display: none; }
 

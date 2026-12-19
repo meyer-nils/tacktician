@@ -43,7 +43,7 @@ export function toGpx(route, { boat = "" } = {}) {
   const desc = [
     boat && `For ${boat}.`,
     `Departs ${clock(s.depart)}, arrives ${clock(s.arrive)}, ${s.distance.toFixed(1)} nm.`,
-    "Planned by experimental software: not for navigation.",
+    "Planned by experimental software: do not rely on it alone for navigation.",
   ].filter(Boolean).join(" ");
 
   // The start, the places the route goes through, each tack and gybe, the

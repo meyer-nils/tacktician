@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About Tacktician: free weather routing for sailboats</title>
+  <meta name="description" content="How Tacktician plans the quickest passage for a sailboat from wind, current and wave forecasts and the boat's ORC polar, in the seas of Europe: what it does, how it works, its limits and its data.">
+  <link rel="canonical" href="https://tacktician.app/about.html">
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <meta name="theme-color" content="#0b5fa5">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Tacktician">
+  <meta property="og:title" content="About Tacktician: free weather routing for sailboats">
+  <meta property="og:description" content="How Tacktician plans the quickest passage from wind and current forecasts and the boat's polar, round land and shallows, tacks and all.">
+  <meta property="og:url" content="https://tacktician.app/about.html">
+  <meta property="og:image" content="https://tacktician.app/preview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root { --ink: #16202b; --muted: #6b7785; --line: #e4e8ec; --wash: #f4f6f8; --accent: #0b5fa5; --boat: #e8590c; }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    body { margin: 0; color: var(--ink); background: var(--wash); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 40px 24px 64px; }
+    header { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+    header a { display: flex; gap: 10px; align-items: center; color: inherit; text-decoration: none; font-weight: 700; font-size: 19px; }
+    h1 { margin: 24px 0 12px; font-size: 32px; line-height: 1.2; letter-spacing: -0.015em; }
+    h2 { margin: 40px 0 8px; font-size: 21px; letter-spacing: -0.01em; }
+    p, ul { margin: 0 0 14px; }
+    ul { padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    a { color: var(--accent); }
+    .lead { font-size: 18px; }
+    .go { display: inline-block; margin: 8px 0 20px; padding: 10px 20px; color: #fff; font-weight: 600; text-decoration: none; background: var(--accent); border-radius: 999px; }
+    .go:hover { background: #094d86; }
+    .warning { padding: 12px 16px; background: #fff4ec; border-left: 4px solid var(--boat); border-radius: 6px; }
+    figure { margin: 20px 0; }
+    figure img { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+    figcaption { margin-top: 6px; font-size: 14px; color: var(--muted); }
+    /* The app's own panels, shot on this page's background with their shadow */
+    figure.shot img { width: 372px; max-width: 100%; margin: 0 auto; background: none; border: 0; border-radius: 0; }
+    figure.shot.wide img { width: 816px; }
+    footer { margin-top: 48px; padding-top: 16px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <a href="./"><img src="logo.svg" alt="" width="24" height="24">Tacktician</a>
+  </header>
+
+  <h1>Free weather routing for sailboats, in the browser</h1>
+  <p class="lead">Tacktician works out the quickest passage for your boat,
+  combining the latest forecasts of wind and current with the boat's own
+  polar. Land, shallow water and the no-go zone are hard limits, so the route
+  it finds is one you can actually sail, every tack included. It is free, with
+  no account to create or software to install.</p>
+  <a class="go" href="./">Plan a passage</a>
+
+  <p class="warning"><strong>Experimental software.</strong> Tacktician is a
+  planning aid, so do not rely on it alone for navigation: check its routes
+  against a chart, a pilot book and your own judgement.</p>
+
+  <h2>Planning a passage</h2>
+  <p>Set your start and destination on the map, or search for a marina, bay or
+  island by name. You can add up to five waypoints along the way. Then choose
+  your boat from some 7,400 ORC certificates and pick a time to leave.
+  Tacktician chooses a suitable wind model for the area, or you can pick one
+  yourself.</p>
+  <figure class="shot">
+    <img src="about-panel.png" width="372" height="455" alt="The planning panel: ACI Marina Rovinj as the start and ACI Marina Pula as the end, the wind model, the departure on Sunday at 10 AM over a chart of the wind in the days ahead, and the boat, a First 40.7">
+  </figure>
+  <p>In the settings, you can tell Tacktician more about how you sail: how long
+  a tack takes you, how much water the boat needs, when you would rather motor,
+  and how much wind and sea you are prepared to meet. The route avoids heavy
+  weather where it can, and keeps clear of the areas you choose, such as wind
+  farms and restricted zones.</p>
+  <figure class="shot">
+    <img src="about-settings.png" width="372" height="559" alt="The route settings: time lost per tack, minimum depth, when to motor and how fast, the most wind and highest waves, the areas to keep out of, and the boat's performance as a share of its polar">
+  </figure>
+
+  <h2>Reading the route</h2>
+  <p>Once the route is planned, play the passage on the timeline to see where
+  the boat will be and what it will meet: the map can show the wind, the
+  waves, the current and more along the way. On a larger screen, instruments
+  show what the boat's own would read at each moment.</p>
+  <figure class="shot wide">
+    <img src="about-timeline.png" width="816" height="152" alt="The timeline: the passage played to mid-way, with what the map shows, the buttons for best departure, ensemble, GPX and share, and the passage's duration, arrival, distance, wind, waves and tacks">
+  </figure>
+  <figure class="shot">
+    <img src="about-instruments.png" width="372" height="400" alt="The instruments mid-passage: speed, heading, true and apparent wind, current, waves and depth, with the boat's point of sail marked on its polar">
+  </figure>
+  <p>Not sure when to leave? <strong>Best departure</strong> plans the same
+  passage leaving every three hours, up to twelve hours earlier or later, and
+  highlights the quickest. Point at any of the routes to see when it leaves
+  and arrives, and click it to make that your departure.</p>
+  <figure>
+    <img src="about-best-departure.jpg" width="845" height="518" alt="Best departure on the map: the routes of the other departures in grey, and the quickest in blue, its tooltip saying it leaves on Sunday at 7 AM and takes 3 hours 16 minutes">
+  </figure>
+  <p><strong>Ensemble</strong> plans the route with ten slightly different
+  versions of the forecast, so you can see how much it depends on the weather
+  turning out as predicted. A boat sails each of them along the timeline, and
+  pointing at a route tells you when it arrives.</p>
+  <figure>
+    <img src="about-ensemble.jpg" width="546" height="518" alt="The ensemble on the map: ten routes in grey around the planned one, a small boat on each, and a tooltip on one saying it arrives on Sunday at 1:22 PM">
+  </figure>
+  <p>When you are happy with the route, download it for your chart plotter, or
+  share a link that plans the same passage with the latest forecast.</p>
+
+  <h2>Where it works</h2>
+  <p>Tacktician covers the seas of Europe, from the Mediterranean and the
+  Atlantic coasts to the North Sea and the Baltic, using its own map of the
+  coast and the depth of the water. Longer offshore passages work too.</p>
+
+  <h2>How it works</h2>
+  <p>Everything runs in your browser. Tacktician divides the sea into a mesh
+  of cells, fine along the coast and coarse in open water, built from
+  OpenStreetMap's coastline and EMODnet's depths. It searches this mesh for the
+  fastest way through, timing each leg with the forecast wind and current, and
+  then smooths the route it found.</p>
+  <figure>
+    <img src="router.svg" width="936" height="285" alt="The mesh around a coast and an island, the search beating up past the island, and the smoothed route">
+    <figcaption>The mesh around a coast, the search beating up past an island,
+    and the smoothed route.</figcaption>
+  </figure>
+
+  <h2>Limits</h2>
+  <p>Tacktician only sails where it knows the depth, so it may not reach a
+  harbour behind a narrow channel, and it does not go up rivers or onto lakes.
+  Its depth data can miss single rocks and leaves out the tide, and the current
+  forecast misses the strongest streams around headlands. Routes can also pass
+  close to the coast, so check them against a chart.</p>
+
+  <h2>Data</h2>
+  <p>Tacktician is built on open data:</p>
+  <ul>
+    <li><strong>Boats:</strong> ORC certificates collected by
+    <a href="https://github.com/jieter/orc-data">jieter/orc-data</a></li>
+    <li><strong>Forecasts:</strong> <a href="https://open-meteo.com">Open-Meteo</a>,
+    from the models of the European and US weather services</li>
+    <li><strong>Depths:</strong>
+    <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet Bathymetry</a>
+    and <a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI</a></li>
+    <li><strong>Areas at sea and shipping:</strong>
+    <a href="https://emodnet.ec.europa.eu/en/human-activities">EMODnet Human
+    Activities</a> and OpenStreetMap</li>
+    <li><strong>Map and search:</strong> © OpenStreetMap contributors,
+    <a href="https://www.openseamap.org">OpenSeaMap</a>,
+    <a href="https://openfreemap.org">OpenFreeMap</a>,
+    <a href="https://photon.komoot.io">Photon</a> and
+    <a href="https://leafletjs.com">Leaflet</a></li>
+  </ul>
+
+  <h2>Source</h2>
+  <p>Tacktician is open source under the MIT licence and made by Nils Meyer.
+  You will find the code, the changes in each version and a place to report
+  problems on <a href="https://github.com/meyer-nils/tacktician">GitHub</a>.</p>
+
+  <footer><a href="./">Back to the planner</a></footer>
+</main>
+</body>
+</html>
