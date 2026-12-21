@@ -258,8 +258,8 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   const passage = distance(start, end);
   const largest = Math.max(passage / (passage <= SHORT ? SHORT_SHARE : SHARE), 0.02); // nautical miles
   const across = MILES * Math.cos(radians(Math.max(Math.abs(bbox[1]), Math.abs(bbox[3]))));
-  // (never finer than the mesh's own finest cells: those are its coasts and channels, as fine as they are known)
-  const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), whole.finest), [left, upper, right, lower]);
+  // (never finer than the mesh's own cells along its coasts and channels, as fine as they are known)
+  const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), whole.coast), [left, upper, right, lower]);
   const { count } = mesh;
 
   // The cells the boat may sail: water deep enough, of known depth, in no

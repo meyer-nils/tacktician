@@ -192,19 +192,19 @@ export function meshIndex() {
 // of the `VIA` places along it, each a latitude and a longitude in `via`,
 // or -1. And `openingsOf`, a Map
 // from a node's `x + "/" + y` to the numbers of its openings.
-const LINK_Z = 9, VIA = 6, POOL = 8; // (as in scripts/build_links.py)
+const LINK_Z = 9, VIA = 6, POOL = 8, CELLS_Z = 19; // (as in scripts/build_links.py)
 let links = null;
 export function meshLinks() {
   links ??= Promise.all([meshIndex(), fetch(new URL("links.bin", FOLDER)).then((response) => {
     if (!response.ok) throw new Error("No links here.");
     return response.arrayBuffer();
-  })]).then(([{ finest }, buffer]) => readLinks(buffer, 2 ** (finest - LINK_Z)));
+  })]).then(([, buffer]) => readLinks(buffer, 2 ** (CELLS_Z - LINK_Z)));
   links.catch(() => (links = null)); // (to be asked again)
   return links;
 }
 
 // The links as `meshLinks` gives them, from the file's bytes (see
-// scripts/build_links.py for their layout); a node is `side` finest cells across
+// scripts/build_links.py for their layout); a node is `side` of its cells across
 export function readLinks(buffer, side) {
   const data = new DataView(buffer), nodes = data.getUint32(0, true), across = 2 ** LINK_Z;
   const lat = [], lon = [], from = [], to = [], depth = [], miles = [], way = [], via = [], openingsOf = new Map(), seams = new Map();
@@ -216,7 +216,7 @@ export function readLinks(buffer, side) {
     openingsOf.set(`${x}/${y}`, Array.from({ length: openings }, (_, k) => base + k));
     for (let k = 0; k < openings; k++, at += 5) {
       const edge = data.getUint8(at), start = data.getUint16(at + 1, true), end = data.getUint16(at + 3, true), middle = (start + end) / 2;
-      // Where it is on the map, in finest cells: along a line running east (0) or south (1)
+      // Where it is on the map, in its cells: along a line running east (0) or south (1)
       const gx = x * side + (edge < 2 ? middle : edge === 2 ? 0 : side), gy = y * side + (edge >= 2 ? middle : edge === 0 ? 0 : side);
       lat.push(latitude(gy / (across * side)));
       lon.push((gx / (across * side)) * 360 - 180);
@@ -331,6 +331,7 @@ export class Mesh {
     this.best = best;
     this.zoom = found.zoom;
     this.finest = found.finest ?? 22; // the zoom of its finest cells
+    this.coast = found.coast ?? this.finest; // and of its coasts, but where they have features finer than that
     this.depths = found.depths;
     this.land = found.land;
     this.unknown = found.unknown;

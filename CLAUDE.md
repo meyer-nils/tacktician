@@ -25,14 +25,14 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 
 - `python3 scripts/build_boats.py` rebuilds `site/data/` from `boats.json`.
 - `uv run scripts/build_mesh.py` builds the mesh the router plans on into
-  `site/data/mesh/`: land from OpenStreetMap's land polygons and depths from
-  EMODnet, downloaded to `~/.cache/tacktician` (see the script's docstring),
-  and the areas at sea its cells are in: wind farms and offshore
-  installations from EMODnet Human Activities, anchorages, restricted areas
-  and fish farms from OpenStreetMap's sea marks, and a few national parks
-  (through Overpass, which is often busy). `uv sync` sets up its environment
-  in `.venv`. `site/tests/mesh.html` draws the mesh over the map; a click
-  there tells what a cell is.
+  `site/data/mesh/`: land from OpenStreetMap's land polygons, breakwaters and
+  groynes (through Overpass), and depths from EMODnet, downloaded to
+  `~/.cache/tacktician` (see the script's docstring), and the areas at sea its
+  cells are in: wind farms and offshore installations from EMODnet Human
+  Activities, anchorages, restricted areas and fish farms from OpenStreetMap's
+  sea marks, and a few national parks (through Overpass, which is often busy).
+  `uv sync` sets up its environment in `.venv`. `site/tests/mesh.html` draws
+  the mesh over the map; a click there tells what a cell is.
 - `uv run scripts/build_links.py` builds the mesh's coarse level from the mesh,
   into `site/data/mesh/links.bin`: which waters join, for planning passages of
   more than 200 miles. Run it after `build_mesh.py`; it takes two minutes.

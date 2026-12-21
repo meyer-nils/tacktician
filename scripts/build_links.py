@@ -4,7 +4,9 @@ planning a long passage before the mesh itself is read.
     uv run scripts/build_links.py
 
 It reads the mesh that scripts/build_mesh.py wrote into site/data/mesh/ and
-writes site/data/mesh/links.bin beside it. The map is cut into nodes, squares
+writes site/data/mesh/links.bin beside it. It reads the mesh in cells of zoom
+`CELLS_Z`, those finer merged into them, as water if any of them is. The map
+is cut into nodes, squares
 at zoom `NODE_Z`. A node's openings are the runs of water of known depth along
 its four edges; two of them are linked if water joins them inside the node,
 with the deepest class of depth that gets from one to the other, and the
@@ -37,14 +39,17 @@ from scipy.sparse.csgraph import dijkstra
 MESH = Path(__file__).resolve().parent.parent / "site" / "data" / "mesh"
 WORKERS = 6
 NODE_Z = 9  # the zoom of the nodes: some 21 nautical miles across at 60 degrees north
-POOL = 8  # finest cells to one, each way, where the ways between openings are measured
+CELLS_Z = 19  # the zoom of the cells the links are measured in (as in site/mesh.js)
+POOL = 8  # such cells to one, each way, where the ways between openings are measured
 VIA = 6  # places kept along each such way
 
 
 def raster(index, x, y):
-    """A tile's cells as an array of its finest cells' values, rows from the
-    north: the class of depth, or land or unknown, without the area a cell is
-    in (see scripts/build_mesh.py), as the router reads them."""
+    """A tile's cells as an array of the values of its cells of `CELLS_Z`,
+    rows from the north: the class of depth, or land or unknown, without the
+    area a cell is in (see scripts/build_mesh.py), as the router reads them.
+    A cell of the mesh finer than that is merged with the others in its cell:
+    the deepest water of known depth in them, or else unknown, or else land."""
     size = 2 ** (index["finest"] - index["zoom"])
     data = (MESH / str(x) / f"{y}.bin").read_bytes()
     out = np.empty((size, size), np.uint8)
@@ -61,6 +66,12 @@ def raster(index, x, y):
         flagged = (out != index["land"]) & (out != index["unknown"]) & (out >> shift > 0)
         depth = out & ((1 << shift) - 1)
         out = np.where(flagged, np.where(depth == 0, index["unknown"], depth), out).astype(np.uint8)
+    while out.shape[0] > 2 ** (CELLS_Z - index["zoom"]):
+        n = out.shape[0] // 2
+        four = out.reshape(n, 2, n, 2)
+        known = (four != index["land"]) & (four != index["unknown"])
+        out = np.where(known.any(axis=(1, 3)), np.where(known, four, 0).max(axis=(1, 3)),
+                       np.where((four == index["unknown"]).any(axis=(1, 3)), index["unknown"], index["land"])).astype(np.uint8)
     return out
 
 
@@ -141,7 +152,7 @@ def tile(args):
     found = []
     for row in range(across):
         latitude = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y * across + row + 0.5) / 2 ** NODE_Z))))
-        miles = 21600 * math.cos(math.radians(latitude)) / 2 ** index["finest"]  # (a finest cell)
+        miles = 21600 * math.cos(math.radians(latitude)) / 2 ** CELLS_Z  # (a cell)
         for column in range(across):
             got = node(values[row * side:(row + 1) * side, column * side:(column + 1) * side], index, miles)
             if got:

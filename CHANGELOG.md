@@ -5,6 +5,11 @@
 ### Added
 - An About page, behind the (i) by the title, tells what Tacktician does, where it plans, how it works, its limits and its data. A link to Tacktician shared in a chat or on a forum shows a picture of a route and what the page is.
 
+### Fixed
+- Routes no longer cross breakwaters and groynes, which OpenStreetMap's coastline leaves out, as the one at Pula did. Where one would close a harbour's narrow entrance on the mesh, it is left out, so the harbour can still be reached.
+- The areas at sea end within about a hundred metres of their edge, where before they could reach half a kilometre beyond it, as round Brijuni.
+- Rocks and islets smaller than the mesh's cells, which could fall between them and be left out, as half of them were around Istria, are now always in it, and so are moles mapped as part of the coast, which a route could cross where they were narrower than a cell, as at Umag. Round them, along breakwaters and in entrances and channels narrower than about a hundred metres, the mesh's cells are half as large as along the rest of the coast, so such passages stay open, and lone specks of land in the water, as the ends of piers in Portorož marina, are left out unless a rock or breakwater is there.
+
 ## Version 1.3.0 - December 18 2026
 
 ### Added

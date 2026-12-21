@@ -35,7 +35,7 @@
     const index = await meshIndex();
     const { zoom, land, unknown, depths, areas = [] } = index;
     document.getElementById("about").textContent =
-      `${index.tiles.length} tiles, cells from zoom ${index.coarsest} to ${index.finest}; depth resolved to zoom ${index.depthZoom}`;
+      `${index.tiles.length} tiles, cells from zoom ${index.coarsest} to ${index.finest}; depth resolved to zoom ${index.depthZoom}` + (index.areaZoom ? `, the areas to zoom ${index.areaZoom}` : "");
 
     // Colours: land grey, unknown depth violet, depths from red (dry) to blue
     const SHALLOW = [[214, 40, 40], [247, 127, 0], [252, 191, 73], [144, 190, 109], [67, 170, 139], [39, 125, 161], [29, 53, 87]];

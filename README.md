@@ -73,10 +73,12 @@ JavaScript modules with no build step. The routing runs in a web worker
 
 The router plans on a precomputed mesh of land and depth
 ([mesh.js](site/mesh.js)). [build_mesh.py](scripts/build_mesh.py) builds it
-from OpenStreetMap's land polygons and EMODnet's bathymetry as a quadtree on
-the Web Mercator map, one file per map tile in [site/data/mesh/](site/data/mesh/).
+from OpenStreetMap's land polygons, breakwaters and groynes and EMODnet's
+bathymetry as a quadtree on the Web Mercator map, one file per map tile in
+[site/data/mesh/](site/data/mesh/).
 Its cells are some 40 metres across along the coast and over changing depths,
-and grow to about 20 miles at sea. Each cell also records the areas at sea it
+half that round rocks, breakwaters and narrow entrances, and grow to about 20
+miles at sea. Each cell also records the areas at sea it
 lies in, such as wind farms or restricted zones, so the route can keep out of
 them.
 
@@ -137,10 +139,11 @@ Every push to `main` runs the tests and, if they pass, publishes the site.
   [EMODnet Human Activities](https://emodnet.ec.europa.eu/en/human-activities),
   mapped by Cogea from AIS data
 - **Coastline:** for the router's mesh, OpenStreetMap's
-  [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html),
-  © OpenStreetMap contributors (ODbL), with EMODnet's depths; for the wind's
-  animation, [OpenFreeMap](https://openfreemap.org) © OpenMapTiles, data ©
-  OpenStreetMap contributors (ODbL)
+  [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html)
+  and its breakwaters and groynes, © OpenStreetMap contributors (ODbL), with
+  EMODnet's depths; for the wind's animation,
+  [OpenFreeMap](https://openfreemap.org) © OpenMapTiles, data © OpenStreetMap
+  contributors (ODbL)
 - **Map, sea marks and place search:** © OpenStreetMap contributors (ODbL),
   [OpenSeaMap](https://www.openseamap.org), [Photon](https://photon.komoot.io)
   by komoot

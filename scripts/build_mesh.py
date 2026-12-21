@@ -1,5 +1,7 @@
 """Build the mesh the router plans on: land and depth for a region, as cells
-that are small along coasts and over changing depths, and large at sea.
+that are small along coasts and over changing depths, and large at sea;
+smallest where the coast has features finer than its cells, as rocks,
+breakwaters and narrow entrances.
 
     uv run scripts/build_mesh.py [west south east north]
 
@@ -12,7 +14,10 @@ tile graded with the tiles round it and written out.
 The sources are downloaded to ~/.cache/tacktician (or $TACKTICIAN_CACHE):
 
 - the coastline, from OpenStreetMap's land polygons, osm/land-polygons-split-4326
-  (https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip);
+  (https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip),
+  and the breakwaters and groynes, which they leave out, from OpenStreetMap
+  through Overpass, in bands of longitude, areas/breakwaters/<west>.json (see
+  `Breakwaters`);
 - the depths, from EMODnet's 2024 grid, emodnet/<tile>_2024.nc
   (https://downloads.emodnet-bathymetry.eu/v12/<tile>_2024.nc.zip), its tiles
   named by row from the north, A to H, and column from the west, 1 to 8;
@@ -67,15 +72,17 @@ EMODNET = CACHE / "emodnet"
 AREA_FILES = CACHE / "areas"
 
 REGION = (-36.0, 15.0, 43.0, 85.0)  # west, south, east, north: EMODnet's grid, as far north as the map goes
-WORKERS = 6  # processes at work at once; each may need a gigabyte
+WORKERS = 4  # processes at work at once; each may need three and a half gigabytes
 # Stage one's cells are kept here between builds, under the rules they were
 # made by: this script's own text
 STAGE = CACHE / "build" / hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 TILE_Z = 7  # the zoom of the map tiles the mesh is stored in
 COARSEST_Z = 9  # no cell of water is larger: some 21 nautical miles at 60 degrees north
 DEPTH_Z = 16  # changes in depth are resolved down to this zoom, some 300 metres there,
-FINEST_Z = 19  # and the coast to this one, some 38 metres there
-PIXELS = 2 ** (FINEST_Z - TILE_Z)  # finest cells along a tile
+AREA_Z = 18  # the edges of the areas at sea to this one, some 75 metres there,
+COAST_Z = 19  # the coast to this one, some 38 metres there,
+FINEST_Z = 20  # and where it has features smaller than that (see `fine_land`) to this one, some 19 metres
+PIXELS = 2 ** (COAST_Z - TILE_Z)  # cells of the coast along a tile
 
 # Cell values
 LAND, UNKNOWN, SPLIT = 0, 254, 255
@@ -128,6 +135,43 @@ STALE = {
 }
 AREA_SHIFT = 5  # (the classes of depth fit below: 1 to 17)
 SAFETY_ZONE = 500  # metres, as round an offshore installation (UNCLOS, article 60)
+# Square metres: water a breakwater cuts off that is smaller than this, as a
+# sliver between it and the shore, is land, and the breakwater is kept; water
+# larger, as a harbour whose entrance it closes, is not, and it is left out
+POCKET_AREA = 10_000
+# A closed breakwater, mapped as an area, is a wall's crown if it is long and
+# thin: 4π times its area over its perimeter squared, 1 for a circle and 0.79
+# for a square, below this, as for a wall at least four times as long as it
+# is wide
+WALL_ROUNDNESS = 0.5
+BREAKWATER_BAND = 2  # degrees of longitude: the breakwaters are downloaded in bands this wide
+# Square metres: an island smaller than this, as a rock, is land in any cell
+# of `FINEST_Z` any part of it is in, not only in those whose middle it covers,
+# in which it might be in none
+SMALL_ISLAND = 10_000
+# Cells of `FINEST_Z`: land or water narrower than this, as a small island, a
+# breakwater or a narrow entrance, is drawn in cells of that zoom, not of
+# `COAST_Z`: some 75 metres at 60 degrees north, 110 at 45
+NARROW = 4
+# Cells of `FINEST_Z`: land narrower than this, as a mole mapped as part of the
+# coast, is land in any such cell any part of it is in, as a small island is:
+# else it might cover no cell's middle along much of its length
+THIN = 1.5
+# Such thin land is land in a cell it covers this share of, or more, found on
+# a grid of `SAMPLES` by `SAMPLES` points in each cell: not in every cell it
+# touches, or the pontoons of a marina and the slivers at the coast's corners
+# would fill the water between them. Measured in Istria, a mole crossed from
+# water to water meets no land in 2 % of places, against 27 % with none of
+# this, 4 % at 0.15 and 7 % at 0.25; 89 % of water narrower than `NARROW`
+# stays open, against 93 % and 95 %, and 67 % with the coast in cells of
+# `COAST_Z` alone
+THIN_SHARE = 0.1
+SAMPLES = 4
+# Cells of `FINEST_Z`: land on its own, not even at a corner joined to other
+# land, in no more than this many, as a speck in a harbour where a pier's end
+# just covered a cell's middle, is water, unless a small island or a
+# breakwater is in it
+SPECK = 4
 DRYING = 5  # metres: the depth grid's heights up to this may still be sea, drying at low tide
 # Metres within which water the depth grid has no depth for, as where its
 # coastline and OpenStreetMap's differ, or only a doubtful one (see
@@ -181,22 +225,236 @@ def tile_box(x, y):
 
 # ------------------------------------------------------------------- land
 
-def land_raster(x, y):
-    """Whether the middle of each finest cell of a tile is on land, rows from the north."""
+def in_cells(x, y, zoom=COAST_Z):
+    """A function taking coordinates in degrees to a tile's cells of a zoom:
+    x eastward, y southward, from its north-west corner."""
+    cells = 2 ** (zoom - TILE_Z)
+    def to_cells(coords):
+        lon, lat = coords[:, 0], coords[:, 1]
+        return np.column_stack([((lon + 180) / 360 * 2 ** TILE_Z - x) * cells,
+                                (mercator_y(np.clip(lat, -85.06, 85.06)) * 2 ** TILE_Z - y) * cells])
+    return to_cells
+
+
+def cell_metres(zoom, south, north):
+    """The side of a cell of a zoom, in metres, between two latitudes."""
+    return 40075016.7 * math.cos(math.radians((north + south) / 2)) / 2 ** zoom
+
+
+def land_polygons(x, y):
+    """The land polygons on a tile, in degrees."""
     west, south, east, north = tile_box(x, y)
     pad = 0.01
     found = pyogrio.raw.read(LAND_POLYGONS, bbox=(west - pad, south - pad, east + pad, north + pad), return_fids=False)
-    geometries = shapely.from_wkb(found[2])
-    # In the tile's finest cells: x eastward, y southward, from its north-west corner
-    def to_cells(coords):
-        lon, lat = coords[:, 0], coords[:, 1]
-        return np.column_stack([((lon + 180) / 360 * 2 ** TILE_Z - x) * PIXELS,
-                                (mercator_y(np.clip(lat, -85.06, 85.06)) * 2 ** TILE_Z - y) * PIXELS])
-    shapes = [(shapely.transform(g, to_cells), 1) for g in geometries if g is not None]
+    return [g for g in shapely.from_wkb(found[2]) if g is not None]
+
+
+def drawn(shapes, size):
+    """Shapes in a tile's cells drawn on its `size` by `size` cells: 1 where
+    they cover a cell's middle."""
     if not shapes:
-        return np.zeros((PIXELS, PIXELS), np.uint8)
-    return rasterio.features.rasterize(shapes, out_shape=(PIXELS, PIXELS), transform=Affine.identity(),
-                                       fill=0, all_touched=False, dtype=np.uint8)
+        return np.zeros((size, size), np.uint8)
+    return rasterio.features.rasterize([(g, 1) for g in shapes], out_shape=(size, size), transform=Affine.identity(),
+                                       fill=0, dtype=np.uint8)
+
+
+def land_raster(x, y, polygons):
+    """Whether the middle of each cell of `COAST_Z` on a tile is on land, rows from the north."""
+    to_cells = in_cells(x, y)
+    return drawn([shapely.transform(g, to_cells) for g in polygons], PIXELS)
+
+
+def fine_land(x, y, polygons, breakwaters):
+    """Whether each cell of `FINEST_Z` on a tile is on land, rows from the
+    north: where the middle of it is, or any part of it for a small island
+    (see `SMALL_ISLAND`), or `THIN_SHARE` of it for land narrower than `THIN`
+    of these cells, as a mole mapped as coast; and with the breakwaters. These last three are
+    walls, which `with_walls` sees do not close a harbour. The coast is drawn
+    in cells of `COAST_Z`, but where land or water is narrower than `NARROW`
+    of these, in these (see `refined`). And with it the cells a small island
+    or a breakwater is in, which are never a speck (see `SPECK`)."""
+    size = 2 ** (FINEST_Z - TILE_Z)
+    to_cells = in_cells(x, y, FINEST_Z)
+    frame = shapely.box(-2 * THIN, -2 * THIN, size + 2 * THIN, size + 2 * THIN)
+    shapes, walls = [], breakwaters.walls(x, y, FINEST_Z)
+    for polygon in polygons:
+        shape = shapely.intersection(shapely.transform(polygon, to_cells), frame)
+        if shape.is_empty:
+            continue
+        shapes.append(shape)
+        if square_metres(polygon) < SMALL_ISLAND:
+            walls.append((shape, "touched"))
+            continue
+        # (what is left out of it where it is opened, shrunk and grown again by half of `THIN`)
+        thin = shapely.difference(shape, shapely.buffer(shapely.buffer(shape, -THIN / 2, quad_segs=4), THIN / 2, quad_segs=4))
+        walls += [(part, "share") for part in shapely.get_parts(thin) if shapely.area(part) >= THIN_SHARE]
+    west, south, east, north = tile_box(x, y)
+    land = with_walls(drawn(shapes, size), walls, POCKET_AREA / cell_metres(FINEST_Z, south, north) ** 2)
+    features = [k for k, (_, how) in enumerate(walls) if how != "share"]
+    return land, walls_drawn(walls, features, size).view(bool)
+
+
+class Breakwaters:
+    """The breakwaters and groynes, OpenStreetMap's man_made=breakwater and
+    man_made=groyne, which its land polygons leave out: a wall of them, ten or
+    twenty metres wide, would let a route through.
+
+    Each is drawn on the cells of `FINEST_Z` as a line of cells along it, one cell
+    joined to the next at least at a corner, which no leg can pass, and one
+    mapped as an area also as the cells whose middle it covers. (A closed way
+    that is not long and thin is taken for a wall round water, as round a
+    basin, and only its line is drawn.) They are walls (see `with_walls`)."""
+
+    def __init__(self):
+        self.lines, self.areas = [], []
+        seen = set()  # (a way across two bands is in both)
+        for path in sorted((AREA_FILES / "breakwaters").glob("*.json")):
+            for element in json.loads(path.read_text())["elements"]:
+                if element["id"] not in seen:
+                    seen.add(element["id"])
+                    self.add_way(element)
+        self.tree = shapely.STRtree(self.lines)
+
+    def add_way(self, element):
+        """Takes in a way from Overpass: its line, and its area if it is one."""
+        points = element.get("geometry") or []
+        if len(points) >= 2:
+            line = shapely.LineString([(p["lon"], p["lat"]) for p in points])
+            area = None
+            if len(points) >= 4 and points[0] == points[-1]:
+                polygon = shapely.make_valid(shapely.Polygon(line.coords))
+                metres = square_metres(polygon) if not polygon.is_empty else 0
+                perimeter = shapely.length(line) * 111320.0 * math.cos(math.radians(points[0]["lat"]))
+                # (long and thin, or small: a wall's crown; else a ring round water)
+                if metres and (4 * math.pi * metres / perimeter ** 2 < WALL_ROUNDNESS or metres < POCKET_AREA):
+                    area = polygon
+            self.lines.append(line)
+            self.areas.append(area)
+
+    def walls(self, x, y, zoom):
+        """The breakwaters on a tile as walls (see `with_walls`), in its cells of a zoom."""
+        west, south, east, north = tile_box(x, y)
+        to_cells = in_cells(x, y, zoom)
+        found = []
+        for k in sorted(self.tree.query(shapely.box(west, south, east, north)).tolist()):
+            found.append((shapely.transform(self.lines[k], to_cells), "line"))
+            if self.areas[k] is not None:
+                found.append((shapely.transform(self.areas[k], to_cells), "line"))
+        return found
+
+
+def walls_drawn(walls, kept, size, numbered=False):
+    """The cells walls numbered `kept` are on (see `with_walls`): 1, or if
+    `numbered`, each one's number plus one; 0 for none."""
+    out = np.zeros((size, size), np.int32 if numbered else np.uint8)
+    for how in ("line", "touched"):
+        shapes = [(walls[k][0], k + 1 if numbered else 1) for k in kept if walls[k][1] == how]
+        if shapes:
+            rasterio.features.rasterize(shapes, out=out, transform=Affine.identity(), all_touched=how == "touched")
+    shapes = [(walls[k][0], k + 1 if numbered else 1) for k in kept if walls[k][1] == "share"]
+    if shapes:
+        # On a finer grid, block by block where there are any: each cell
+        # takes the share of its points covered, and the largest number among them
+        bounds = shapely.bounds(np.array([g for g, _ in shapes]))
+        side = 256
+        for top in range(0, size, side):
+            for left in range(0, size, side):
+                here = [shapes[k] for k in np.flatnonzero((bounds[:, 1] < top + side) & (bounds[:, 3] > top)
+                                                          & (bounds[:, 0] < left + side) & (bounds[:, 2] > left))]
+                if not here:
+                    continue
+                fine = rasterio.features.rasterize(here, out_shape=(side * SAMPLES, side * SAMPLES), fill=0, dtype=out.dtype,
+                                                   transform=Affine(1 / SAMPLES, 0, left, 0, 1 / SAMPLES, top))
+                points = fine.reshape(side, SAMPLES, side, SAMPLES)
+                covered = (points > 0).sum(axis=(1, 3)) >= THIN_SHARE * SAMPLES ** 2
+                block = out[top:top + side, left:left + side]
+                block[covered & (block == 0)] = points.max(axis=(1, 3))[covered & (block == 0)]
+    return out
+
+
+def with_walls(land, walls, smallest):
+    """A tile's land with walls on it: thin land, which drawn only where it
+    covers a cell's middle would let a route through, as breakwaters and
+    moles. Each is a shape in the tile's cells and how it is drawn: in a
+    line of cells along it, one joined to the next at least at a corner,
+    which no leg can pass, and those whose middle it covers ("line"); or in
+    every cell any part of it is in ("touched"); or in those it covers
+    `THIN_SHARE` of ("share").
+
+    Walls may close a harbour, where its entrance or the water between its
+    piers is no more than a cell or two wide. Where they would cut off water
+    that was not cut off before, the walls along it are left out, if the
+    water so cut off, with any cut off with it by walls joining it, comes
+    to `smallest` cells or more; less than that, as a sliver between a wall
+    and the shore, is land."""
+    size = land.shape[0]
+    kept = set(range(len(walls)))
+    if not kept or (land == 1).all():
+        return land
+    water = land == 0
+    before = None  # (the pieces of water before, found only if wanted)
+    while kept:
+        wall = walls_drawn(walls, kept, size).view(bool) & water
+        after, count = pieces(water & ~wall)
+        # The pieces of water now that do not reach the tile's edge, beyond
+        # which they may go on, may be cut off
+        edge = np.zeros(count + 1, bool)
+        for line in (after[0], after[-1], after[:, 0], after[:, -1]):
+            edge[np.unique(line)] = True
+        if edge[1:].all():
+            return np.where(wall, 1, land).astype(np.uint8)
+        if before is None:
+            before, _ = pieces(water)
+        # Each piece: where it lies, its size, and the water it was part of
+        where = ndimage.find_objects(after)
+        size_of, of = np.zeros(count + 1, np.int64), np.zeros(count + 1, np.int64)
+        for piece, box in enumerate(where, 1):
+            mine = after[box] == piece
+            size_of[piece] = mine.sum()
+            of[piece] = before[box][np.unravel_index(np.argmax(mine), mine.shape)]
+        # The pieces cut off: of water now in more than one piece, those
+        # not at the edge; where none of them is, all but the largest
+        split = np.bincount(of[1:], minlength=of.max() + 1)[of] > 1
+        split[0] = False
+        at_edge, largest = set(), {}
+        for piece in np.flatnonzero(split):
+            if edge[piece]:
+                at_edge.add(of[piece])
+            if size_of[piece] > size_of[largest.get(of[piece], 0)]:
+                largest[of[piece]] = piece
+        cut_off = [piece for piece in np.flatnonzero(split) if not edge[piece]
+                   and (of[piece] in at_edge or largest[of[piece]] != piece)]
+        cut = np.zeros(land.shape, bool)
+        for piece in cut_off:
+            cut[where[piece - 1]] |= after[where[piece - 1]] == piece
+        if not cut_off:
+            return np.where(wall, 1, land).astype(np.uint8)
+        # The water cut off together, with the walls along it
+        groups, _ = pieces(cut | (ndimage.binary_dilation(cut) & wall))
+        large = [(group, box) for group, box in enumerate(ndimage.find_objects(groups), 1)
+                 if box is not None and ((groups[box] == group) & cut[box]).sum() >= smallest]
+        if not large:
+            return np.where(wall | cut, 1, land).astype(np.uint8)
+        # The walls along water cut off together that is large are left out
+        numbers = walls_drawn(walls, kept, size, numbered=True)
+        dropped = set()
+        for group, box in large:
+            dropped |= {k - 1 for k in np.unique(numbers[box][(groups[box] == group) & wall[box]]).tolist() if k}
+        if not dropped:  # (not to be: water is cut off only by a wall)
+            return land
+        kept -= dropped
+    return land
+
+
+def pieces(mask, joined=None):
+    """The pieces of a mask, cells joined along a side as legs go from one to
+    the next, or as `joined` says (see ndimage.label), numbered from 1, and
+    their count."""
+    out = np.empty(mask.shape, np.uint16)
+    try:
+        return out, ndimage.label(mask, joined, output=out)
+    except RuntimeError:  # (too many for two bytes)
+        return ndimage.label(mask, joined)
 
 
 # ------------------------------------------------------------------- areas
@@ -227,10 +485,19 @@ def download_areas():
     ids = {kind: ",".join(str(id) for k, id in PARKS if k == kind) for kind in ("way", "relation")}
     overpass(AREA_FILES / "parks.json", "the parks",
              f'[out:json][timeout:600];(way(id:{ids["way"]});relation(id:{ids["relation"]}););out geom;')
+    # (in bands, each kept when it comes: there are many, and Overpass is often
+    # busy; asking for little time and memory, as it lets in small queries first)
+    (AREA_FILES / "breakwaters").mkdir(exist_ok=True)
+    for left in range(int(west), int(east), BREAKWATER_BAND):
+        right = min(left + BREAKWATER_BAND, east)
+        overpass(AREA_FILES / "breakwaters" / f"{left}.json", f"the breakwaters and groynes from {left} to {right} degrees east",
+                 f'[out:json][timeout:180];way["man_made"~"^(breakwater|groyne)$"]({south},{left},{north},{right});out geom;',
+                 empty=True)
 
 
-def overpass(path, what, query):
-    """Downloads what `query` asks Overpass for to `path`, unless it is there."""
+def overpass(path, what, query, empty=False):
+    """Downloads what `query` asks Overpass for to `path`, unless it is there:
+    if `empty`, even if it is nothing."""
     if path.exists():
         return
     # Overpass is often busy: each server in turn, and again after a while
@@ -242,7 +509,7 @@ def overpass(path, what, query):
                 with urllib.request.urlopen(request, timeout=900) as response:
                     data = response.read()
                 found = json.loads(data)
-                if found.get("elements") and "remark" not in found:  # (a remark tells of a timeout or error)
+                if (found.get("elements") or (empty and "elements" in found)) and "remark" not in found:  # (a remark tells of a timeout or error)
                     path.write_bytes(data)
                     return
                 print(f"  failed: {found.get('remark', 'nothing found')}", flush=True)
@@ -352,10 +619,7 @@ class Areas:
         out = np.zeros((PIXELS, PIXELS), np.uint8)
         if not len(hits):
             return out
-        def to_cells(coords):
-            lon, lat = coords[:, 0], coords[:, 1]
-            return np.column_stack([((lon + 180) / 360 * 2 ** TILE_Z - x) * PIXELS,
-                                    (mercator_y(np.clip(lat, -85.06, 85.06)) * 2 ** TILE_Z - y) * PIXELS])
+        to_cells = in_cells(x, y)
         shapes = [(shapely.transform(self.areas[k][1], to_cells), self.areas[k][0]) for k in hits]
         # (a cell any part of which is in an area is in it; later shapes are drawn over earlier ones)
         return rasterio.features.rasterize(shapes, out_shape=(PIXELS, PIXELS), transform=Affine.identity(),
@@ -425,18 +689,33 @@ def classify(depth):
     return classes
 
 
-def values(x, y, depths, areas):
-    """The value of each finest cell of a tile, rows from the north."""
-    land = land_raster(x, y)
-    if (land == 1).all():
-        return np.full(land.shape, LAND, np.uint8)
+def values(x, y, depths, areas, breakwaters):
+    """The value of each cell of `COAST_Z` on a tile, rows from the north,
+    those it splits into cells of `FINEST_Z`, and their values (see
+    `refined`); or None for a tile that is all land."""
+    polygons = land_polygons(x, y)
+    land = land_raster(x, y, polygons)
+    fine, features = fine_land(x, y, polygons, breakwaters)
+    if fine.all():
+        return None
+    value = classify(depths_of(x, y, land, depths))
+    value[land == 1] = LAND
+    value, split, finer = refined(with_areas(value, areas.raster(x, y)), fine)
+    del fine
+    return without_specks(value, split, finer, features)
+
+
+def depths_of(x, y, land, depths):
+    """The depth of each cell of `COAST_Z` on a tile, rows from the north, or
+    NaN for none, from the depth grid: where `land` is not, if it is to be
+    relied on so close to it."""
     n = 2 ** TILE_Z
     middles = (np.arange(PIXELS) + 0.5) / PIXELS
     lats = latitude((y + middles) / n)
     lons = (x + middles) / n * 360 - 180
     lat_grid, lon_grid = np.meshgrid(lats, lons, indexing="ij")
     elevation, guessed, bare = depths.sample(lat_grid, lon_grid)
-    metres = 40075016.7 * np.cos(np.radians(lat_grid)) / 2 ** FINEST_Z  # (the size of a cell)
+    metres = 40075016.7 * np.cos(np.radians(lat_grid)) / 2 ** COAST_Z  # (the size of a cell)
     ashore = ndimage.distance_transform_edt(land == 0) * metres if (land == 1).any() else np.full(land.shape, np.inf)
     # Up to the drying height the depth grid's land may still be sea, drying;
     # above it, it is no depth. But close to the coast such heights are the
@@ -460,21 +739,85 @@ def values(x, y, depths, areas):
         filled = wanting & (away * metres <= NEAREST)
         elevation[filled] = np.fmin(elevation[rows[filled], columns[filled]], elevation[filled])  # (the rim has none of its own)
     elevation[doubtful & ~filled] = np.nan
-    depth = np.where(np.isnan(elevation), np.nan, np.maximum(-elevation, 0))
-    value = classify(depth)
-    value[land == 1] = LAND
-    return with_areas(value, areas.raster(x, y))
+    return np.where(np.isnan(elevation), np.nan, np.maximum(-elevation, 0))
+
+
+def refined(value, fine):
+    """The values of a tile's cells of `COAST_Z` made to agree with its land in
+    cells of `FINEST_Z`, `fine`; which of them are split into those, where
+    land or water is narrower than `NARROW` of them and the four differ; and
+    the value of each of those: land, or the water of the cell it is in, or
+    of the nearest water if that cell is land.
+
+    A cell whose four are all land is land; one whose four are all water,
+    but whose middle is on land, is water, of the nearest water's value."""
+    n = value.shape[0]
+    lands = fine.reshape(n, 2, n, 2).sum(axis=(1, 3))
+    square = np.ones((NARROW, NARROW), bool)
+    narrow = ((fine == 0) & ~ndimage.binary_opening(fine == 0, square)) | ((fine == 1) & ~ndimage.binary_opening(fine == 1, square))
+    split = (lands > 0) & (lands < 4) & narrow.reshape(n, 2, n, 2).any(axis=(1, 3))
+    value = np.where(lands == 4, LAND, value).astype(np.uint8)
+    water = value
+    if ((value == LAND) & ((lands == 0) | split)).any() and (value != LAND).any():
+        _, (rows, columns) = ndimage.distance_transform_edt(value == LAND, return_indices=True)
+        water = value[rows, columns]
+        value = np.where((lands == 0) & (value == LAND), water, value)
+    finer = np.where(fine == 1, LAND, np.repeat(np.repeat(water, 2, axis=0), 2, axis=1)).astype(np.uint8)
+    return value, split, finer
+
+
+def without_specks(value, split, finer, features):
+    """The values of `refined` with the specks of land made water (see
+    `SPECK`): land in cells of `FINEST_Z`, in those of a split cell, as in
+    `finer`, and in all four of a cell of `COAST_Z` that is land, in pieces
+    joined at a side or a corner. Not those at the tile's edge, which may go
+    on beyond it, nor any with a cell of `features` in it. A speck takes the
+    value of the nearest water; a cell split for it alone is split no more."""
+    n = value.shape[0]
+    wide = lambda cells: np.repeat(np.repeat(cells, 2, axis=0), 2, axis=1)
+    cells = np.where(wide(split), finer, wide(value))  # (the value of each cell of `FINEST_Z`)
+    land = cells == LAND
+    found, count = pieces(land, joined=np.ones((3, 3), bool))
+    if not count or land.all():
+        return value, split, finer
+    small = np.bincount(found.ravel(), minlength=count + 1) <= SPECK
+    small[0] = False
+    for line in (found[0], found[-1], found[:, 0], found[:, -1]):
+        small[np.unique(line)] = False
+    small[np.unique(found[features])] = False
+    if not small.any():
+        return value, split, finer
+    # Each speck takes the nearest water, which is next to it
+    finer = finer.copy()
+    gone = np.zeros(value.shape, bool)
+    for piece, box in enumerate(ndimage.find_objects(found), 1):
+        if box is None or not small[piece]:
+            continue
+        rows, columns = (slice(max(b.start - 1, 0), b.stop + 1) for b in box)
+        speck = found[rows, columns] == piece
+        _, (near_rows, near_columns) = ndimage.distance_transform_edt(land[rows, columns], return_indices=True)
+        finer[rows, columns][speck] = cells[rows, columns][near_rows, near_columns][speck]
+        at = np.nonzero(speck)
+        gone[(at[0] + rows.start) // 2, (at[1] + columns.start) // 2] = True
+    blocks = finer.reshape(n, 2, n, 2)
+    same = (blocks == blocks[:, :1, :, :1]).all(axis=(1, 3))
+    value = np.where(gone & (~split | same), blocks[:, 0, :, 0], value).astype(np.uint8)
+    split = split & ~(gone & same)
+    return value, split, finer
 
 
 # --------------------------------------------------------------- quadtree
 
-def leaves(value, x, y):
-    """The cells of a tile's quadtree, as a dict of (zoom, x, y) to their value.
+def leaves(value, split, finer, x, y):
+    """The cells of a tile's quadtree, as a dict of (zoom, x, y) to their value,
+    from its cells of `COAST_Z`, those of them `split` into cells of
+    `FINEST_Z`, and the values of these, `finer` (see `refined`).
 
     A cell is split while it holds both land and water, or is water coarser
-    than `COARSEST_Z`, or holds water of different classes of depth, or in
-    different areas, above `DEPTH_Z`; at and below that zoom, water takes the
-    class of its shallowest point and the last of the areas any of it is in."""
+    than `COARSEST_Z`, or holds water of different classes of depth above
+    `DEPTH_Z`, or in different areas above `AREA_Z`, or a cell to be split;
+    below those zooms, water takes the class of its shallowest point and the
+    last of the areas any of it is in."""
     land = value == LAND
     depth, area = parts(value)
     found = {}
@@ -482,20 +825,27 @@ def leaves(value, x, y):
     def walk(z, cx, cy, r0, c0, size):
         block = value[r0:r0 + size, c0:c0 + size]
         lands = land[r0:r0 + size, c0:c0 + size]
-        if lands.all():
+        if split[r0:r0 + size, c0:c0 + size].any():
+            if z == COAST_Z:
+                for dy in (0, 1):
+                    for dx in (0, 1):
+                        found[(z + 1, 2 * cx + dx, 2 * cy + dy)] = int(finer[2 * r0 + dy, 2 * c0 + dx])
+                return
+        elif lands.all():
             found[(z, cx, cy)] = LAND
             return
-        if z >= COARSEST_Z:
+        elif z >= COARSEST_Z:
             if not lands.any():
                 if (block == block[0, 0]).all():
                     found[(z, cx, cy)] = int(block[0, 0])
                     return
-                if z >= DEPTH_Z:
+                areas = area[r0:r0 + size, c0:c0 + size]
+                if z >= DEPTH_Z and (z >= AREA_Z or (areas == areas[0, 0]).all()):
                     lowest = depth[r0:r0 + size, c0:c0 + size].min()
-                    last = area[r0:r0 + size, c0:c0 + size].max()
+                    last = areas.max()
                     found[(z, cx, cy)] = int(with_areas(np.array([lowest], np.uint8), np.array([last], np.uint8))[0])
                     return
-            if z == FINEST_Z:
+            if z == COAST_Z:
                 found[(z, cx, cy)] = int(block[0, 0])
                 return
         half = size // 2
@@ -562,15 +912,17 @@ def encode(cells, x, y):
 
 # ------------------------------------------------------------------- main
 
-# Each process's own reader of the depth grid, and the areas
+# Each process's own reader of the depth grid, the areas and the breakwaters
 _depths = None
 _areas = None
+_breakwaters = None
 
 
 def _start():
-    global _depths, _areas
+    global _depths, _areas, _breakwaters
     _depths = Depths()
     _areas = Areas()
+    _breakwaters = Breakwaters()
 
 
 def stage_file(x, y):
@@ -586,11 +938,11 @@ def cells_of(tile):
     path = stage_file(x, y)
     if path.exists():
         return path.stat().st_size > 0
-    value = values(x, y, _depths, _areas)
-    if (value == LAND).all():
+    got = values(x, y, _depths, _areas, _breakwaters)
+    if got is None or ((got[0] == LAND).all() and not got[1].any()):
         path.write_bytes(b"")
         return False
-    found = leaves(value, x, y)
+    found = leaves(*got, x, y)
     keys = np.array(list(found), dtype=np.uint32).reshape(-1, 3)
     unfinished = path.with_suffix(".tmp.npz")
     np.savez(unfinished, cells=keys, values=np.array(list(found.values()), dtype=np.uint8))
@@ -651,7 +1003,7 @@ def main():
             if k % 25 == 0 or k == len(kept):
                 print(f"graded and written: {k}/{len(kept)} tiles, {time.time() - started:.0f} s", flush=True)
     index = {
-        "zoom": TILE_Z, "coarsest": COARSEST_Z, "finest": FINEST_Z, "depthZoom": DEPTH_Z,
+        "zoom": TILE_Z, "coarsest": COARSEST_Z, "finest": FINEST_Z, "coast": COAST_Z, "depthZoom": DEPTH_Z, "areaZoom": AREA_Z,
         "depths": DEPTHS, "land": LAND, "unknown": UNKNOWN, "split": SPLIT, "areas": AREAS, "areaShift": AREA_SHIFT,
         "region": region, "tiles": [f"{x}/{y}" for x, y in sorted(kept)],
     }
