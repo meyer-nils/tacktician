@@ -1183,7 +1183,7 @@ function chartWind(keepTrails = false) {
   flow.u = new Float32Array(flow.columns * flow.rows).fill(NaN);
   flow.v = new Float32Array(flow.columns * flow.rows).fill(NaN);
   if (waves) flow.strength = new Float32Array(flow.columns * flow.rows).fill(NaN);
-  const read = waves ? reader("waves", WAVE_SERIES) : reader(flowKind());
+  const read = waves ? reader("waves", SEA_SERIES) : reader(flowKind());
   for (let row = 0, cell = 0; row < flow.rows; row++) {
     for (let column = 0; column < flow.columns; column++, cell++) {
       const at = map.containerPointToLatLng([column * FLOW_STEP, row * FLOW_STEP]);
@@ -1193,10 +1193,13 @@ function chartWind(keepTrails = false) {
         [flow.u[cell], flow.v[cell]] = here;
         continue;
       }
-      // The way the waves run, at the speed of their period; none where the
-      // forecast's points about have them running ways far apart
-      const [height, period, u, v] = here, way = Math.hypot(u, v);
-      if (!(way > height / 2)) continue;
+      // The way the waves run, at the speed of their period: of the wind's
+      // sea or the swell, whichever is higher, where the forecast tells them
+      // apart, since the two together run no one way. None where the
+      // forecast's points about have them running ways far apart.
+      const [height] = here, apart = here[4] === here[4], swell = apart && here[8] > here[4];
+      const [high, period, u, v] = here.slice(swell ? 8 : apart ? 4 : 0), way = Math.hypot(u, v);
+      if (!(way > high / 2)) continue;
       const knots = WAVE_KNOTS * (period === period ? period : WAVE_PERIOD);
       flow.u[cell] = (u / way) * knots;
       flow.v[cell] = (v / way) * knots;
