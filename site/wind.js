@@ -106,8 +106,9 @@ const SOURCES = {
   },
   current: {
     address: "https://marine-api.open-meteo.com/v1/marine",
-    // (with the waves: a request counts as one call up to ten variables)
-    query: { hourly: "ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period" },
+    // (with the waves, and of them the wind's sea and the swell apart: a
+    // request counts as one call up to ten variables, as these are)
+    query: { hourly: "ocean_current_velocity,ocean_current_direction,wave_height,wave_direction,wave_period,wind_wave_height,wind_wave_direction,wind_wave_period,swell_wave_direction,swell_wave_period" },
     speed: "ocean_current_velocity",
     direction: "ocean_current_direction",
     knots: 1 / 1.852, // given in km/h
@@ -230,27 +231,47 @@ function read(payload, lats, lons, source, speedName, directionName, model) {
 // as `height`, their mean period in seconds as `period`, and the height as a
 // flow towards where they run, eastward and northward, as `u` and `v`. Each
 // is NaN where the service has none, as ashore, so that it is not read as a
-// calm sea.
+// calm sea. Where the service tells the wind's sea from the swell, the two
+// are given apart in the same way, as `windHeight`, `windPeriod`, `windU` and
+// `windV`, and `swellHeight`, `swellPeriod`, `swellU` and `swellV`: the
+// swell's height is what is left of the waves' beside the wind's sea, as
+// their energies add. Elsewhere those are NaN.
 export function readWaves(payload, { start, hours, lats, lons }) {
   const frame = payload.length, size = hours.length * frame;
-  const height = new Float32Array(size).fill(NaN), period = new Float32Array(size).fill(NaN);
-  const u = new Float32Array(size).fill(NaN), v = new Float32Array(size).fill(NaN);
+  const series = () => new Float32Array(size).fill(NaN);
+  const height = series(), period = series(), u = series(), v = series();
+  const windHeight = series(), windPeriod = series(), windU = series(), windV = series();
+  const swellHeight = series(), swellPeriod = series(), swellU = series(), swellV = series();
+  // (waves come from the direction given, as the wind does, and run the other way)
+  const run = (east, north, at, metres, from) => {
+    if (from == null) return;
+    const bearing = (from * Math.PI) / 180;
+    east[at] = -metres * Math.sin(bearing);
+    north[at] = -metres * Math.cos(bearing);
+  };
   payload.forEach(({ hourly }, p) => {
     const { wave_height: heights, wave_direction: directions, wave_period: periods } = hourly;
     if (!heights) return;
+    const { wind_wave_height: seas, wind_wave_direction: seaFrom, wind_wave_period: seaPeriods } = hourly;
+    const { swell_wave_direction: swellFrom, swell_wave_period: swellPeriods } = hourly;
     for (let t = 0; t < hours.length; t++) {
       const at = t * frame + p, metres = heights[t];
       if (metres == null) continue;
       height[at] = metres;
       period[at] = periods?.[t] ?? NaN;
-      if (directions?.[t] == null) continue;
-      // (they come from the direction given, as the wind does, and run the other way)
-      const bearing = (directions[t] * Math.PI) / 180;
-      u[at] = -metres * Math.sin(bearing);
-      v[at] = -metres * Math.cos(bearing);
+      run(u, v, at, metres, directions?.[t]);
+      const sea = seas?.[t];
+      if (sea == null) continue;
+      windHeight[at] = sea;
+      windPeriod[at] = seaPeriods?.[t] ?? NaN;
+      run(windU, windV, at, sea, seaFrom?.[t]);
+      const swell = Math.sqrt(Math.max(metres * metres - sea * sea, 0));
+      swellHeight[at] = swell;
+      swellPeriod[at] = swellPeriods?.[t] ?? NaN;
+      run(swellU, swellV, at, swell, swellFrom?.[t]);
     }
   });
-  return { start, hours, lats, lons, height, period, u, v };
+  return { start, hours, lats, lons, height, period, u, v, windHeight, windPeriod, windU, windV, swellHeight, swellPeriod, swellU, swellV };
 }
 
 // A reading of a forecast `field` at a `time` in milliseconds: called with a

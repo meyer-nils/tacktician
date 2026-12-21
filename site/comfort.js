@@ -58,38 +58,44 @@ export function windDiscomfort({ tws, twa, speed }) {
   return clamp((apparent - EASY) / (HARD - EASY));
 }
 
-// What the sea takes: waves of a significant `height` in metres and a
+// The height waves are felt as, in metres: of a significant `height` and a
 // `period` in seconds (not known: as steep as a wind sea), coming from
 // `angle` degrees off the bow (not known: from ahead), over a `current` of
-// so many knots the way they run (against them: negative), on a boat of
-// `length` metres, `motoring` or not
-export function seaDiscomfort({ height, period = NaN, angle = NaN, current = 0, length = 0, motoring = false }) {
+// so many knots the way they run (against them: negative), `motoring` or not
+function felt({ height, period = NaN, angle = NaN, current = 0 }, motoring) {
   const [higher, longer] = period > 0 && current ? onCurrent(period, current) : [1, 1];
   const met = height * higher;
   const steepness = period > 0 ? met / (1.56 * period * period * longer) : STEEP;
   const steep = Math.min(Math.max(steepness / STEEP, SWELL), CHOP);
-  const from = share(motoring ? MOTORING : SAILING, angle === angle ? Math.min(Math.abs(angle), 180) : 0);
-  const boat = length > 0 ? length : LENGTH;
-  return clamp((met * steep * from - SMALL * boat) / ((HIGH - SMALL) * boat));
+  return met * steep * share(motoring ? MOTORING : SAILING, angle === angle ? Math.min(Math.abs(angle), 180) : 0);
 }
 
-// The comfort of a passage, from what it meets at moments evenly apart in
-// time: each `{ tws, twa, speed, motoring }` with, where the waves are known,
-// `sea: { height, period, angle, current }`; on a boat of `length` metres. Gives
-// `{ comfort, least, most, seas }`: the comfort over the passage, and at its
-// worst and its best moment, each from 0 to 100, and the share of the
-// moments with waves known (elsewhere the wind alone is rated).
+// What the sea takes: waves of a `height`, `period`, `angle` and `current`
+// as above, on a boat of `length` metres, `motoring` or not. Where the
+// wind's sea is told from the swell, these are the wind's sea, and `swell`
+// the swell, with its own `height`, `period`, `angle` and `current`: the two
+// are felt together as their energies add.
+export function seaDiscomfort({ swell = null, length = 0, motoring = false, ...waves }) {
+  const boat = length > 0 ? length : LENGTH;
+  const all = Math.hypot(felt(waves, motoring), swell ? felt(swell, motoring) : 0);
+  return clamp((all - SMALL * boat) / ((HIGH - SMALL) * boat));
+}
+
+// The comfort at a moment, from 0 to 100: of `{ tws, twa, speed, motoring }`
+// with, where the waves are known, `sea: { height, period, angle, current }`,
+// and in it the `swell` alike where it is told from the wind's sea (see
+// `seaDiscomfort`); on a boat of `length` metres. Without the waves, the
+// wind alone is rated.
+export function comfort(moment, length = 0) {
+  const wind = windDiscomfort(moment);
+  const sea = moment.sea ? seaDiscomfort({ ...moment.sea, length, motoring: Boolean(moment.motoring) }) : 0;
+  return 100 * (1 - wind) * (1 - sea);
+}
+
+// The comfort of a passage, from such moments evenly apart in time along
+// it. Gives `{ least, most, seas }`: the comfort at its worst and its best
+// moment, and the share of the moments with waves known.
 export function rate(moments, length = 0) {
-  let sum = 0, worst = 0, best = 1, known = 0;
-  for (const moment of moments) {
-    const wind = windDiscomfort(moment);
-    const sea = moment.sea ? seaDiscomfort({ ...moment.sea, length, motoring: Boolean(moment.motoring) }) : 0;
-    if (moment.sea) known++;
-    const taken = 1 - (1 - wind) * (1 - sea);
-    sum += taken;
-    worst = Math.max(worst, taken);
-    best = Math.min(best, taken);
-  }
-  const n = moments.length || 1;
-  return { comfort: 100 * (1 - sum / n), least: 100 * (1 - worst), most: 100 * (1 - (moments.length ? best : 0)), seas: known / n };
+  const each = moments.map((moment) => comfort(moment, length));
+  return { least: Math.min(...each), most: Math.max(...each), seas: moments.filter(({ sea }) => sea).length / moments.length };
 }

@@ -2,7 +2,7 @@
 // Open this folder's page in a browser to run them.
 
 import { Polar } from "../polar.js";
-import { onCurrent, rate, seaDiscomfort, windDiscomfort } from "../comfort.js";
+import { comfort, onCurrent, rate, seaDiscomfort, windDiscomfort } from "../comfort.js";
 import { distance, Helm, join, region, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { decode, latitude, mercator, readLinks } from "../mesh.js";
@@ -599,6 +599,15 @@ const tests = {
     check(shared === 1, "the middle is not well inside");
     check(Number.isNaN(readAt(waves, start, ["height"])(1, 1)[0]), "waves read ashore");
     check(readAt(waves, start, ["height"])(1.5, 0.5) === null, "waves read outside the field");
+    // The wind's sea and the swell apart, where the service tells them: the
+    // swell's height what is left of the waves' beside the wind's sea
+    check(Number.isNaN(waves.windHeight[0]) && Number.isNaN(waves.swellHeight[0]), "a wind sea where the service has none");
+    const both = { hourly: { ...at([[5, 5], [270, 270], [6, 6]]), wind_wave_height: [3, null], wind_wave_direction: [0, null], wind_wave_period: [4, null], swell_wave_direction: [90, 90], swell_wave_period: [11, 11] } };
+    const apart = readWaves([both], { start, hours: [0, 1], lats: [0], lons: [0] });
+    check(apart.windHeight[0] === 3 && apart.windPeriod[0] === 4 && Math.abs(apart.windV[0] + 3) < 1e-6, "the wind's sea is not read");
+    near(apart.swellHeight[0], 4, 1e-6, "the swell's height");
+    check(apart.swellPeriod[0] === 11 && Math.abs(apart.swellU[0] + 4) < 1e-6, "the swell does not run west from the east");
+    check(apart.height[1] === 5 && Number.isNaN(apart.windHeight[1]) && Number.isNaN(apart.swellHeight[1]), "an hour without the wind's sea");
     // and a field with every point known reads as it did, straight between them
     const wind = steady(90, 10), [u] = readAt(wind, wind.start + 3600000)(-2, 3);
     near(u, -10, 1e-6, "the wind's eastward part");
@@ -637,18 +646,26 @@ const tests = {
     const tide = (current) => seaDiscomfort({ height: 1.1, period: 4.5, angle: 45, length: 10, current });
     check(tide(-1.9) > 2 * tide(0) && tide(1.9) < tide(0), `wind against tide: ${tide(-1.9)}, none: ${tide(0)}, with it: ${tide(1.9)}`);
     check(seaDiscomfort({ height: 2, length: 10, current: -2 }) === seaDiscomfort({ height: 2, length: 10 }), "waves of no known period change with the current");
+    // The wind's sea and the swell apart: a chop on a long swell counts for
+    // more than the two as one sea of their mean period, and the two are
+    // felt together as their energies add
+    const chop = { height: 1, period: 3.5, angle: 0, length: 10 }, swell = { height: 1.5, period: 10, angle: 90 };
+    check(seaDiscomfort({ ...chop, swell }) > seaDiscomfort({ height: Math.hypot(1, 1.5), period: 7, angle: 45, length: 10 }), "a chop on a swell counts as one long sea");
+    check(seaDiscomfort({ ...chop, swell }) > seaDiscomfort(chop) && seaDiscomfort({ ...chop, swell: { height: 0 } }) === seaDiscomfort(chop), "the swell does not add to the wind's sea");
+    near(seaDiscomfort({ height: 0, length: 10, swell: { ...swell, height: 3 } }), seaDiscomfort({ ...swell, height: 3, length: 10 }), 1e-9, "a swell alone");
     near(seaDiscomfort({ height: 2, length: 10 }), seaDiscomfort({ height: 2, period: Math.sqrt(2 / (1.56 * 0.04)), angle: 0, length: 10 }), 1e-9, "waves of no known period and direction");
 
-    // A passage: half of it easy, half in a hard sea
+    // A moment, and a passage: half of it easy, half in a hard sea
     const easy = { tws: 10, twa: 90, speed: 6, motoring: false, sea: { height: 0.3, period: 4, angle: 90 } };
     const hard = { ...easy, sea: { height: 4, period: 6, angle: 0 } };
+    check(comfort(easy, 10) === 100 && comfort(hard, 10) === 0, "a moment's comfort");
     const all = rate([easy, easy, hard, hard], 10);
-    check(rate([easy, easy], 10).comfort === 100, "an easy passage is not wholly comfortable");
-    near(all.comfort, 50, 1e-9, "comfort over the passage");
     check(all.least === 0 && all.most === 100 && all.seas === 1, "its worst and its best moment, or the waves known");
     // without waves known, the wind alone is rated
-    const blind = rate([{ ...easy, sea: null }, { tws: 25, twa: 50, speed: 6, sea: null }]);
-    check(blind.seas === 0 && blind.comfort < 100 && blind.comfort > 50, `by the wind alone: ${blind.comfort}`);
+    const windy = { tws: 25, twa: 50, speed: 6, sea: null };
+    near(comfort(windy), 100 * (1 - windDiscomfort(windy)), 1e-9, "by the wind alone");
+    const blind = rate([{ ...easy, sea: null }, windy]);
+    check(blind.seas === 0 && blind.most === 100 && blind.least < 50 && blind.least > 20, `by the wind alone: ${blind.least}`);
   },
 
   "a gap in the wind is filled, not read as a calm"() {
