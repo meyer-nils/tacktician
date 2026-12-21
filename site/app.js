@@ -2303,9 +2303,9 @@ $("optimize").onclick = () => (state.departures?.busy ? stopOptimize() : runOpti
 // A route with its comfort (see `comfortOf`), worked out once
 const rated = (route) => Object.assign(route, { comfort: comfortOf(route) });
 // Whether a passage is more comfortable than another: at its worst moment,
-// by a point at least, or else as much at its best
+// or else at its best, each to a point, as they are told
 const easier = (a, b) => {
-  const [least, most] = [a.least - b.least, a.most - b.most].map(Math.round);
+  const [least, most] = [Math.round(a.least) - Math.round(b.least), Math.round(a.most) - Math.round(b.most)];
   return least > 0 || (least === 0 && most > 0);
 };
 

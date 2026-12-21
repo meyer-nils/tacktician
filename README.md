@@ -38,6 +38,12 @@ boat will be and what it will meet: the map can show the wind, the waves, the
 current and more along the way. On a larger screen, instruments show what the
 boat's own would read at each moment.
 
+Among the passage's figures is its comfort, as a range from its worst moment
+to its best. It rates the wind you feel on board and the waves, by how high
+they are for a boat of your length, how steep they are and where they come
+from. At 100 % the wind is light and the sea flat. The route is still the
+quickest one, and the comfort tells you how it will feel.
+
 <p align="center"><img src="site/about-timeline.png" width="816" alt="The timeline: the passage played to mid-way, with what the map shows, the buttons for best departure, ensemble, GPX and share, and the passage's duration, arrival, distance, wind, waves and tacks"></p>
 
 <p align="center"><img src="site/about-instruments.png" width="372" alt="The instruments mid-passage: speed, heading, true and apparent wind, current, waves and depth, with the boat's point of sail marked on its polar"></p>
