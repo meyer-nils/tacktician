@@ -2195,8 +2195,10 @@ function fitEnsemble() {
 // The departures tried for the quickest passage: so many hours apart, up to
 // so many before and after the one chosen
 const OPTIMIZE_STEP = 3, OPTIMIZE_REACH = 12;
-// The line of the quickest of them, in the accent colour
+// The line of the quickest of them, in the accent colour, and of the most
+// comfortable, in green
 const QUICKEST = { color: "#0b5fa5", weight: 3, opacity: 0.9 };
+const EASIEST = { color: "#1a7f5a", weight: 3, opacity: 0.9 };
 
 // The button is there for a finished plan; under way it counts the
 // departures tried, and stops at a click
@@ -2224,7 +2226,8 @@ function clearDepartures() {
 }
 
 // Routes the finished plan again for departures around the one chosen, and
-// shows each route as it is found, the quickest passage highlighted. They do
+// shows each route as it is found, the quickest passage and the most
+// comfortable highlighted. They do
 // not set out with the route on show, so no boat sails them along the
 // timeline, and the wind on the map is not theirs: pointed at, a route says
 // when it leaves; clicked, the departure goes there and the route is planned
@@ -2247,7 +2250,7 @@ async function runOptimize() {
   }
   // `chosen` is the departure on show routed again, to be timed as the others
   // are; `tapped` the route a finger last tapped once
-  const run = state.departures = { busy: true, done: 0, total: values.length, chosen: null, options: [], quickest: null, tapped: null };
+  const run = state.departures = { busy: true, done: 0, total: values.length, chosen: null, options: [], quickest: null, easiest: null, tapped: null };
   fitOptimize();
   const live = () => state.departures === run && run.busy;
   try {
@@ -2265,9 +2268,9 @@ async function runOptimize() {
       if (!live()) return;
       run.done++;
       if (legs) {
-        if (value === chosen) run.chosen = whole(legs);
+        if (value === chosen) run.chosen = rated(whole(legs));
         else run.options.push(drawDeparture(legs, value));
-        markQuickest(run);
+        markBest(run);
       }
       fitOptimize();
     }));
@@ -2284,21 +2287,39 @@ async function runOptimize() {
   // What came of it, after what the plan itself had to say
   const within = `within ${OPTIMIZE_REACH} hours`, pick = "Pick a route on the map to leave then.";
   if (!run.options.length) return sayPlan(`No other departure ${within} finds a way.`);
-  const best = run.quickest?.route.summary;
-  if (!best) return sayPlan(`No departure ${within} makes a quicker passage. ${pick}`);
-  const gain = run.chosen ? `, ${span(run.chosen.summary.hours - best.hours)} quicker` : "";
-  sayPlan(`Leaving ${shortClock.format(new Date(best.depart))} makes the quickest passage${gain}: the highlighted route. ${pick}`);
+  const best = run.quickest?.route.summary, easy = run.easiest?.route;
+  if (!best && !easy) return sayPlan(`No departure ${within} makes a quicker or a more comfortable passage. ${pick}`);
+  const leaving = ({ depart }) => `Leaving ${shortClock.format(new Date(depart))}`;
+  const gain = run.chosen ? `, ${span(run.chosen.summary.hours - best?.hours)} quicker` : "";
+  const ease = `comfort ${easy && comfortRange(easy.comfort)}${run.chosen ? ` against ${comfortRange(run.chosen.comfort)}` : ""}`;
+  sayPlan((run.quickest && run.quickest === run.easiest
+    ? `${leaving(best)} makes the quickest passage${gain}, and the most comfortable, ${ease}: the route in blue.`
+    : [best && `${leaving(best)} makes the quickest passage${gain}: the route in blue.`,
+      easy && `${leaving(easy.summary)} makes the most comfortable, ${ease}: the route in green.`].filter(Boolean).join(" ")) + ` ${pick}`);
 }
 
 $("optimize").onclick = () => (state.departures?.busy ? stopOptimize() : runOptimize());
 
+// A route with its comfort (see `comfortOf`), worked out once
+const rated = (route) => Object.assign(route, { comfort: comfortOf(route) });
+// Whether a passage is more comfortable than another: at its worst moment,
+// by a point at least, or else as much at its best
+const easier = (a, b) => {
+  const [least, most] = [a.least - b.least, a.most - b.most].map(Math.round);
+  return least > 0 || (least === 0 && most > 0);
+};
+
 // Highlights the quickest passage of the other departures, unless the one on
-// show is as quick, to a minute
-function markQuickest(run) {
+// show is as quick, to a minute, and the most comfortable, unless the one on
+// show is as comfortable
+function markBest(run) {
   const own = run.chosen?.summary.hours ?? Infinity;
   const best = run.options.reduce((a, b) => (!a || b.route.summary.hours < a.route.summary.hours ? b : a), null);
   run.quickest = best && best.route.summary.hours < own - 1 / 60 ? best : null;
+  const easy = run.options.reduce((a, b) => (!a || easier(b.route.comfort, a.route.comfort) ? b : a), null);
+  run.easiest = easy && (!run.chosen || easier(easy.route.comfort, run.chosen.comfort)) ? easy : null;
   for (const option of run.options) option.quieten();
+  run.easiest?.line.bringToFront();
   run.quickest?.line.bringToFront();
 }
 
@@ -2308,19 +2329,22 @@ let pointer = "mouse";
 addEventListener("pointerdown", (event) => (pointer = event.pointerType), true);
 
 // Another departure's route on the map: a thin line like an ensemble's, the
-// quickest in the accent colour. Pointed at, it says when it leaves and
-// arrives; clicked, it is taken. A finger's first tap does what pointing
+// quickest in the accent colour and the most comfortable in green. Pointed
+// at, it says when it leaves and arrives, and how comfortable it is;
+// clicked, it is taken. A finger's first tap does what pointing
 // does, and a second on the same route what a click does.
 function drawDeparture(legs, value) {
-  const run = state.departures, route = whole(legs), s = route.summary;
+  const run = state.departures, route = rated(whole(legs)), s = route.summary;
   const [line, reach] = thinLine(route, departLayer);
   const option = { route, legs, value, line };
-  const style = () => (run.quickest === option ? QUICKEST : FAN_QUIET);
+  const style = () => (run.quickest === option ? QUICKEST : run.easiest === option ? EASIEST : FAN_QUIET);
   option.quieten = () => line.setStyle(style());
   reach.bindTooltip(() =>
     `Leaves ${shortClock.format(new Date(s.depart))} · arrives ${shortClock.format(new Date(s.arrive))} · ${span(s.hours)}` +
     (s.motorHours > 0 ? ` · ${span(s.motorHours)} under motor` : "") +
+    ` · comfort ${comfortRange(route.comfort)}` +
     (run.quickest === option ? " · quickest" : "") +
+    (run.easiest === option ? " · most comfortable" : "") +
     (pointer === "touch" ? "<br>Tap again to leave then" : ""), { sticky: true });
   const highlight = () => {
     for (const other of run.options) other.quieten();

@@ -44,8 +44,9 @@ boat's own would read at each moment.
 
 Not sure when to leave? **Best departure** plans the same passage leaving
 every three hours, up to twelve hours earlier or later, and highlights the
-quickest. Point at any of the routes to see when it leaves and arrives, and
-click it to make that your departure.
+quickest and the most comfortable. Point at any of the routes to see when it
+leaves and arrives and how comfortable it is, and click it to make that your
+departure.
 
 <p align="center"><img src="site/about-best-departure.jpg" width="845" alt="Best departure on the map: the routes of the other departures in grey, and the quickest in blue, its tooltip saying it leaves on Sunday at 7 AM and takes 3 hours 16 minutes"></p>
 
