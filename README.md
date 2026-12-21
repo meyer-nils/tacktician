@@ -131,6 +131,10 @@ Every push to `main` runs the tests and, if they pass, publishes the site.
 
 ## Data
 
+The site credits these on its [Data sources](https://tacktician.app/data.html)
+page (`site/data.html`), which the map's credit line links to. Keep the two in
+step.
+
 - **Polars:** ORC certificates collected by
   [jieter/orc-data](https://github.com/jieter/orc-data) (MIT, © Jan Pieter
   Waagmeester; notice kept in `site/data/LICENSE-orc-data.txt`)

@@ -7,6 +7,7 @@
 - Comfort, among the route's figures: how easy the passage is on the crew, from the wind felt on board and the waves, by their height against the boat's length, their steepness and where they come from, the wind's sea and the swell each for itself where the forecast tells them apart; waves that run against the current count as higher and steeper, as a wind against the tide makes them. It is given as a range, from the passage's worst moment to its best. Comfort on the timeline's switch colours the route by it and charts it along the passage. The route is still the quickest: the rating only tells how it feels. Best departure tells each passage's comfort too, and highlights the most comfortable in green beside the quickest in blue.
 
 ### Changed
+- A Data sources page credits everything Tacktician is built on and names its terms. The line at the foot of the map links to it, and now only credits the map itself.
 - Comfort takes the place of Traffic on the timeline's switch: the map no longer shows the shipping.
 - The waves' crests on the map run with the wind's sea or the swell, whichever is higher, where the forecast tells them apart, and no longer between the two.
 - The engine is always allowed near A and B only where they lie within half a mile of land, as in and out of a harbour. Out at sea they are as a waypoint: the boat motors there only in a wind too light to sail.

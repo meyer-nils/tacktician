@@ -187,15 +187,9 @@ map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18,
   className: "basemap",
-  // Every source a route draws on is credited whether or not it is drawn:
-  // the coastline, wind, currents and depth all go into each route
-  attribution: [
-    '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>',
-    'weather: <a href="https://open-meteo.com">Open-Meteo.com</a>',
-    'search: <a href="https://photon.komoot.io">Photon</a>',
-    'depth: <a href="https://emodnet.ec.europa.eu/en/bathymetry">EMODnet</a>, <a href="https://www.ncei.noaa.gov/products/etopo-global-relief-model">NOAA NCEI</a>',
-  ].join(" · "),
+  // The map's own credit, and a link to the page that credits every source
+  // a route draws on, and names its terms
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="data.html">Data sources</a>',
 }).addTo(map);
 
 // Above the base map: our shading by depth or by the strength of the wind or
@@ -208,7 +202,6 @@ for (const [name, level] of [["depth", 250], ["shade", 255], ["seamarks", 260], 
 const seamarks = L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", {
   maxZoom: 18,
   pane: "seamarks",
-  attribution: '© <a href="https://www.openseamap.org">OpenSeaMap</a> contributors',
 });
 // The colours of EMODnet's chart and the depths in metres they stand for, as
 // the legend shows them; below 2000 m the chart darkens on to navy at 3500 m
