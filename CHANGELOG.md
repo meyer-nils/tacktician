@@ -11,6 +11,7 @@
 - Comfort takes the place of Traffic on the timeline's switch: the map no longer shows the shipping.
 - The waves' crests on the map run with the wind's sea or the swell, whichever is higher, where the forecast tells them apart, and no longer between the two.
 - The engine is always allowed near A and B only where they lie within half a mile of land, as in and out of a harbour. Out at sea they are as a waypoint: the boat motors there only in a wind too light to sail.
+- The route no longer keeps out of areas of restricted entry unless that is ticked under "Keep out of", where the kinds kept out of by default now come first. A choice made before stays as it was.
 
 ### Fixed
 - Routes no longer cross breakwaters and groynes, which OpenStreetMap's coastline leaves out, as the one at Pula did. Where one would close a harbour's narrow entrance on the mesh, it is left out, so the harbour can still be reached.

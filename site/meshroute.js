@@ -22,9 +22,10 @@ const SHARE = 80; // cells of water are no larger than the passage over this,
 const SHORT = 100, SHORT_SHARE = 160; // or for a passage of up to so many miles, over this: finer, where that is soon searched
 const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
 // The kinds of area at sea the router keeps out of unless told otherwise (see
-// scripts/build_mesh.py): not those closed only at times, nor anchorages,
-// which often lie along the way into a harbour
-export const AVOID = ["restricted_entry", "structure", "no_entry"];
+// scripts/build_mesh.py): not those of restricted entry, which a boat often
+// may sail through, nor those closed only at times, nor anchorages, which
+// often lie along the way into a harbour
+export const AVOID = ["structure", "no_entry"];
 export const HARBOUR = 0.5; // nautical miles from a harbour, as A and B close to land, within which a boat with an engine may always motor: and from land, for them to be harbours
 
 const radians = (degrees) => (degrees * Math.PI) / 180;

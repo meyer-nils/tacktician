@@ -385,7 +385,7 @@ const tests = {
     const mesh = testMesh((lon, lat) => (shut(lon, lat) ? inArea(5, DEEP) : next(lon, lat) ? inArea(3, DEEP) : DEEP), 15,
       { tiles: tilesOver(bbox), coarsest: 11, areas: ["closed_at_times", "anchorage", "restricted_entry", "structure", "no_entry"] });
     const plan = (from, to) => {
-      const found = planOnMesh({ start: from, end: to, depart: DEPART, mesh, bbox, wind: steady(0), polar });
+      const found = planOnMesh({ start: from, end: to, depart: DEPART, mesh, bbox, wind: steady(0), polar, avoid: [...AVOID, "restricted_entry"] });
       return found.polish() ?? found;
     };
     const found = plan(START, end);
