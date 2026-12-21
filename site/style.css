@@ -437,6 +437,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 /* The height of the waves where the boat is */
 #trace.waves .line { stroke: #2c5d8a; }
 #trace.waves .with { fill: #4f8cc0; fill-opacity: 0.25; }
+/* The comfort where the boat is */
+#trace.comfort .line { stroke: #1f7f72; }
+#trace.comfort .with { fill: #2f9e8f; fill-opacity: 0.25; }
 /* The sun's altitude where the boat is: day above the line, night below */
 #trace.daylight .line { stroke: #8a6a12; }
 #trace.daylight .with { fill: #f2c14e; fill-opacity: 0.4; }

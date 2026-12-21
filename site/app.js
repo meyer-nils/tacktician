@@ -1,4 +1,4 @@
-import { rate } from "./comfort.js";
+import { comfort, rate } from "./comfort.js";
 import { chartTile } from "./depth.js";
 import { mercator, meshIndex, meshOver } from "./mesh.js";
 import { toGpx } from "./gpx.js";
@@ -16,6 +16,10 @@ const SVG = "http://www.w3.org/2000/svg";
 const SPEED_RAMP = ["#a5d8c8", "#3aa99a", "#1f77a8", "#1b2a6b"];
 const SPEED_STEPS = [0, 2, 4, 6, 8, 10]; // knots, evenly along the ramp; faster has its last colour
 const MOTOR_COLOR = "#c2410c"; // the route where the boat motors
+// The route's colours by its comfort, from none of it to all, and the
+// percentages along them
+const COMFORT_RAMP = ["#9a1701", "#dc391b", "#eca01b", "#8fbf6a", "#2f9e8f"];
+const COMFORT_STEPS = [0, 25, 50, 75, 100];
 const PLAYBACK_SECONDS = 12;
 
 const saved = JSON.parse(localStorage.getItem("tacktician") || "{}");
@@ -65,8 +69,8 @@ const state = {
   routeCurrent: null, // and the currents
   // What the map and the chart over the timeline show: by default the wind as
   // particles alone and no chart, or the wind, the current, the waves, the
-  // depth, the shipping or the daylight in full
-  show: ["wind", "current", "waves", "depth", "traffic", "daylight"].includes(saved.show) ? saved.show : "default",
+  // depth, the comfort or the daylight in full
+  show: ["wind", "current", "waves", "depth", "comfort", "daylight"].includes(saved.show) ? saved.show : "default",
   flowLand: null, // the land in view, to keep the currents off it
   flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
@@ -196,7 +200,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 // Above the base map: our shading by depth or by the strength of the wind or
 // the current, then OpenSeaMap's buoys and lights, then the animation
-for (const [name, level] of [["depth", 250], ["traffic", 252], ["shade", 255], ["seamarks", 260], ["wind", 300]]) {
+for (const [name, level] of [["depth", 250], ["shade", 255], ["seamarks", 260], ["wind", 300]]) {
   const pane = map.createPane(name);
   pane.style.zIndex = level;
   pane.style.pointerEvents = "none";
@@ -227,40 +231,21 @@ const depthLayer = L.layerGroup([
   }),
 ]);
 
-// The shipping: where ships that a yacht keeps clear of (cargo, tankers,
-// passenger ships and fast ferries) have been, as EMODnet Human Activities
-// maps it from a year of AIS, in hours spent in each square kilometre in an
-// average month; its latest year, by default. It draws its own picture of
-// each tile, so above zoom 10, where its 1 km grid is coarser than the
-// pixels, Leaflet enlarges those of zoom 10 rather than asking for more.
-const TRAFFIC_COLORS = ["#1e988e", "#00d918", "#fdfe1f", "#eca01b", "#dc391b", "#9a1701"];
-const TRAFFIC_STEPS = [0.5, 2, 5, 10, 20, "100+"];
-map.getPane("traffic").style.opacity = 0.7;
-const trafficLayer = L.tileLayer.wms("https://ows.emodnet-humanactivities.eu/wms", {
-  layers: ["06", "08", "09", "10"].map((type) => `emodnet:vesseldensity_${type}avg`).join(","),
-  format: "image/png",
-  transparent: true,
-  maxZoom: 18,
-  maxNativeZoom: 10,
-  pane: "traffic",
-  attribution: 'shipping: <a href="https://emodnet.ec.europa.eu/en/human-activities">EMODnet Human Activities</a>',
-});
-
 seamarks.addTo(map);
 if (state.show === "depth") depthLayer.addTo(map);
-if (state.show === "traffic") trafficLayer.addTo(map);
 
 // One switch, on the timeline, says what the map and the chart over the
 // timeline show: the wind or the current, as particles that move with it over
 // a shading by its strength, the waves, as crests that run with them over a
-// shading by their height, the depth, or the daylight, as a shading of the
-// night under the wind's particles. By default, under Speed, the map has
-// the wind's particles alone, the route coloured by its speed over the
-// ground, and there is no chart.
-const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", daylight: "wind" })[state.show] ?? null; // what the particles follow
+// shading by their height, the depth, the comfort, as the colours of the
+// route over the wind's particles, or the daylight, as a shading of the
+// night under them. By default, under Speed, the map has the wind's
+// particles alone, the route coloured by its speed over the ground, and
+// there is no chart.
+const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", comfort: "wind", daylight: "wind" })[state.show] ?? null; // what the particles follow
 // (the waves come with the currents)
 const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
-for (const [value, text] of [["default", "Speed"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["traffic", "Traffic"], ["daylight", "Daylight"]]) {
+for (const [value, text] of [["default", "Speed"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["comfort", "Comfort"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -1325,10 +1310,12 @@ function waveFields() {
 // metres, period in seconds, and flow `u` and `v` (see `readWaves` in
 // wind.js), or null where none are known
 const WAVE_SERIES = ["height", "period", "u", "v"];
-function wavesAt(route, hours) {
+// (and with the wind's sea and the swell apart, each alike)
+const SEA_SERIES = [...WAVE_SERIES, "windHeight", "windPeriod", "windU", "windV", "swellHeight", "swellPeriod", "swellU", "swellV"];
+function wavesAt(route, hours, names = WAVE_SERIES) {
   const { lat, lon } = whereAt(route, hours), time = route.summary.depart + hours * HOUR;
   for (const field of waveFields()) {
-    const here = readAt(field, time, WAVE_SERIES)(lon, lat);
+    const here = readAt(field, time, names)(lon, lat);
     if (here && here[0] === here[0]) return here;
   }
   return null;
@@ -1345,33 +1332,44 @@ function currentAt(route, hours) {
   return null;
 }
 
-// How comfortable a route is (see comfort.js), from what the boat meets at
-// moments evenly apart in time along it: the wind as the route has it, and
-// the waves where they are known, by the angle off the bow they come from
-// and the current they run with or against
-const COMFORT_MOMENTS = 121;
-function comfortOf(route) {
-  const p = route.points, all = route.summary.hours;
-  return rate(Array.from({ length: COMFORT_MOMENTS }, (_, k) => {
-    const hours = (k / (COMFORT_MOMENTS - 1)) * all, { i } = whereAt(route, hours), waves = wavesAt(route, hours);
-    const run = waves ? Math.hypot(waves[2], waves[3]) : NaN, flow = run > 0 ? currentAt(route, hours) : null;
+// What the boat meets `hours` after a route set out, as comfort.js rates it:
+// the wind as the route has it, and the waves where they are known, by the
+// angle off the bow they come from and the current they run with or
+// against; the wind's sea and the swell each for itself, where the forecast
+// tells them apart
+function momentAt(route, hours) {
+  const p = route.points, { i } = whereAt(route, hours);
+  const waves = wavesAt(route, hours, SEA_SERIES), flow = waves && currentAt(route, hours);
+  // Waves of a height and a period, running as `u` and `v`: with where
+  // they come from off the bow, and the current their way
+  const system = (height, period, u, v) => {
+    const run = Math.hypot(u, v);
     return {
-      tws: p.tws[i], twa: p.twa[i], speed: p.speed[i], motoring: p.motoring[i],
-      sea: waves && {
-        height: waves[0], period: waves[1],
-        angle: run > 0 ? Math.abs(((directionFrom(waves[2], waves[3]) - p.heading[i] + 540) % 360) - 180) : NaN,
-        current: flow ? (flow[0] * waves[2] + flow[1] * waves[3]) / run : 0,
-      },
+      height, period,
+      angle: run > 0 ? Math.abs(((directionFrom(u, v) - p.heading[i] + 540) % 360) - 180) : NaN,
+      current: flow && run > 0 ? (flow[0] * u + flow[1] * v) / run : 0,
     };
-  }), state.boat?.length);
+  };
+  return {
+    tws: p.tws[i], twa: p.twa[i], speed: p.speed[i], motoring: p.motoring[i],
+    sea: waves && (waves[4] === waves[4]
+      ? { ...system(...waves.slice(4, 8)), swell: system(...waves.slice(8, 12)) }
+      : system(...waves.slice(0, 4))),
+  };
 }
+// The comfort then, from 0 to 100
+const comfortAt = (route, hours) => comfort(momentAt(route, hours), state.boat?.length);
+// How comfortable a route is, from moments evenly apart in time along it
+const COMFORT_MOMENTS = 121;
+const comfortOf = (route) => rate(Array.from({ length: COMFORT_MOMENTS }, (_, k) =>
+  momentAt(route, (k / (COMFORT_MOMENTS - 1)) * route.summary.hours)), state.boat?.length);
 // A comfort as its range, from the worst moment of a passage to the best
 const comfortRange = ({ least, most }) => `${[...new Set([least, most].map((value) => value.toFixed(0)))].join("–")} %`;
 // The comfort among a route's figures: its range, as the wind's is given
 function comfortStat(route) {
   const comfort = comfortOf(route), { seas } = comfort;
   return ["Comfort", comfortRange(comfort).replace(" %", " <small>%</small>"),
-    "How easy the passage is on the crew, from the wind felt on board and the waves, by their height against the boat's length, their steepness and where they come from, and steeper where they run against the current: 100 % in a light wind and a flat sea. From the passage's worst moment to its best." +
+    "How easy the passage is on the crew, from the wind felt on board and the waves, by their height against the boat's length, their steepness and where they come from, the wind's sea and the swell each for itself, and steeper where they run against the current: 100 % in a light wind and a flat sea. From the passage's worst moment to its best." +
     (seas < 0.5 ? " The waves are not known here: by the wind alone." : seas < 1 ? " The waves are not known all the way: there by the wind alone." : "")];
 }
 
@@ -1482,12 +1480,13 @@ function limits() {
 // What the shading stands for: a bar running down, from the top shallow, as
 // depth runs on a chart, or calm. By default, with nothing shaded, it is the
 // key to the colours of the route on show instead: its speed over the ground,
-// on one scale for every route. Over a shading the route is plainly dark.
+// on one scale for every route, or under Comfort to those of its comfort.
+// Over a shading the route is plainly dark.
 const legend = L.control({ position: "topright" });
 legend.onAdd = () => {
   const kind = state.show;
   const [title, colors, steps] = kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
-    : kind === "traffic" ? ["ships, h/km²", TRAFFIC_COLORS, TRAFFIC_STEPS]
+    : kind === "comfort" ? ["comfort, %", [...COMFORT_RAMP].reverse(), [...COMFORT_STEPS].reverse()]
     : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
     : kind === "daylight" ? ["sun angle", NIGHT_COLORS, NIGHT_STEPS.map((step) => `${String(step).replace("-", "−")}°`)]
     : [`${kind}, ${SHADE_UNITS[kind]}`, SHADE_COLORS, SHADE_STEPS[kind]];
@@ -1501,8 +1500,9 @@ legend.onAdd = () => {
 };
 function showLegend() {
   legend.remove();
-  if (state.show !== "default" || state.route) legend.addTo(map);
-  map.getContainer().classList.toggle("plain-route", state.show !== "default");
+  const coloured = state.show === "default" || state.show === "comfort"; // (the route, not the map)
+  if (!coloured || state.route) legend.addTo(map);
+  map.getContainer().classList.toggle("plain-route", !coloured);
 }
 showLegend();
 
@@ -1510,9 +1510,8 @@ showLegend();
 function showWeather() {
   if (state.show === "depth") depthLayer.addTo(map);
   else depthLayer.remove();
-  if (state.show === "traffic") trafficLayer.addTo(map);
-  else trafficLayer.remove();
   showLegend();
+  colourRoute();
   drawTrace();
   chartWind();
   loadFlow();
@@ -1847,18 +1846,14 @@ function show(route) {
   showLegend();
 
   // The track on a white casing, one segment per leg, coloured by its speed
-  // over the ground
+  // over the ground or its comfort (see `colourRoute`)
   L.polyline(line, { color: "#fff", weight: 8, opacity: 0.95, interactive: false }).addTo(routeLayer);
+  state.legLines = [];
   for (let i = 0; i < line.length - 1; i++) {
     if (p.motoring[i]) continue;
-    L.polyline([line[i], line[i + 1]], {
-      className: "leg",
-      color: ramp(SPEED_RAMP, p.sog[i] / SPEED_STEPS.at(-1)),
-      weight: 4,
-      lineCap: "round",
-      interactive: false,
-    }).addTo(routeLayer);
+    state.legLines.push([i, L.polyline([line[i], line[i + 1]], { className: "leg", weight: 4, lineCap: "round", interactive: false }).addTo(routeLayer)]);
   }
+  colourRoute();
   // and each stretch under motor as one dashed line, in a colour of its own
   for (const [from, to, motoring] of stretches(p)) {
     if (motoring) L.polyline(line.slice(from, to + 1), { className: "leg", color: MOTOR_COLOR, weight: 4, dashArray: "7 7", lineCap: "butt", interactive: false }).addTo(routeLayer);
@@ -1912,6 +1907,19 @@ function show(route) {
   seek(0);
 }
 
+// Colours the legs of the route on show: by their speed over the ground or,
+// under Comfort, by their comfort half way along each
+function colourRoute() {
+  const route = state.route;
+  if (!route) return;
+  const p = route.points, byComfort = state.show === "comfort";
+  for (const [i, leg] of state.legLines) {
+    leg.setStyle({ color: byComfort
+      ? ramp(COMFORT_RAMP, comfortAt(route, (p.hours[i] + p.hours[i + 1]) / 2) / 100)
+      : ramp(SPEED_RAMP, p.sog[i] / SPEED_STEPS.at(-1)) });
+  }
+}
+
 // The sea bed along a route, as the router has it: the mesh of the tiles it
 // passes over, asked for once (null while it is, false if it cannot be had),
 // with the chart drawn and the instruments read again when it comes
@@ -1963,14 +1971,14 @@ function bandOf(mesh, lat, lon) {
 // The small chart above the timeline, of what the switch beside it says: the
 // wind over the passage; the current along the course, above the line where
 // it helps and below where it is against; the height of the waves where the
-// boat is; the sun's altitude; or the sea bed under the route, with the least
-// depth to sail in as a line
+// boat is; the comfort, on one scale for every passage; the sun's altitude;
+// or the sea bed under the route, with the least depth to sail in as a line
 function drawTrace() {
   const route = state.route;
   if (!route) return;
   const p = route.points, total = route.summary.hours, all = timelineHours(), kind = state.show;
   const trace = $("trace"), svg = trace.querySelector("svg");
-  trace.className = kind === "traffic" ? "default" : kind; // (the shipping, known only on the map, has no chart)
+  trace.className = kind;
   // The stretches under motor on the bar, dashed in their colour as on the map
   $("motor-marks").style.setProperty("--motor", MOTOR_COLOR);
   $("motor-marks").replaceChildren(...stretches(p).filter(([, , motoring]) => motoring).map(([from, to]) => {
@@ -1991,7 +1999,7 @@ function drawTrace() {
   let xs = p.hours.map((hours) => (hours / all) * 1000), values, y = () => 0, base = 100, floor = (value) => value;
   // With an ensemble, the range of the wind its routes meet at each moment
   const band = [];
-  if (kind === "default" || kind === "traffic") {
+  if (kind === "default") {
     values = []; // no chart
   } else if (kind === "wind") {
     values = p.tws;
@@ -2020,6 +2028,12 @@ function drawTrace() {
     values = known.map(([, [height]]) => height);
     const most = Math.max(...values, 1);
     y = (value) => 100 - (value / most) * 92;
+  } else if (kind === "comfort") {
+    // The comfort where the boat is, of a hundred: to the passage's end
+    const SAMPLES = 240;
+    xs = Array.from({ length: SAMPLES + 1 }, (_, k) => (k / SAMPLES) * (total / all) * 1000);
+    values = xs.map((_, k) => comfortAt(route, (k / SAMPLES) * total));
+    y = (value) => 100 - (value / 100) * 92;
   } else if (kind === "daylight") {
     // The sun's altitude where the boat is, above the line by day and below
     // it by night (after the arrival, where the boat has arrived)
