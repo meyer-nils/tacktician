@@ -238,7 +238,7 @@ if (state.show === "depth") depthLayer.addTo(map);
 const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", comfort: "wind", daylight: "wind" })[state.show] ?? null; // what the particles follow
 // (the waves come with the currents)
 const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
-for (const [value, text] of [["default", "Speed"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["comfort", "Comfort"], ["daylight", "Daylight"]]) {
+for (const [value, text] of [["default", "Speed"], ["comfort", "Comfort"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -583,11 +583,11 @@ function foldForRoute() {
   if (!document.activeElement?.matches('#panel input[type="text"]') && !$("settings").matches(":popover-open")) foldPanel(true);
 }
 // What the folded panel says: the passage, and when it sets out, in what
-// boat and with what wind
+// type of boat and with what wind
 function showSummary() {
   const name = (stop) => stop.name || coordinates(stop.at), stops = state.stops, vias = stops.length - 2;
   $("summary-passage").textContent = `${name(stops[0])} → ${name(stops.at(-1))}` + (vias ? ` · ${vias} waypoint${vias > 1 ? "s" : ""}` : "");
-  $("summary-detail").textContent = [firstDeparture && shortClock.format(new Date(departTime())), state.boat && boatName(state.boat), useModel().name]
+  $("summary-detail").textContent = [firstDeparture && shortClock.format(new Date(departTime())), state.boat && (state.boat.type || boatName(state.boat)), useModel().name]
     .filter(Boolean).join(" · ");
 }
 
