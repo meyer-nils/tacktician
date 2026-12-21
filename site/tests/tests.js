@@ -2,6 +2,7 @@
 // Open this folder's page in a browser to run them.
 
 import { Polar } from "../polar.js";
+import { onCurrent, rate, seaDiscomfort, windDiscomfort } from "../comfort.js";
 import { distance, Helm, join, region, RouteError } from "../router.js";
 import { toGpx } from "../gpx.js";
 import { decode, latitude, mercator, readLinks } from "../mesh.js";
@@ -608,6 +609,46 @@ const tests = {
     check(position(hours, 2.5) === 2.5 && position(hours, 4) === 3 + 1 / 3 && position(hours, 12) === 5, "within the axis");
     check(position(hours, -1) === 0 && position(hours, 20) === 5 && position([7], 3) === 0, "beyond it, or on one of a single point");
     check(position(hours, 3) === 3 && position(hours, 1) === 1, "on its points");
+  },
+
+  "a passage is rated for its comfort: by the wind felt, and the waves' height, steepness and direction"() {
+    // The wind felt: a beat counts for more than a run in the same wind
+    check(windDiscomfort({ tws: 8, twa: 45, speed: 5 }) === 0, "a light wind takes from the comfort");
+    check(windDiscomfort({ tws: 20, twa: 45, speed: 6 }) > 0.3, "a beat in 20 knots is easy");
+    check(windDiscomfort({ tws: 20, twa: 170, speed: 7 }) === 0, "a run in 20 knots is not easy");
+    check(windDiscomfort({ tws: 45, twa: 60, speed: 7 }) === 1, "a gale does not take all the comfort");
+    // The sea: small waves take nothing, a long swell less than a short sea
+    // of the same height, and a larger boat minds the same sea less
+    const sea = (more) => seaDiscomfort({ height: 2, period: 6, angle: 0, length: 10, ...more });
+    check(seaDiscomfort({ height: 0.4, period: 4, angle: 0, length: 10 }) === 0, "small waves take from the comfort");
+    check(sea() > 0.5 && sea() < 1, `two metres of wind sea from ahead take ${sea()}`);
+    check(sea({ period: 11 }) < sea() / 2, "a long swell counts as a wind sea does");
+    check(sea({ period: 4.5 }) > sea(), "a short chop counts for no more");
+    check(sea({ length: 15 }) < sea() && sea({ length: 7 }) > sea(), "the boat's length does not count");
+    check(sea({ length: 0 }) === sea(), "a boat of unknown length is not taken for one of ten metres");
+    // and from astern less than from ahead or abeam, where under motor the boat rolls
+    check(sea({ angle: 180 }) < sea({ angle: 90 }) && sea({ angle: 60 }) < sea(), "the waves' direction does not count");
+    check(sea({ angle: 90, motoring: true }) > sea({ angle: 90 }), "the boat rolls no more under motor");
+    // A current against the waves heightens and shortens them, one with them eases them
+    const [higher, longer] = onCurrent(4.5, -1.9), [lower, stretched] = onCurrent(4.5, 1.9);
+    check(higher > 1.3 && higher < 1.7 && longer > 0.6 && longer < 0.8, `waves against two knots: ${higher} as high, ${longer} as long`);
+    check(lower < 1 && lower > 0.7 && stretched > 1, `waves with two knots: ${lower} as high, ${stretched} as long`);
+    check(onCurrent(4.5, -8)[0] === onCurrent(4.5, -20)[0] && onCurrent(4.5, -8)[0] < 2.5, "a current that would stop the waves is not held");
+    const tide = (current) => seaDiscomfort({ height: 1.1, period: 4.5, angle: 45, length: 10, current });
+    check(tide(-1.9) > 2 * tide(0) && tide(1.9) < tide(0), `wind against tide: ${tide(-1.9)}, none: ${tide(0)}, with it: ${tide(1.9)}`);
+    check(seaDiscomfort({ height: 2, length: 10, current: -2 }) === seaDiscomfort({ height: 2, length: 10 }), "waves of no known period change with the current");
+    near(seaDiscomfort({ height: 2, length: 10 }), seaDiscomfort({ height: 2, period: Math.sqrt(2 / (1.56 * 0.04)), angle: 0, length: 10 }), 1e-9, "waves of no known period and direction");
+
+    // A passage: half of it easy, half in a hard sea
+    const easy = { tws: 10, twa: 90, speed: 6, motoring: false, sea: { height: 0.3, period: 4, angle: 90 } };
+    const hard = { ...easy, sea: { height: 4, period: 6, angle: 0 } };
+    const all = rate([easy, easy, hard, hard], 10);
+    check(rate([easy, easy], 10).comfort === 100, "an easy passage is not wholly comfortable");
+    near(all.comfort, 50, 1e-9, "comfort over the passage");
+    check(all.least === 0 && all.most === 100 && all.seas === 1, "its worst and its best moment, or the waves known");
+    // without waves known, the wind alone is rated
+    const blind = rate([{ ...easy, sea: null }, { tws: 25, twa: 50, speed: 6, sea: null }]);
+    check(blind.seas === 0 && blind.comfort < 100 && blind.comfort > 50, `by the wind alone: ${blind.comfort}`);
   },
 
   "a gap in the wind is filled, not read as a calm"() {

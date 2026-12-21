@@ -1,3 +1,4 @@
+import { rate } from "./comfort.js";
 import { chartTile } from "./depth.js";
 import { mercator, meshIndex, meshOver } from "./mesh.js";
 import { toGpx } from "./gpx.js";
@@ -1333,6 +1334,47 @@ function wavesAt(route, hours) {
   return null;
 }
 
+// The current `hours` after a route set out, where it is then, eastward and
+// northward in knots, or null where none is known
+function currentAt(route, hours) {
+  const { lat, lon } = whereAt(route, hours), time = route.summary.depart + hours * HOUR;
+  for (const field of [state.routeCurrent, ...(state.planned?.legs ?? []).map(({ current }) => current), state.views.current?.field]) {
+    const here = field && readAt(field, time)(lon, lat);
+    if (here && here[0] === here[0]) return here;
+  }
+  return null;
+}
+
+// How comfortable a route is (see comfort.js), from what the boat meets at
+// moments evenly apart in time along it: the wind as the route has it, and
+// the waves where they are known, by the angle off the bow they come from
+// and the current they run with or against
+const COMFORT_MOMENTS = 121;
+function comfortOf(route) {
+  const p = route.points, all = route.summary.hours;
+  return rate(Array.from({ length: COMFORT_MOMENTS }, (_, k) => {
+    const hours = (k / (COMFORT_MOMENTS - 1)) * all, { i } = whereAt(route, hours), waves = wavesAt(route, hours);
+    const run = waves ? Math.hypot(waves[2], waves[3]) : NaN, flow = run > 0 ? currentAt(route, hours) : null;
+    return {
+      tws: p.tws[i], twa: p.twa[i], speed: p.speed[i], motoring: p.motoring[i],
+      sea: waves && {
+        height: waves[0], period: waves[1],
+        angle: run > 0 ? Math.abs(((directionFrom(waves[2], waves[3]) - p.heading[i] + 540) % 360) - 180) : NaN,
+        current: flow ? (flow[0] * waves[2] + flow[1] * waves[3]) / run : 0,
+      },
+    };
+  }), state.boat?.length);
+}
+// A comfort as its range, from the worst moment of a passage to the best
+const comfortRange = ({ least, most }) => `${[...new Set([least, most].map((value) => value.toFixed(0)))].join("–")} %`;
+// The comfort among a route's figures: its range, as the wind's is given
+function comfortStat(route) {
+  const comfort = comfortOf(route), { seas } = comfort;
+  return ["Comfort", comfortRange(comfort).replace(" %", " <small>%</small>"),
+    "How easy the passage is on the crew, from the wind felt on board and the waves, by their height against the boat's length, their steepness and where they come from, and steeper where they run against the current: 100 % in a light wind and a flat sea. From the passage's worst moment to its best." +
+    (seas < 0.5 ? " The waves are not known here: by the wind alone." : seas < 1 ? " The waves are not known all the way: there by the wind alone." : "")];
+}
+
 // While the timeline plays the wind changes every frame; a few times a second
 // is often enough to follow it
 let charted = 0;
@@ -1855,8 +1897,9 @@ function show(route) {
     ...(seas.length ? [["Waves", `${[...new Set([Math.min(...seas), Math.max(...seas)].map((metres) => metres.toFixed(1)))].join("–")} <small>m</small>`]] : []),
     ["Tacks · gybes", `${s.tacks} · ${s.gybes}`],
     ...(s.motorHours > 0 ? [["Under motor", span(s.motorHours)]] : []),
+    comfortStat(route),
   ];
-  $("stats").innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("stats").innerHTML = stats.map(([k, v, title]) => `<div${title ? ` title="${title}"` : ""}><dt>${k}</dt><dd>${v}</dd></div>`).join("");
   fitTimeline();
 
   const bounds = L.latLngBounds(line);

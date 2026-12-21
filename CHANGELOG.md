@@ -4,6 +4,7 @@
 
 ### Added
 - An About page, behind the (i) by the title, tells what Tacktician does, where it plans, how it works, its limits and its data. A link to Tacktician shared in a chat or on a forum shows a picture of a route and what the page is.
+- Comfort, among the route's figures: how easy the passage is on the crew, from the wind felt on board and the waves, by their height against the boat's length, their steepness and where they come from; waves that run against the current count as higher and steeper, as a wind against the tide makes them. It is given as a range, from the passage's worst moment to its best. The route is still the quickest: the rating only tells how it feels.
 
 ### Changed
 - The engine is always allowed near A and B only where they lie within half a mile of land, as in and out of a harbour. Out at sea they are as a waypoint: the boat motors there only in a wind too light to sail.
