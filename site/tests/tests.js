@@ -494,11 +494,13 @@ const tests = {
     check(!offBad(route, mesh, (value) => value === LAND), "aground");
   },
 
-  "on the mesh, a waypoint is no harbour: near it the engine runs only as the wind asks"() {
-    // B three miles dead to windward of A in open water, in a wind to sail
-    // in: from a harbour the boat motors out, and sails once at sea; from a
-    // waypoint it sails from the start, and between waypoints all the way
-    const mesh = testMesh(() => DEEP, 18);
+  "on the mesh, a waypoint is no harbour, nor are A and B out at sea: near them the engine runs only as the wind asks"() {
+    // B three miles dead to windward of A, in a wind to sail in, each with an
+    // islet a third of a mile west of it: from a harbour the boat motors out,
+    // and sails once at sea; from a waypoint it sails from the start, and
+    // between waypoints all the way
+    const islet = (lon, lat) => Math.abs(lon - 0.994) < 0.001 && (Math.abs(lat + 1) < 0.001 || Math.abs(lat + 1.05) < 0.001);
+    const mesh = testMesh((lon, lat) => (islet(lon, lat) ? LAND : DEEP), 18);
     const from = [-1, 1], to = [-1.05, 1], motor = { motorSpeed: 5, motorWind: 3 };
     const shown = (p) => p.motoring.map(Number).join("");
     const harbours = meshRoute(mesh, from, to, steady(180), motor).points;
@@ -508,6 +510,13 @@ const tests = {
     check(!waypoints.motoring.some(Boolean), `motors between waypoints: ${shown(waypoints)}`);
     const into = meshRoute(mesh, from, to, steady(180), { ...motor, fromHarbour: false }).points;
     check(!into.motoring[0], `motors away from a waypoint: ${shown(into)}`);
+    // With no land within half a mile of them, A and B are no harbours:
+    // in open water, and with the islets a mile off
+    const open = meshRoute(testMesh(() => DEEP, 18), from, to, steady(180), motor).points;
+    check(!open.motoring.some(Boolean), `motors out of or into a place at sea: ${shown(open)}`);
+    const off = [-1, 1.012], beyond = [-1.05, 1.012];
+    const far = meshRoute(mesh, off, beyond, steady(180), motor).points;
+    check(!far.motoring.some(Boolean), `motors a mile off the land: ${shown(far)}`);
   },
 
   "on the mesh, the engine once started coming into harbour stays on to the end"() {

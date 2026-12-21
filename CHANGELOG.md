@@ -5,6 +5,9 @@
 ### Added
 - An About page, behind the (i) by the title, tells what Tacktician does, where it plans, how it works, its limits and its data. A link to Tacktician shared in a chat or on a forum shows a picture of a route and what the page is.
 
+### Changed
+- The engine is always allowed near A and B only where they lie within half a mile of land, as in and out of a harbour. Out at sea they are as a waypoint: the boat motors there only in a wind too light to sail.
+
 ### Fixed
 - Routes no longer cross breakwaters and groynes, which OpenStreetMap's coastline leaves out, as the one at Pula did. Where one would close a harbour's narrow entrance on the mesh, it is left out, so the harbour can still be reached.
 - The areas at sea end within about a hundred metres of their edge, where before they could reach half a kilometre beyond it, as round Brijuni.

@@ -25,7 +25,7 @@ const BLOCK_BITS = 20, BLOCK = 1 << BLOCK_BITS; // legs kept in one block
 // scripts/build_mesh.py): not those closed only at times, nor anchorages,
 // which often lie along the way into a harbour
 export const AVOID = ["restricted_entry", "structure", "no_entry"];
-export const HARBOUR = 0.5; // nautical miles from a harbour, as A and B, within which a boat with an engine may always motor
+export const HARBOUR = 0.5; // nautical miles from a harbour, as A and B close to land, within which a boat with an engine may always motor: and from land, for them to be harbours
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 
@@ -237,8 +237,8 @@ export async function planFar(input, told = () => {}) {
 // in the `wind` and `current` forecast fields, for a boat of the `polar` with
 // an engine of `motorSpeed` knots that runs in wind lighter than `motorWind`
 // (and from the start, if `motoring`, and always near the start and the end
-// where they are harbours: `fromHarbour` and `toHarbour`, as A and B are and
-// a waypoint between is not), losing `tackPenalty` seconds in each
+// where they are harbours: `fromHarbour` and `toHarbour`, as A and B are
+// where they lie close to land, and a waypoint between is not), losing `tackPenalty` seconds in each
 // tack or gybe, meeting no wind stronger than `maxWind` knots or waves
 // higher than `maxWaves` metres, and keeping out of the kinds of area at sea
 // named in `avoid` (see `AVOID`), but for one that A or B is in: it may sail
@@ -261,6 +261,21 @@ export function planOnMesh({ start, end, depart, mesh: whole, bbox, wind, curren
   // (never finer than the mesh's own cells along its coasts and channels, as fine as they are known)
   const mesh = new Refined(whole, Math.min(Math.max(Math.ceil(Math.log2(across / largest)), 0), whole.coast), [left, upper, right, lower]);
   const { count } = mesh;
+
+  // A and B are harbours only close to land, within `HARBOUR` of it: one out
+  // at sea, as a buoy or a place off a coast, is as a waypoint, and the
+  // engine runs near it only as the wind asks
+  const ashore = (point) => {
+    const [px, py] = toMap(point), reach = HARBOUR / (MILES * Math.cos(radians(point[0])));
+    return mesh.within(px - reach, py - reach, px + reach, py + reach).some((cell) => {
+      if (mesh.value[cell] !== mesh.land) return false;
+      // (the place of the cell nearest the point)
+      const side = mesh.side(cell), x = mesh.x[cell] * side, y = mesh.y[cell] * side;
+      return distance(point, toLatLon([Math.min(Math.max(px, x), x + side), Math.min(Math.max(py, y), y + side)])) <= HARBOUR;
+    });
+  };
+  fromHarbour &&= ashore(start);
+  toHarbour &&= ashore(end);
 
   // The cells the boat may sail: water deep enough, of known depth, in no
   // area kept out of, and reaching into the box. `node` gives for each cell

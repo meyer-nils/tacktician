@@ -1731,7 +1731,7 @@ async function planMeshLeg(request, bbox, leg, pins) {
   if (k === 0) drawDepartureWind();
   const context = leg.contexts[k] = {
     bbox, wind, current, tackPenalty: Number($("penalty").value) || 0, ...motor(), ...limits(), minDepth: draft, avoid: avoided(),
-    // (the engine always allowed in and out of harbour, at A and B, not at a waypoint between)
+    // (the engine always allowed in and out of harbour, at A and B where they lie close to land, not at a waypoint between)
     fromHarbour: k === 0, toHarbour: leg.last,
   };
   const found = await ask({
