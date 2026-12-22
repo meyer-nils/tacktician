@@ -68,7 +68,7 @@ const state = {
   routeWind: null, // the forecast the route on show was planned with
   routeCurrent: null, // and the currents
   // What the map and the chart over the timeline show: by default the wind as
-  // particles alone and no chart, or the wind, the current, the waves, the
+  // particles alone and the boat's speed, or the wind, the current, the
   // depth, the comfort or the daylight in full
   // (the waves, once a view of their own, are now part of Comfort)
   show: saved.show === "waves" ? "comfort" : ["wind", "current", "depth", "comfort", "daylight"].includes(saved.show) ? saved.show : "default",
@@ -232,9 +232,9 @@ if (state.show === "depth") depthLayer.addTo(map);
 // timeline show: the wind or the current, as particles that move with it over
 // a shading by its strength, the depth, the comfort, as the colours of the
 // route over the waves' crests, which run with them, or the daylight, as a
-// shading of the night under them. By default, under Speed, the map has the wind's
-// particles alone, the route coloured by its speed over the ground, and
-// there is no chart.
+// shading of the night under them. By default, under Speed, the map has the
+// wind's particles alone and the route coloured by its speed over the
+// ground, which the chart plots.
 const flowKind = () => ({ default: "wind", wind: "wind", current: "current", comfort: "waves", daylight: "wind" })[state.show] ?? null; // what the particles follow
 // (the waves come with the currents)
 const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
@@ -1965,7 +1965,7 @@ function bandOf(mesh, lat, lon) {
 }
 
 // The small chart above the timeline, of what the switch beside it says: the
-// wind over the passage; the current along the course, above the line where
+// boat's speed over the ground; the wind over the passage; the current along the course, above the line where
 // it helps and below where it is against; the comfort, on one scale for
 // every passage; the sun's altitude;
 // or the sea bed under the route, with the least depth to sail in as a line
@@ -1996,7 +1996,13 @@ function drawTrace() {
   // With an ensemble, the range of the wind its routes meet at each moment
   const band = [];
   if (kind === "default") {
-    values = []; // no chart
+    // The speed over the ground, each leg's over the whole of it, to the top
+    // of the route's scale or beyond
+    const legs = xs.length - 1;
+    values = Array.from({ length: 2 * legs }, (_, k) => p.sog[k >> 1]);
+    xs = values.map((_, k) => xs[(k + 1) >> 1]);
+    const most = Math.max(...values, SPEED_STEPS.at(-2));
+    y = (value) => 100 - (value / most) * 92;
   } else if (kind === "wind") {
     values = p.tws;
     if (state.fan?.routes.length) {

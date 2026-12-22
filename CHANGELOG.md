@@ -9,6 +9,7 @@
 ### Changed
 - A Data sources page credits everything Tacktician is built on and names its terms. The line at the foot of the map links to it, and now only credits the map itself.
 - Comfort takes the place of Traffic on the timeline's switch: the map no longer shows the shipping.
+- Under Speed, the chart over the timeline plots the boat's speed over the ground, where before there was none.
 - Comfort and Waves are one view on the timeline's switch: under Comfort the waves' crests run on the map under the route coloured by its comfort, and the chart over the timeline plots the comfort. The map is no longer shaded by the waves' height.
 - The waves' crests on the map run with the wind's sea or the swell, whichever is higher, where the forecast tells them apart, and no longer between the two.
 - The engine is always allowed near A and B only where they lie within half a mile of land, as in and out of a harbour. Out at sea they are as a waypoint: the boat motors there only in a wind too light to sail.
