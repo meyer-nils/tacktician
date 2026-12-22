@@ -1,6 +1,7 @@
 import { comfort, rate } from "./comfort.js";
 import { chartTile } from "./depth.js";
 import { mercator, meshIndex, meshOver } from "./mesh.js";
+import { AREA_COLOURS, MESH_ZOOM, meshChart, meshKey, UNKNOWN_COLOUR } from "./meshchart.js";
 import { toGpx } from "./gpx.js";
 import { landMask, LandError } from "./land.js";
 import { Boats } from "./polar.js";
@@ -195,7 +196,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 // Above the base map: our shading by depth or by the strength of the wind or
 // the current, then OpenSeaMap's buoys and lights, then the animation
-for (const [name, level] of [["depth", 250], ["shade", 255], ["seamarks", 260], ["wind", 300]]) {
+for (const [name, level] of [["depth", 250], ["shade", 255], ["areas", 257], ["seamarks", 260], ["wind", 300]]) {
   const pane = map.createPane(name);
   pane.style.zIndex = level;
   pane.style.pointerEvents = "none";
@@ -210,20 +211,30 @@ const DEPTH_COLORS = ["#ff666a", "#f90018", "#ffff0d", "#d8fb00", "#6afb00", "#0
 const DEPTH_STEPS = [0, 10, 50, 150, 450, 1000, 2000];
 const DEEPEST = ["#00003e", 3500];
 
-// The depth chart: EMODnet's own, from tiles it has drawn in advance, and
-// below it, showing where EMODnet has no data, NOAA's grid painted in the same
-// colours. The pane fades both together, so they do not add up where both are.
+// The depth chart. Zoomed in, from `MESH_ZOOM`, it is the mesh the router
+// plans on (see meshchart.js).
+// Zoomed out, where a view would take too many of the mesh's tiles, it is
+// EMODnet's own chart, from tiles it has drawn in advance, and below it,
+// showing where EMODnet has no data, NOAA's grid painted in the same
+// colours. The pane fades them together, so they do not add up where two are.
 map.getPane("depth").style.opacity = 0.55;
 const NoaaChart = L.TileLayer.extend({ getTileUrl: (tile) => chartTile(tile, [...DEPTH_COLORS, DEEPEST[0]], [...DEPTH_STEPS, DEEPEST[1]]) });
 const depthLayer = L.layerGroup([
-  new NoaaChart("", { maxZoom: 18, maxNativeZoom: 10, pane: "depth", zIndex: 1 }),
-  L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_multicolour/web_mercator/{z}/{x}/{y}.png", {
-    maxZoom: 18,
-    maxNativeZoom: 12, // its grid is no finer than that
-    pane: "depth",
-    zIndex: 2,
-  }),
+  new NoaaChart("", { maxZoom: MESH_ZOOM - 1, pane: "depth", zIndex: 1 }),
+  L.tileLayer("https://tiles.emodnet-bathymetry.eu/latest/mean_multicolour/web_mercator/{z}/{x}/{y}.png", { maxZoom: MESH_ZOOM - 1, pane: "depth", zIndex: 2 }),
+  meshChart({ maxZoom: 18, pane: "depth", zIndex: 3 }),
 ]);
+// The areas at sea ticked to keep out of, as the mesh has them, as patches
+// of their colours, named where the map is zoomed in: in every view, zoomed
+// in as far as the mesh is drawn. The key to them is by their ticks in the
+// settings.
+const areasLayer = meshChart({ maxZoom: 18, pane: "areas" }, () => avoided()).addTo(map);
+for (const box of $("avoid").querySelectorAll("input")) {
+  const swatch = document.createElement("i");
+  swatch.style.background = AREA_COLOURS[box.value];
+  box.after(swatch);
+}
+let meshDepths = null; // the mesh's classes of depth, for the key, once its index is read
 
 seamarks.addTo(map);
 if (state.show === "depth") depthLayer.addTo(map);
@@ -913,9 +924,11 @@ for (const box of $("avoid").querySelectorAll("input")) {
   if (Array.isArray(left("avoid"))) box.checked = left("avoid").includes(box.value);
   box.onchange = () => {
     remember();
+    areasLayer.redraw();
     plan();
   };
 }
+areasLayer.redraw(); // (with the ticks of the last visit)
 
 // The weather models to take the wind from, the one of the last visit chosen.
 // Another model redraws the wind on the map and plans the route again; the
@@ -1480,8 +1493,9 @@ function limits() {
 // Over a shading the route is plainly dark.
 const legend = L.control({ position: "topright" });
 legend.onAdd = () => {
-  const kind = state.show;
-  const [title, colors, steps] = kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
+  const kind = state.show, ofMesh = kind === "depth" && meshDepths && map.getZoom() >= MESH_ZOOM;
+  const [title, colors, steps] = ofMesh ? ["depth, m", ...Object.values(meshKey(meshDepths))]
+    : kind === "depth" ? ["depth, m", DEPTH_COLORS, DEPTH_STEPS]
     : kind === "comfort" ? ["comfort, %", [...COMFORT_RAMP].reverse(), [...COMFORT_STEPS].reverse()]
     : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
     : kind === "daylight" ? ["sun angle", NIGHT_COLORS, NIGHT_STEPS.map((step) => `${String(step).replace("-", "−")}°`)]
@@ -1492,8 +1506,21 @@ legend.onAdd = () => {
   L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${colors.join(",")})`;
   const ticks = L.DomUtil.create("div", "ticks", scale);
   for (const step of steps) L.DomUtil.create("span", "", ticks).textContent = step;
+  if (ofMesh) {
+    // And what else the mesh shows: water of unknown depth
+    const line = L.DomUtil.create("div", "", L.DomUtil.create("div", "more", box));
+    L.DomUtil.create("i", "", line).style.background = UNKNOWN_COLOUR;
+    L.DomUtil.create("span", "", line).textContent = "unknown";
+  }
   return box;
 };
+// (the key to the depths changes with the chart, at `MESH_ZOOM`)
+let keyOfMesh = null;
+map.on("zoomend", () => {
+  const ofMesh = map.getZoom() >= MESH_ZOOM;
+  if (state.show === "depth" && ofMesh !== keyOfMesh) showLegend();
+  keyOfMesh = ofMesh;
+});
 function showLegend() {
   legend.remove();
   const coloured = state.show === "default" || state.show === "comfort"; // (the route, not the map)
@@ -1501,6 +1528,10 @@ function showLegend() {
   map.getContainer().classList.toggle("plain-route", !coloured);
 }
 showLegend();
+meshIndex().then((index) => {
+  meshDepths = index.depths;
+  if (state.show === "depth") showLegend();
+}, () => {});
 
 // Shows what the switch on the timeline asks for
 function showWeather() {

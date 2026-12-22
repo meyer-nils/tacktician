@@ -152,6 +152,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .check { display: flex; gap: 8px; align-items: center; min-height: 26px; font-size: 13px; cursor: pointer; }
 .check input { flex: none; width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
 .check small { color: var(--muted); }
+/* (the colour an area at sea is drawn in on the map) */
+.check i { flex: none; width: 14px; height: 14px; border-radius: 3px; }
 #avoid { margin-bottom: 12px; }
 #soonest {
   padding: 0;
@@ -612,6 +614,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 /* The key to the route's colours is as solid as the route, and shorter */
 .map-legend.route i { opacity: 1; }
 .map-legend.route .scale { height: 90px; }
+/* What the depth chart shows besides: unknown depth */
+.map-legend .more { margin-top: 8px; display: grid; gap: 3px; }
+.map-legend .more div { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.map-legend .more i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .map-legend .ticks { display: flex; flex-direction: column; justify-content: space-between; line-height: 1; }
 .marker-pin {
   display: grid;

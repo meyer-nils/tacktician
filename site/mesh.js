@@ -265,12 +265,11 @@ export function readLinks(buffer, side) {
 
 const tiles = new Map();
 
-// The cells of the tile at the index's zoom, `x` and `y`, or null where the
-// mesh has none, being all land or outside it; as fine as `fine` allows, if
-// given, and merged for the `best` or the worst (see `decode`). The tile's
-// file is fetched once and kept. (`deep` as for `decode`.)
-export async function meshTile(x, y, fine = null, best = false, deep = 0) {
-  const { zoom, have, split, land, unknown, areaShift } = await meshIndex();
+// The bytes of the tile at the index's zoom, `x` and `y`, its quadtree as
+// written (see scripts/build_mesh.py), or null where the mesh has none. The
+// file is fetched once and kept.
+export async function meshBytes(x, y) {
+  const { have } = await meshIndex();
   const key = `${x}/${y}`;
   if (!have.has(key)) return null;
   if (!tiles.has(key)) {
@@ -282,7 +281,17 @@ export async function meshTile(x, y, fine = null, best = false, deep = 0) {
       .then((buffer) => new Uint8Array(buffer)));
     tiles.get(key).catch(() => tiles.delete(key));
   }
-  return decode(await tiles.get(key), zoom, x, y, split, fine, best, land, unknown, deep, areaShift);
+  return tiles.get(key);
+}
+
+// The cells of the tile at the index's zoom, `x` and `y`, or null where the
+// mesh has none, being all land or outside it; as fine as `fine` allows, if
+// given, and merged for the `best` or the worst (see `decode`). The tile's
+// file is fetched once and kept. (`deep` as for `decode`.)
+export async function meshTile(x, y, fine = null, best = false, deep = 0) {
+  const { zoom, split, land, unknown, areaShift } = await meshIndex();
+  const bytes = await meshBytes(x, y);
+  return bytes && decode(bytes, zoom, x, y, split, fine, best, land, unknown, deep, areaShift);
 }
 
 // The mesh over a `[west, south, east, north]` box, or null if the mesh does

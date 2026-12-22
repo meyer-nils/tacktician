@@ -9,6 +9,8 @@
 ### Changed
 - A Data sources page credits everything Tacktician is built on and names its terms. The line at the foot of the map links to it, and now only credits the map itself.
 - Comfort takes the place of Traffic on the timeline's switch: the map no longer shows the shipping.
+- The Depth view, zoomed in, shows the depths the router plans on: its own mesh, in classes from 0 to 20 metres, with water of unknown depth marked. Zoomed out, it is EMODnet's chart as before.
+- The areas at sea ticked under "Keep out of" are drawn on the map in every view, zoomed in, as patches in the colour shown by each tick, and named when zoomed in closer.
 - Under Speed, the chart over the timeline plots the boat's speed over the ground, where before there was none.
 - Comfort and Waves are one view on the timeline's switch: under Comfort the waves' crests run on the map under the route coloured by its comfort, and the chart over the timeline plots the comfort. The map is no longer shaded by the waves' height.
 - The waves' crests on the map run with the wind's sea or the swell, whichever is higher, where the forecast tells them apart, and no longer between the two.
