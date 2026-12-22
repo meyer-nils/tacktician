@@ -84,7 +84,9 @@ The router plans on a precomputed mesh of land and depth
 ([mesh.js](site/mesh.js)). [build_mesh.py](scripts/build_mesh.py) builds it
 from OpenStreetMap's land polygons, breakwaters and groynes and EMODnet's
 bathymetry as a quadtree on the Web Mercator map, one file per map tile in
-[site/data/mesh/](site/data/mesh/).
+[site/data/mesh/](site/data/mesh/). Along OpenStreetMap's fairways, and the
+rivers and canals it maps for ships, the mesh keeps the depths fine, so that a
+marked channel through shoals stays open.
 Its cells are some 40 metres across along the coast and over changing depths,
 half that round rocks, breakwaters and narrow entrances, and grow to about 20
 miles at sea. Each cell also records the areas at sea it
@@ -150,7 +152,8 @@ step.
   OpenStreetMap (ODbL)
 - **Coastline:** for the router's mesh, OpenStreetMap's
   [land polygons](https://osmdata.openstreetmap.de/data/land-polygons.html)
-  and its breakwaters and groynes, © OpenStreetMap contributors (ODbL), with
+  and its breakwaters, groynes, fairways and waterways for ships,
+  © OpenStreetMap contributors (ODbL), with
   EMODnet's depths; for the wind's animation,
   [OpenFreeMap](https://openfreemap.org) © OpenMapTiles, data © OpenStreetMap
   contributors (ODbL)

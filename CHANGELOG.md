@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## Version 1.4.0 - December 22 2026
+
 ### Added
 - An About page, behind the (i) by the title, tells what Tacktician does, where it plans, how it works, its limits and its data. A link to Tacktician shared in a chat or on a forum shows a picture of a route and what the page is.
 - Comfort, among the route's figures: how easy the passage is on the crew, from the wind felt on board and the waves, by their height against the boat's length, their steepness and where they come from, the wind's sea and the swell each for itself where the forecast tells them apart; waves that run against the current count as higher and steeper, as a wind against the tide makes them. It is given as a range, from the passage's worst moment to its best. Comfort on the timeline's switch colours the route by it and charts it along the passage. The route is still the quickest: the rating only tells how it feels. Best departure tells each passage's comfort too, and highlights the most comfortable in green beside the quickest in blue.
@@ -22,6 +24,10 @@
 - Routes no longer cross breakwaters and groynes, which OpenStreetMap's coastline leaves out, as the one at Pula did. Where one would close a harbour's narrow entrance on the mesh, it is left out, so the harbour can still be reached.
 - The areas at sea end within about a hundred metres of their edge, where before they could reach half a kilometre beyond it, as round Brijuni.
 - Rocks and islets smaller than the mesh's cells, which could fall between them and be left out, as half of them were around Istria, are now always in it, and so are moles mapped as part of the coast, which a route could cross where they were narrower than a cell, as at Umag. Round them, along breakwaters and in entrances and channels narrower than about a hundred metres, the mesh's cells are half as large as along the rest of the coast, so such passages stay open, and lone specks of land in the water, as the ends of piers in Portorož marina, are left out unless a rock or breakwater is there.
+- Marked channels through shoals stay open: along OpenStreetMap's fairways the mesh keeps the depths as fine as the depth data has them, where before a channel narrower than some 300 metres took the depth of the flats beside it, as on the way from Harlingen to Vlieland. The channels up estuaries that OpenStreetMap maps as rivers or canals for ships count as fairways too, as the Ems to Emden. A fairway through an area of restricted entry is not part of it, and through an area of no entry a strip 60 metres wide along it stays open.
+- Areas at sea no longer spread over the water beside them: a cell is in an area if its middle is, where before every cell an area touched was, up to some 130 metres beyond its edge. Wind farms, platforms and fish farms still take every cell they touch.
+- A narrow way between areas of no entry stays open, as the southern approach to Helgoland through its nature reserve, some 120 metres wide: where the water between areas is narrow, their edges are drawn twice as fine. Before, such a gap could close, and the route went round the island.
+- A marked channel through a strait less than a kilometre wide for which the depth data has no soundings, as the Fehmarnsund, is no longer shut as water of unknown depth: along a fairway the mesh takes the depth the data estimates.
 
 ## Version 1.3.0 - December 18 2026
 

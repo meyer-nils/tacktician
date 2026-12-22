@@ -18,6 +18,10 @@ The sources are downloaded to ~/.cache/tacktician (or $TACKTICIAN_CACHE):
   and the breakwaters and groynes, which they leave out, from OpenStreetMap
   through Overpass, in bands of longitude, areas/breakwaters/<west>.json (see
   `Breakwaters`);
+- the fairways, the middle lines of marked channels, and those of the
+  rivers and canals ships go on, from OpenStreetMap through Overpass in the
+  same bands, areas/fairways/<west>.json and areas/waterways/<west>.json
+  (see `Fairways`);
 - the depths, from EMODnet's 2024 grid, emodnet/<tile>_2024.nc
   (https://downloads.emodnet-bathymetry.eu/v12/<tile>_2024.nc.zip), its tiles
   named by row from the north, A to H, and column from the west, 1 to 8;
@@ -45,6 +49,7 @@ the router decides what to make of them.
 """
 
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -144,7 +149,7 @@ POCKET_AREA = 10_000
 # for a square, below this, as for a wall at least four times as long as it
 # is wide
 WALL_ROUNDNESS = 0.5
-BREAKWATER_BAND = 2  # degrees of longitude: the breakwaters are downloaded in bands this wide
+BAND = 2  # degrees of longitude: the breakwaters and the fairways are downloaded in bands this wide
 # Square metres: an island smaller than this, as a rock, is land in any cell
 # of `FINEST_Z` any part of it is in, not only in those whose middle it covers,
 # in which it might be in none
@@ -172,6 +177,12 @@ SAMPLES = 4
 # just covered a cell's middle, is water, unless a small island or a
 # breakwater is in it
 SPECK = 4
+# Cells of `COAST_Z`: water in no area that is narrower than this between
+# areas, as the way into Helgoland through its nature reserve, some 120 metres
+# wide, keeps the areas' edges as fine as those cells. In cells of `AREA_Z`,
+# twice the size, such a gap running aslant closes where its cells meet only
+# at their corners
+AREA_GAP = 6
 DRYING = 5  # metres: the depth grid's heights up to this may still be sea, drying at low tide
 # Metres within which water the depth grid has no depth for, as where its
 # coastline and OpenStreetMap's differ, or only a doubtful one (see
@@ -185,7 +196,8 @@ NEAREST = 250
 # coastline and soundings further out it makes harbour entrances look
 # shallower than they are, but water it has deeper than that is deep enough
 # for a cruising boat. Doubtful water with no better depth near is of
-# unknown depth
+# unknown depth, but along a fairway (see `Fairways`), where it keeps the
+# grid's depth
 INTERPOLATED = 500
 TRUSTED = 10  # metres
 # Metres from the coast within which the depth grid's heights of 0 to `DRYING`
@@ -462,6 +474,7 @@ def pieces(mask, joined=None):
 EMODNET_WFS = "https://ows.emodnet-humanactivities.eu/wfs"
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
 SEAMARKS = "^(anchorage|restricted_area|marine_farm)$"
+SHIPPED = '["waterway"~"^(river|canal)$"]'  # (those of them with a class of ship, or open to ships: see `Fairways`)
 HEADERS = {"User-Agent": "tacktician-mesh-build"}
 
 
@@ -487,12 +500,15 @@ def download_areas():
              f'[out:json][timeout:600];(way(id:{ids["way"]});relation(id:{ids["relation"]}););out geom;')
     # (in bands, each kept when it comes: there are many, and Overpass is often
     # busy; asking for little time and memory, as it lets in small queries first)
-    (AREA_FILES / "breakwaters").mkdir(exist_ok=True)
-    for left in range(int(west), int(east), BREAKWATER_BAND):
-        right = min(left + BREAKWATER_BAND, east)
-        overpass(AREA_FILES / "breakwaters" / f"{left}.json", f"the breakwaters and groynes from {left} to {right} degrees east",
-                 f'[out:json][timeout:180];way["man_made"~"^(breakwater|groyne)$"]({south},{left},{north},{right});out geom;',
-                 empty=True)
+    for folder, what, kinds in (("breakwaters", "breakwaters and groynes", ['"man_made"~"^(breakwater|groyne)$"']),
+                                ("fairways", "fairways", ['"waterway"="fairway"']),
+                                ("waterways", "rivers and canals for ships", [f'{SHIPPED}["CEMT"]["CEMT"!="0"]', f'{SHIPPED}["ship"="yes"]'])):
+        (AREA_FILES / folder).mkdir(exist_ok=True)
+        for left in range(int(west), int(east), BAND):
+            right = min(left + BAND, east)
+            ways = "".join(f"way{kind}({south},{left},{north},{right});" for kind in kinds)
+            overpass(AREA_FILES / folder / f"{left}.json", f"the {what} from {left} to {right} degrees east",
+                     f'[out:json][timeout:180];({ways});out geom;', empty=True)
 
 
 def overpass(path, what, query, empty=False):
@@ -620,10 +636,27 @@ class Areas:
         if not len(hits):
             return out
         to_cells = in_cells(x, y)
-        shapes = [(shapely.transform(self.areas[k][1], to_cells), self.areas[k][0]) for k in hits]
-        # (a cell any part of which is in an area is in it; later shapes are drawn over earlier ones)
-        return rasterio.features.rasterize(shapes, out_shape=(PIXELS, PIXELS), transform=Affine.identity(),
-                                           fill=0, all_touched=True, dtype=np.uint8)
+        # A cell is in an area if its middle is: the edge of the area errs by
+        # half a cell to either side, where taking every cell it touches
+        # would spread it over the water beside it, as over a channel along
+        # its edge. But a structure is in every cell it touches: it is
+        # there to be hit. Later shapes are drawn over earlier ones.
+        solid = AREAS.index("structure") + 1
+        for touched, group in itertools.groupby(hits, key=lambda k: self.areas[k][0] == solid):
+            shapes = [(shapely.transform(self.areas[k][1], to_cells), self.areas[k][0]) for k in group]
+            rasterio.features.rasterize(shapes, out=out, transform=Affine.identity(), all_touched=touched)
+        return out
+
+
+def area_gaps(area):
+    """The cells of a tile in no area where that is narrower than `AREA_GAP`
+    between areas (land counts as in none: the water between an area and the
+    coast is no gap); beyond the tile it is taken to go on as at its edge."""
+    if not area.any():
+        return None
+    free = np.pad(area == 0, AREA_GAP, mode="edge")
+    gaps = (free & ~ndimage.binary_opening(free, np.ones((AREA_GAP, AREA_GAP), bool)))[AREA_GAP:-AREA_GAP, AREA_GAP:-AREA_GAP]
+    return gaps if gaps.any() else None
 
 
 def with_areas(value, area):
@@ -689,26 +722,92 @@ def classify(depth):
     return classes
 
 
-def values(x, y, depths, areas, breakwaters):
+def values(x, y, depths, areas, breakwaters, fairways):
     """The value of each cell of `COAST_Z` on a tile, rows from the north,
     those it splits into cells of `FINEST_Z`, and their values (see
-    `refined`); or None for a tile that is all land."""
+    `refined`), the cells along a fairway (see `Fairways`), or None for
+    none, and those in a narrow gap between areas (see `area_gaps`), or None
+    for none; or None for a tile that is all land."""
     polygons = land_polygons(x, y)
     land = land_raster(x, y, polygons)
     fine, features = fine_land(x, y, polygons, breakwaters)
     if fine.all():
         return None
-    value = classify(depths_of(x, y, land, depths))
+    area, along = areas.raster(x, y), fairways.raster(x, y)
+    value = classify(depths_of(x, y, land, depths, along))
     value[land == 1] = LAND
-    value, split, finer = refined(with_areas(value, areas.raster(x, y)), fine)
+    if along is not None:
+        area[along & (area == AREAS.index("restricted_entry") + 1)] = 0
+        area[fairways.raster(x, y, FAIRWAY_STRIP) & (area == AREAS.index("no_entry") + 1)] = 0
+    gaps = area_gaps(area)
+    value, split, finer = refined(with_areas(value, area), fine)
     del fine
-    return without_specks(value, split, finer, features)
+    return (*without_specks(value, split, finer, features), along, gaps)
 
 
-def depths_of(x, y, land, depths):
+# Metres: the width of the band along a fairway whose cells keep their own
+# depths (see `Fairways`). The depth grid's points are some 115 metres apart
+# and its deep ones may lie as far off the line as mapped: measured on
+# passages round Rügen and in the Wadden Sea, a band of 60 metres opened
+# less than this one
+FAIRWAY_BAND = 300
+# Metres: where the water along a fairway is nowhere shallower than this, its
+# cells are merged as elsewhere, for no cruising boat needs the channel there
+FAIRWAY_DEEP = 5
+# Metres: the width of the strip along a fairway that is no part of an area
+# of no entry: the marked way through it, or past its edge, and no more
+FAIRWAY_STRIP = 60
+
+
+class Fairways:
+    """OpenStreetMap's fairways, waterway=fairway: the middle lines of marked
+    channels, which say where a channel is, not how deep; and with them the
+    middle lines of the rivers and canals that have a class of ship (CEMT) or
+    are open to ships, as the channel up an estuary is mapped: the Ems to
+    Emden. Where such a line runs over land it changes nothing.
+
+    Water away from the coast is merged into cells of `DEPTH_Z`, each as
+    shallow as its shallowest point, and so a channel through shoals that is
+    narrower than such a cell takes the depth of the shoals beside it. In a
+    band `FAIRWAY_BAND` wide along a fairway the cells are not merged, where
+    their depths differ and the shallowest is less than `FAIRWAY_DEEP`: the
+    channel stays as deep as the depth grid has it. There, too, a depth the
+    grid interpolated close to the coast stands (see `INTERPOLATED`): the
+    channel is marked, and a strait less than a kilometre wide with no
+    soundings, as the Fehmarnsund, would else be shut from shore to shore.
+    Nor is a fairway part of an area of restricted entry, whose edge, as it
+    is drawn, often lies across the channel through it; and through an area
+    of no entry a strip `FAIRWAY_STRIP` wide along it stays open, a way
+    marked through or past it, as out of Greetsiel through the Leybucht."""
+
+    def __init__(self):
+        self.lines = []
+        seen = set()  # (a way across two bands is in both)
+        for path in sorted((AREA_FILES / "fairways").glob("*.json")) + sorted((AREA_FILES / "waterways").glob("*.json")):
+            for element in json.loads(path.read_text())["elements"]:
+                points = element.get("geometry") or []
+                if element["id"] not in seen and len(points) >= 2:
+                    seen.add(element["id"])
+                    self.lines.append(shapely.LineString([(p["lon"], p["lat"]) for p in points]))
+        self.tree = shapely.STRtree(self.lines)
+
+    def raster(self, x, y, width=FAIRWAY_BAND):
+        """Whether each cell of `COAST_Z` on a tile is in the band of that
+        `width` along a fairway, rows from the north; or None if none is."""
+        west, south, east, north = tile_box(x, y)
+        found = sorted(self.tree.query(shapely.box(west, south, east, north)).tolist())
+        if not found:
+            return None
+        to_cells, half = in_cells(x, y), width / 2 / cell_metres(COAST_Z, south, north)
+        bands = [(shapely.buffer(shapely.transform(self.lines[k], to_cells), half, cap_style="flat"), 1) for k in found]
+        return rasterio.features.rasterize(bands, out_shape=(PIXELS, PIXELS), transform=Affine.identity(),
+                                           fill=0, all_touched=True, dtype=np.uint8).view(bool)
+
+
+def depths_of(x, y, land, depths, along):
     """The depth of each cell of `COAST_Z` on a tile, rows from the north, or
     NaN for none, from the depth grid: where `land` is not, if it is to be
-    relied on so close to it."""
+    relied on so close to it, as it is `along` a fairway (see `Fairways`)."""
     n = 2 ** TILE_Z
     middles = (np.arange(PIXELS) + 0.5) / PIXELS
     lats = latitude((y + middles) / n)
@@ -738,7 +837,11 @@ def depths_of(x, y, land, depths):
         away, (rows, columns) = ndimage.distance_transform_edt(~sounded, return_indices=True)
         filled = wanting & (away * metres <= NEAREST)
         elevation[filled] = np.fmin(elevation[rows[filled], columns[filled]], elevation[filled])  # (the rim has none of its own)
-    elevation[doubtful & ~filled] = np.nan
+    # (but along a fairway the grid's own depth stands, doubtful as it is)
+    unknown = doubtful & ~filled
+    if along is not None:
+        unknown &= ~along
+    elevation[unknown] = np.nan
     return np.where(np.isnan(elevation), np.nan, np.maximum(-elevation, 0))
 
 
@@ -808,18 +911,24 @@ def without_specks(value, split, finer, features):
 
 # --------------------------------------------------------------- quadtree
 
-def leaves(value, split, finer, x, y):
+def leaves(value, split, finer, along, gaps, x, y):
     """The cells of a tile's quadtree, as a dict of (zoom, x, y) to their value,
     from its cells of `COAST_Z`, those of them `split` into cells of
-    `FINEST_Z`, and the values of these, `finer` (see `refined`).
+    `FINEST_Z`, the values of these, `finer` (see `refined`), the cells
+    `along` a fairway, if any, and those in narrow `gaps` between areas, if
+    any.
 
     A cell is split while it holds both land and water, or is water coarser
     than `COARSEST_Z`, or holds water of different classes of depth above
-    `DEPTH_Z`, or in different areas above `AREA_Z`, or a cell to be split;
+    `DEPTH_Z`, or in different areas above `AREA_Z`, or of different values
+    with a cell along a fairway among them and one shallower than
+    `FAIRWAY_DEEP` or in another area, or in different areas with a cell in
+    a narrow gap between areas among them, or a cell to be split;
     below those zooms, water takes the class of its shallowest point and the
-    last of the areas any of it is in."""
+    area most of it is in, the last of them if two have as much."""
     land = value == LAND
     depth, area = parts(value)
+    deep = int(classify(np.array([float(FAIRWAY_DEEP)]))[0])
     found = {}
 
     def walk(z, cx, cy, r0, c0, size):
@@ -840,9 +949,14 @@ def leaves(value, split, finer, x, y):
                     found[(z, cx, cy)] = int(block[0, 0])
                     return
                 areas = area[r0:r0 + size, c0:c0 + size]
-                if z >= DEPTH_Z and (z >= AREA_Z or (areas == areas[0, 0]).all()):
-                    lowest = depth[r0:r0 + size, c0:c0 + size].min()
-                    last = areas.max()
+                depths = depth[r0:r0 + size, c0:c0 + size]
+                lowest = depths.min()
+                if (z >= DEPTH_Z and (z >= AREA_Z or (areas == areas[0, 0]).all())
+                        and (gaps is None or not gaps[r0:r0 + size, c0:c0 + size].any() or (areas == areas[0, 0]).all())
+                        and (along is None or not along[r0:r0 + size, c0:c0 + size].any()
+                             or (lowest >= deep and (areas == areas[0, 0]).all()))):
+                    counts = np.bincount(areas.ravel())
+                    last = np.flatnonzero(counts == counts.max()).max()
                     found[(z, cx, cy)] = int(with_areas(np.array([lowest], np.uint8), np.array([last], np.uint8))[0])
                     return
             if z == COAST_Z:
@@ -916,13 +1030,15 @@ def encode(cells, x, y):
 _depths = None
 _areas = None
 _breakwaters = None
+_fairways = None
 
 
 def _start():
-    global _depths, _areas, _breakwaters
+    global _depths, _areas, _breakwaters, _fairways
     _depths = Depths()
     _areas = Areas()
     _breakwaters = Breakwaters()
+    _fairways = Fairways()
 
 
 def stage_file(x, y):
@@ -938,7 +1054,7 @@ def cells_of(tile):
     path = stage_file(x, y)
     if path.exists():
         return path.stat().st_size > 0
-    got = values(x, y, _depths, _areas, _breakwaters)
+    got = values(x, y, _depths, _areas, _breakwaters, _fairways)
     if got is None or ((got[0] == LAND).all() and not got[1].any()):
         path.write_bytes(b"")
         return False

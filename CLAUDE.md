@@ -26,7 +26,8 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 - `python3 scripts/build_boats.py` rebuilds `site/data/` from `boats.json`.
 - `uv run scripts/build_mesh.py` builds the mesh the router plans on into
   `site/data/mesh/`: land from OpenStreetMap's land polygons, breakwaters and
-  groynes (through Overpass), and depths from EMODnet, downloaded to
+  groynes and, for the channels, fairways and the rivers and canals for ships
+  (through Overpass), and depths from EMODnet, downloaded to
   `~/.cache/tacktician` (see the script's docstring), and the areas at sea its
   cells are in: wind farms and offshore installations from EMODnet Human
   Activities, anchorages, restricted areas and fish farms from OpenStreetMap's
@@ -54,8 +55,8 @@ refresh (Cmd+Shift+R) so the browser does not keep the old module.
 
 The page fetches from Open-Meteo (wind, its ensembles, and currents with the
 waves, the wind's sea and the swell apart, in the same request), OpenFreeMap (coastline, for the wind's animation),
-EMODnet and NOAA (the depth chart on the map; the depths along a route are the
-mesh's), Photon (place search), and OpenStreetMap and OpenSeaMap tiles. The
+EMODnet and NOAA (the depth chart on the map when zoomed out: zoomed in it is
+the mesh, as are the depths along a route), Photon (place search), and OpenStreetMap and OpenSeaMap tiles. The
 router itself needs none of them but the forecast: it plans on the mesh in
 `site/data/mesh/`, and only where the mesh reaches. Open-Meteo's free quota is
 600 points a minute, 5,000 an hour and 10,000 a day per network, so repeated
