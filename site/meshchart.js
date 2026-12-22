@@ -29,9 +29,15 @@ export function meshKey(depths, steps = 6) {
 // the node's own end, and what it shows as one cell: the class of its
 // shallowest water of known depth, else `unknown` if it has any water, else
 // `land`; and the areas any of its water is in, as bits by their number.
-const ready = new Map();
+// The last few are kept: one is seven times the size of its tile's file.
+const ready = new Map(), KEPT = 12;
 function prepared(key, bytes, { split, land, unknown, areaShift }) {
-  if (ready.has(key)) return ready.get(key);
+  if (ready.has(key)) {
+    const tree = ready.get(key);
+    ready.delete(key); // (and put back as the last used)
+    ready.set(key, tree);
+    return tree;
+  }
   const end = new Uint32Array(bytes.length), shows = new Uint8Array(bytes.length), areas = new Uint8Array(bytes.length);
   const below = (1 << areaShift) - 1;
   const read = (at) => {
@@ -56,6 +62,7 @@ function prepared(key, bytes, { split, land, unknown, areaShift }) {
   read(0);
   const tree = { bytes, end, shows, areas };
   ready.set(key, tree);
+  if (ready.size > KEPT) ready.delete(ready.keys().next().value);
   return tree;
 }
 

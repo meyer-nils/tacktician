@@ -1996,9 +1996,9 @@ function bandOf(mesh, lat, lon) {
 }
 
 // The small chart above the timeline, of what the switch beside it says: the
-// boat's speed over the ground; the wind over the passage; the current along the course, above the line where
-// it helps and below where it is against; the comfort, on one scale for
-// every passage; the sun's altitude;
+// boat's speed over the ground; the wind over the passage; the current
+// along the course, above the line where it helps and below where it is
+// against; the comfort, on one scale for every passage; the sun's altitude;
 // or the sea bed under the route, with the least depth to sail in as a line
 function drawTrace() {
   const route = state.route;
@@ -2312,8 +2312,9 @@ async function runOptimize() {
       fitOptimize();
     }));
   } catch (error) {
-    if (!(error instanceof Stopped)) console.error(error);
-    return;
+    if (error instanceof Stopped) return;
+    console.error(error);
+    return sayPlan("The other departures could not be tried: something went wrong."); // (and not nothing at all)
   } finally {
     if (state.departures === run) {
       run.busy = false;
@@ -2328,11 +2329,13 @@ async function runOptimize() {
   if (!best && !easy) return sayPlan(`No departure ${within} makes a quicker or a more comfortable passage. ${pick}`);
   const leaving = ({ depart }) => `Leaving ${shortClock.format(new Date(depart))}`;
   const gain = run.chosen ? `, ${span(run.chosen.summary.hours - best?.hours)} quicker` : "";
-  const ease = `comfort ${easy && comfortRange(easy.comfort)}${run.chosen ? ` against ${comfortRange(run.chosen.comfort)}` : ""}`;
+  // (the comfort of each is told against that of the passage on show, also
+  // where none is more comfortable)
+  const comfortTold = (route) => `comfort ${comfortRange(route.comfort)}${run.chosen ? ` against ${comfortRange(run.chosen.comfort)}` : ""}`;
   sayPlan((run.quickest && run.quickest === run.easiest
-    ? `${leaving(best)} makes the quickest passage${gain}, and the most comfortable, ${ease}: the route in blue.`
-    : [best && `${leaving(best)} makes the quickest passage${gain}: the route in blue.`,
-      easy && `${leaving(easy.summary)} makes the most comfortable, ${ease}: the route in green.`].filter(Boolean).join(" ")) + ` ${pick}`);
+    ? `${leaving(best)} makes the quickest passage${gain}, and the most comfortable, ${comfortTold(easy)}: the route in blue.`
+    : [best && `${leaving(best)} makes the quickest passage${gain}, ${comfortTold(run.quickest.route)}: the route in blue.`,
+      easy ? `${leaving(easy.summary)} makes the most comfortable, ${comfortTold(easy)}: the route in green.` : "None is more comfortable."].join(" ").trim()) + ` ${pick}`);
 }
 
 $("optimize").onclick = () => (state.departures?.busy ? stopOptimize() : runOptimize());
