@@ -43,8 +43,8 @@ to its best. It rates the wind you feel on board and the waves, by how high
 they are for a boat of your length, how steep they are and where they come
 from. At 100 % the wind is light and the sea flat. Choose Comfort on the
 timeline to see where along the passage it is easy and where it is hard, on
-the route and in a chart. The route is still the quickest one, and the
-comfort tells you how it will feel.
+the route and in a chart, with the waves' crests on the map under it. The
+route is still the quickest one, and the comfort tells you how it will feel.
 
 <p align="center"><img src="site/about-timeline.png" width="816" alt="The timeline: the passage played to mid-way, with what the map shows, the buttons for best departure, ensemble, GPX and share, and the passage's duration, arrival, distance, wind, waves and tacks"></p>
 

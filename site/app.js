@@ -70,7 +70,8 @@ const state = {
   // What the map and the chart over the timeline show: by default the wind as
   // particles alone and no chart, or the wind, the current, the waves, the
   // depth, the comfort or the daylight in full
-  show: ["wind", "current", "waves", "depth", "comfort", "daylight"].includes(saved.show) ? saved.show : "default",
+  // (the waves, once a view of their own, are now part of Comfort)
+  show: saved.show === "waves" ? "comfort" : ["wind", "current", "depth", "comfort", "daylight"].includes(saved.show) ? saved.show : "default",
   flowLand: null, // the land in view, to keep the currents off it
   flowLandRequest: 0,
   framing: "", // how the view follows the next route: "always", "never", or as needed
@@ -229,16 +230,15 @@ if (state.show === "depth") depthLayer.addTo(map);
 
 // One switch, on the timeline, says what the map and the chart over the
 // timeline show: the wind or the current, as particles that move with it over
-// a shading by its strength, the waves, as crests that run with them over a
-// shading by their height, the depth, the comfort, as the colours of the
-// route over the wind's particles, or the daylight, as a shading of the
-// night under them. By default, under Speed, the map has the wind's
+// a shading by its strength, the depth, the comfort, as the colours of the
+// route over the waves' crests, which run with them, or the daylight, as a
+// shading of the night under them. By default, under Speed, the map has the wind's
 // particles alone, the route coloured by its speed over the ground, and
 // there is no chart.
-const flowKind = () => ({ default: "wind", wind: "wind", current: "current", waves: "waves", comfort: "wind", daylight: "wind" })[state.show] ?? null; // what the particles follow
+const flowKind = () => ({ default: "wind", wind: "wind", current: "current", comfort: "waves", daylight: "wind" })[state.show] ?? null; // what the particles follow
 // (the waves come with the currents)
 const needs = (kind) => flowKind() === kind || (kind === "current" && flowKind() === "waves");
-for (const [value, text] of [["default", "Speed"], ["comfort", "Comfort"], ["wind", "Wind"], ["current", "Current"], ["waves", "Waves"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
+for (const [value, text] of [["default", "Speed"], ["comfort", "Comfort"], ["wind", "Wind"], ["current", "Current"], ["depth", "Depth"], ["daylight", "Daylight"]]) {
   const chip = document.createElement("button");
   Object.assign(chip, { type: "button", textContent: text });
   chip.setAttribute("role", "radio");
@@ -1080,7 +1080,7 @@ async function loadView(kind) {
     chartWind();
     readStart(); // (with no route, the instruments may read at A from it)
     if (kind === "wind") drawDepartureWind();
-    else if (state.show === "waves") drawTrace(); // (where the route's own forecast has no waves)
+    else if (state.show === "comfort") colourRoute(), drawTrace(); // (where the route's own forecast has no waves)
   } catch {
     // The map is usable without the animation, and the route reports its own
     // errors. The forecast service allows only so many requests a minute, so
@@ -1234,8 +1234,8 @@ function reader(kind, names = kind === "waves" ? ["height"] : ["u", "v"]) {
 // colour of its wind. The waves' are the bounds of the WMO's states of the
 // sea: calm to smooth, slight, moderate, rough, very rough, high and above.
 const SHADE_COLORS = ["#a9d3ea", "#6fc3a0", "#b9d657", "#f3d24b", "#f09a3e", "#e0533c", "#a3277c"];
-const SHADE_STEPS = { wind: [0, 5, 10, 15, 20, 25, 30], current: [0, 0.25, 0.5, 1, 1.5, 2, 3], waves: [0, 0.5, 1.25, 2.5, 4, 6, 9] };
-const SHADE_UNITS = { wind: "kn", current: "kn", waves: "m" };
+const SHADE_STEPS = { wind: [0, 5, 10, 15, 20, 25, 30], current: [0, 0.25, 0.5, 1, 1.5, 2, 3] };
+const SHADE_UNITS = { wind: "kn", current: "kn" };
 const SHADE_STEP = 12; // pixels of map to each point shaded
 const SHADE_RGB = SHADE_COLORS.map((color) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
 // (the shading's colours a quarter of the way to the ink, for the polar diagram)
@@ -1248,9 +1248,9 @@ const NIGHT_COLORS = [0, 1 / 3, 2 / 3, 1].map((alpha) => `rgba(${NIGHT_RGB.join(
 const NIGHT_STEPS = [0, -6, -12, -18];
 const shadeCanvas = L.DomUtil.create("canvas", "leaflet-zoom-hide", map.getPane("shade"));
 
-// Shades the map by the strength of the wind or the current, or the height of
-// the waves, at the moment on the timeline: a small picture, one pixel to
-// each point worked out, which the browser stretches smoothly over the view
+// Shades the map by the strength of the wind or the current at the moment on
+// the timeline: a small picture, one pixel to each point worked out, which
+// the browser stretches smoothly over the view
 function drawShade() {
   const kind = state.show;
   shadeCanvas.hidden = !(kind in SHADE_STEPS) && kind !== "daylight";
@@ -1281,7 +1281,7 @@ function drawShade() {
       }
       const here = read(lons[column], lats[row]);
       if (!here) continue;
-      const value = kind === "waves" ? here[0] : Math.hypot(here[0], here[1]);
+      const value = Math.hypot(here[0], here[1]);
       let i = 0;
       while (i < steps.length - 2 && value >= steps[i + 1]) i++;
       const f = Math.min((value - steps[i]) / (steps[i + 1] - steps[i]), 1);
@@ -1486,7 +1486,7 @@ legend.onAdd = () => {
     : kind === "default" ? ["SOG, kn", SPEED_RAMP, SPEED_STEPS]
     : kind === "daylight" ? ["sun angle", NIGHT_COLORS, NIGHT_STEPS.map((step) => `${String(step).replace("-", "−")}°`)]
     : [`${kind}, ${SHADE_UNITS[kind]}`, SHADE_COLORS, SHADE_STEPS[kind]];
-  const box = L.DomUtil.create("div", kind === "default" ? "map-legend route" : "map-legend");
+  const box = L.DomUtil.create("div", kind === "default" || kind === "comfort" ? "map-legend route" : "map-legend");
   L.DomUtil.create("small", "", box).textContent = title;
   const scale = L.DomUtil.create("div", "scale", box);
   L.DomUtil.create("i", "", scale).style.background = `linear-gradient(180deg, ${colors.join(",")})`;
@@ -1966,8 +1966,8 @@ function bandOf(mesh, lat, lon) {
 
 // The small chart above the timeline, of what the switch beside it says: the
 // wind over the passage; the current along the course, above the line where
-// it helps and below where it is against; the height of the waves where the
-// boat is; the comfort, on one scale for every passage; the sun's altitude;
+// it helps and below where it is against; the comfort, on one scale for
+// every passage; the sun's altitude;
 // or the sea bed under the route, with the least depth to sail in as a line
 function drawTrace() {
   const route = state.route;
@@ -2014,16 +2014,6 @@ function drawTrace() {
     base = 50;
     y = (value) => 50 - (value / most) * 46;
     floor = (value) => Math.max(value, 0);
-  } else if (kind === "waves") {
-    // At points evenly spread over the time, as the daylight, where any
-    // waves are known (once arrived, at the end)
-    const SAMPLES = 240;
-    const known = Array.from({ length: SAMPLES + 1 }, (_, k) => (k / SAMPLES) * 1000)
-      .map((x) => [x, wavesAt(route, (x / 1000) * all)]).filter(([, here]) => here);
-    xs = known.map(([x]) => x);
-    values = known.map(([, [height]]) => height);
-    const most = Math.max(...values, 1);
-    y = (value) => 100 - (value / most) * 92;
   } else if (kind === "comfort") {
     // The comfort where the boat is, of a hundred: to the passage's end
     const SAMPLES = 240;
